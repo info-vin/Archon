@@ -41,6 +41,6 @@ def extract_code_context(result: dict[str, Any]) -> CodeContext:
     content = result.get("content", "")
     if content:
         context["content_length"] = len(content)
-        context["line_count"] = content.count("\\n") + 1
+        context["line_count"] = content.count("\n") + 1
 
     return context

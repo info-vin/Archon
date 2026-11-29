@@ -142,6 +142,35 @@ def test_summary_mismatch_does_not_report_parsed_subset(monkeypatch: pytest.Monk
         module.collect_type_health()
 
 
+def test_coverage_key_does_not_change_the_type_health_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    health = _load_health()
+    data = _shipped_baseline()
+    data["coverage"] = {
+        "backend": {
+            "source_commit": "abc123",
+            "measured_at": "2026-11-29",
+            "generated_by": "uv run pytest --cov=src --cov-branch",
+        },
+        "enduser_ui_fe": {
+            "source_commit": "abc123",
+            "measured_at": "2026-11-29",
+            "generated_by": "pnpm exec vitest run --coverage",
+        },
+    }
+    baseline_path = tmp_path / "health_baseline.json"
+    baseline_path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(health, "BASELINE_PATH", baseline_path)
+    loaded = health.load_production_baseline()
+    assert loaded["total_errors"] == 85
+    assert loaded["coverage"]["backend"]["source_commit"] == "abc123"
+    text, verdict = health.describe_production_baseline(loaded)
+    assert verdict["status"] == "baseline"
+    assert verdict["errors"] == 85
+    assert "沒有執行 mypy" in text
+    assert "87ad04e509f6e16f4b76c0d6b506d066a3e484e3" in text
+    assert "abc123" not in text
+
+
 def test_gate_fails_on_increase_and_warns_on_decrease():
     module = _load_health()
     increased = module.assemble_report(

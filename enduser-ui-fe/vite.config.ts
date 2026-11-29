@@ -74,7 +74,7 @@ export default defineConfig(({ mode }) => {
           provider: 'v8',
           reporter: ['text', 'text-summary', 'json-summary', 'lcov'],
           reportsDirectory: './coverage',
-          exclude: ['node_modules/**', 'tests/**', 'test/**', '**/*.d.ts', '**/*.config.*'],
+          exclude: ['node_modules/**', 'tests/**', 'test/**', '**/*.d.ts', '**/*.config.*', 'public/**'],
           thresholds: {
             statements: 21,
             branches: 60,

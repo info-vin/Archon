@@ -31,5 +31,101 @@
     "api_routes": 10,
     "other_server": 39,
     "other_src": 1
+  },
+  "coverage": {
+    "backend": {
+      "source_commit": "5e19c07221ab3d6e907ed0c4610035109519c8c0",
+      "measured_at": "2026-11-29",
+      "generated_by": "uv run pytest --cov=src --cov-branch --cov-report=json:coverage.json from python/ after uv sync --frozen --group dev --group mcp --group agents --group server, using the CI placeholder credentials",
+      "files_measured": 402,
+      "line_percent": 65.16,
+      "line_covered": 16353,
+      "line_statements": 25097,
+      "branch_percent": 43.53,
+      "branch_covered": 2610,
+      "branch_total": 5996,
+      "partitions": {
+        "mcp": {
+          "source_commit": "5e19c07221ab3d6e907ed0c4610035109519c8c0",
+          "measured_at": "2026-11-29",
+          "generated_by": "uv run pytest --cov=src --cov-branch --cov-report=json:coverage.json from python/ after uv sync --frozen --group dev --group mcp --group agents --group server, using the CI placeholder credentials",
+          "files": 31,
+          "line_covered": 859,
+          "line_statements": 1321,
+          "line_percent": 65.03,
+          "branch_covered": 167,
+          "branch_total": 370,
+          "branch_percent": 45.14
+        },
+        "agents": {
+          "source_commit": "5e19c07221ab3d6e907ed0c4610035109519c8c0",
+          "measured_at": "2026-11-29",
+          "generated_by": "uv run pytest --cov=src --cov-branch --cov-report=json:coverage.json from python/ after uv sync --frozen --group dev --group mcp --group agents --group server, using the CI placeholder credentials",
+          "files": 36,
+          "line_covered": 1158,
+          "line_statements": 1857,
+          "line_percent": 62.36,
+          "branch_covered": 139,
+          "branch_total": 372,
+          "branch_percent": 37.37
+        },
+        "services": {
+          "source_commit": "5e19c07221ab3d6e907ed0c4610035109519c8c0",
+          "measured_at": "2026-11-29",
+          "generated_by": "uv run pytest --cov=src --cov-branch --cov-report=json:coverage.json from python/ after uv sync --frozen --group dev --group mcp --group agents --group server, using the CI placeholder credentials",
+          "files": 223,
+          "line_covered": 9956,
+          "line_statements": 15908,
+          "line_percent": 62.58,
+          "branch_covered": 1945,
+          "branch_total": 4390,
+          "branch_percent": 44.31
+        },
+        "api_routes": {
+          "source_commit": "5e19c07221ab3d6e907ed0c4610035109519c8c0",
+          "measured_at": "2026-11-29",
+          "generated_by": "uv run pytest --cov=src --cov-branch --cov-report=json:coverage.json from python/ after uv sync --frozen --group dev --group mcp --group agents --group server, using the CI placeholder credentials",
+          "files": 50,
+          "line_covered": 2102,
+          "line_statements": 3188,
+          "line_percent": 65.93,
+          "branch_covered": 116,
+          "branch_total": 390,
+          "branch_percent": 29.74
+        },
+        "other_server": {
+          "source_commit": "5e19c07221ab3d6e907ed0c4610035109519c8c0",
+          "measured_at": "2026-11-29",
+          "generated_by": "uv run pytest --cov=src --cov-branch --cov-report=json:coverage.json from python/ after uv sync --frozen --group dev --group mcp --group agents --group server, using the CI placeholder credentials",
+          "files": 60,
+          "line_covered": 2237,
+          "line_statements": 2782,
+          "line_percent": 80.41,
+          "branch_covered": 237,
+          "branch_total": 468,
+          "branch_percent": 50.64
+        },
+        "other_src": {
+          "source_commit": "5e19c07221ab3d6e907ed0c4610035109519c8c0",
+          "measured_at": "2026-11-29",
+          "generated_by": "uv run pytest --cov=src --cov-branch --cov-report=json:coverage.json from python/ after uv sync --frozen --group dev --group mcp --group agents --group server, using the CI placeholder credentials",
+          "files": 2,
+          "line_covered": 41,
+          "line_statements": 41,
+          "line_percent": 100.0,
+          "branch_covered": 6,
+          "branch_total": 6,
+          "branch_percent": 100.0
+        }
+      }
+    },
+    "enduser_ui_fe": {
+      "source_commit": "5e19c07221ab3d6e907ed0c4610035109519c8c0",
+      "measured_at": "2026-11-29",
+      "generated_by": "pnpm exec vitest run --coverage in enduser-ui-fe with public/** excluded from coverage",
+      "line_percent": 31.73,
+      "line_covered": 4785,
+      "line_statements": 15079
+    }
   }
 }

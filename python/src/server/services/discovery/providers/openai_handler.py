@@ -1,6 +1,7 @@
 import openai
 
-from ...config.logfire_config import get_logger
+from src.server.config.logfire_config import get_logger
+
 from ..models import ModelSpec
 
 logger = get_logger(__name__)
@@ -10,7 +11,7 @@ async def discover_openai_models(api_key: str) -> list[ModelSpec]:
     """1:1 Physical Parity Implementation from ProviderDiscoveryService."""
     models = []
     try:
-        client = openai.AsyncOpenAI(api_key=api_key)
+        client = openai.AsyncOpenAI(api_key=api_key, timeout=10, max_retries=0)
         response = await client.models.list()
 
         model_specs = {
@@ -58,5 +59,9 @@ async def discover_openai_models(api_key: str) -> list[ModelSpec]:
 
         logger.info(f"Discovered {len(models)} OpenAI models")
     except Exception as e:
-        logger.error(f"Error discovering OpenAI models: {e}")
+        logger.error(
+            "Error discovering OpenAI models: %s status_code=%s",
+            type(e).__name__,
+            getattr(e, "status_code", None),
+        )
     return models
