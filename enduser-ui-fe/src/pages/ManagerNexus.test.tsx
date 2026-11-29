@@ -128,4 +128,19 @@ describe('ManagerNexus Reliability Verification', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Dev Ops/i }));
     expect(await screen.findByText(/Update API/i)).toBeInTheDocument();
   });
+
+  it('renders Risk & Ethics Radar panel without crashing (Phase 5.16 6-card HUD)', async () => {
+    render(
+      <AuthProvider>
+        <ManagerNexus />
+      </AuthProvider>
+    );
+
+    // 1. Navigate to Risk & Ethics card
+    const riskEthicsCard = await screen.findByText(/Risk & Ethics/i);
+    fireEvent.click(riskEthicsCard);
+
+    // 2. Verify consolidated detail panel renders
+    expect(await screen.findByText(/Risk & Ethics Radar/i)).toBeInTheDocument();
+  });
 });

@@ -9,9 +9,22 @@ from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from .core import GLOBAL_TOOL_REGISTRY, get_tool_schema
+from .core import (
+    GLOBAL_TOOL_REGISTRY,
+    MCP_TOOLS_CACHE_PATH,
+    format_tools_as_openai,
+    populate_tool_registry,
+)
 
 logger = logging.getLogger(__name__)
+
+
+async def _get_restricted_tools(agent_type: str) -> Any:
+    """Fetch restricted MCP tool names for the given agent type via RBACService."""
+    from src.server.services.rbac_service import RBACService
+
+    rbac = RBACService()
+    return await rbac.get_restricted_mcp_tools(agent_type)
 
 
 def register_custom_routes(mcp: FastMCP) -> None:
@@ -23,18 +36,7 @@ def register_custom_routes(mcp: FastMCP) -> None:
         """Dynamically list all registered MCP tools using official FastMCP API."""
         try:
             tools = await mcp.list_tools()
-            formatted_tools = []
-            for tool in tools:
-                formatted_tools.append(
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": tool.name,
-                            "description": tool.description or "",
-                            "parameters": get_tool_schema(tool),
-                        },
-                    }
-                )
+            formatted_tools = format_tools_as_openai(tools)
 
             return json.dumps(
                 {
@@ -53,7 +55,6 @@ def register_custom_routes(mcp: FastMCP) -> None:
     @mcp.custom_route("/rpc", methods=["POST"])
     async def mcp_rpc_handler(request: Request) -> Response:
         """Handle standard JSON-RPC requests via POST."""
-        global GLOBAL_TOOL_REGISTRY
         try:
             body = await request.json()
             method_name = body.get("method")
@@ -65,10 +66,9 @@ def register_custom_routes(mcp: FastMCP) -> None:
                 tools_to_return = []
 
                 # FAIL-SAFE A: Try disk cache first
-                tools_cache = "/tmp/mcp_tools.json"
-                if os.path.exists(tools_cache):
+                if os.path.exists(MCP_TOOLS_CACHE_PATH):
                     try:
-                        async with aiofiles.open(tools_cache) as f:
+                        async with aiofiles.open(MCP_TOOLS_CACHE_PATH) as f:
                             cached = json.loads(await f.read())
                             if cached:
                                 tools_to_return = cached
@@ -82,25 +82,12 @@ def register_custom_routes(mcp: FastMCP) -> None:
                 if not tools_to_return:
                     if not GLOBAL_TOOL_REGISTRY:
                         logger.warning(f"⚠️ [PID {os.getpid()}] Registry empty, triggering fail-safe live fetch")
-                        raw_tools = mcp._tool_manager.list_tools()
-                        GLOBAL_TOOL_REGISTRY = [
-                            {
-                                "type": "function",
-                                "function": {
-                                    "name": t.name,
-                                    "description": t.description or "",
-                                    "parameters": get_tool_schema(t),
-                                },
-                            }
-                            for t in raw_tools
-                        ]
-                    tools_to_return = GLOBAL_TOOL_REGISTRY
+                        tools_to_return = populate_tool_registry(mcp)
+                    else:
+                        tools_to_return = GLOBAL_TOOL_REGISTRY
 
                 # Apply RBAC Filtering (Dynamic Tool Exposing) via RBACService
-                from src.server.services.rbac_service import RBACService
-
-                rbac = RBACService()
-                restricted_tools = await rbac.get_restricted_mcp_tools(agent_type)
+                restricted_tools = await _get_restricted_tools(agent_type)
 
                 if restricted_tools:
                     filtered_tools = []
@@ -121,10 +108,7 @@ def register_custom_routes(mcp: FastMCP) -> None:
 
             # Apply RBAC Enforcement on Execution via RBACService
             agent_type = request.headers.get("X-Agent-Type", "anonymous")
-            from src.server.services.rbac_service import RBACService
-
-            rbac = RBACService()
-            restricted_tools = await rbac.get_restricted_mcp_tools(agent_type)
+            restricted_tools = await _get_restricted_tools(agent_type)
 
             if method_name in restricted_tools:
                 logger.warning(f"🚫 [PID {os.getpid()}] RBAC Violation: {agent_type} attempted to call {method_name}")

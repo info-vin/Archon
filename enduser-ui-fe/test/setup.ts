@@ -21,6 +21,27 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
+// Polyfill for localStorage when Node experimental storage is unavailable in jsdom
+if (typeof globalThis.localStorage === 'undefined' || typeof globalThis.localStorage.clear !== 'function') {
+  const store = new Map<string, string>();
+  const storageMock: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      store.set(key, String(value));
+    },
+  };
+  Object.defineProperty(globalThis, 'localStorage', { value: storageMock, writable: true });
+  Object.defineProperty(window, 'localStorage', { value: storageMock, writable: true });
+}
+
 // Polyfill for scrollIntoView and scrollTo which are not implemented in jsdom
 window.HTMLElement.prototype.scrollIntoView = vi.fn();
 window.scrollTo = vi.fn();

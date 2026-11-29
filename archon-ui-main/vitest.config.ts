@@ -73,11 +73,17 @@ export default defineConfig(({ mode }: ConfigEnv) => {
           'public/**',
           '**/*.stories.*',
           '**/*.story.*',
+          'src/features/style-guide/**',
         ],
         include: [
           'src/**/*.{ts,tsx}',
         ],
-        thresholds: {}
+        thresholds: {
+          statements: 21,
+          branches: 63,
+          functions: 46,
+          lines: 21,
+        }
       },
     },
     resolve: {

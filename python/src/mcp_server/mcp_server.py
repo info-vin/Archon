@@ -14,6 +14,7 @@ Note: Crawling and document upload operations are handled directly by the
 API service and frontend, not through MCP tools.
 """
 
+import importlib
 import json
 import logging
 import os
@@ -29,7 +30,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 # Import Core Infrastructure (Phase 4.6.20 Slimming)
 from src.mcp_server.core import (
-    get_tool_schema,
+    MCP_TOOLS_CACHE_PATH,
+    format_tools_as_openai,
     lifespan,
 )
 from src.mcp_server.router import register_custom_routes
@@ -86,119 +88,47 @@ except Exception as e:
 register_custom_routes(mcp)
 
 
-# Import and register modules
-def register_modules() -> None:
+_TOOL_MODULE_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("src.mcp_server.features.infra_tools", "register_infra_tools", "infra tools"),
+    ("src.mcp_server.features.rag", "register_rag_tools", "RAG module (HTTP-based)"),
+    ("src.mcp_server.features.projects", "register_project_tools", "project tools"),
+    ("src.mcp_server.features.tasks", "register_task_tools", "task tools"),
+    ("src.mcp_server.features.feature_tools", "register_feature_tools", "feature tools"),
+    ("src.mcp_server.features.developer", "register_developer_tools", "developer tools"),
+    ("src.mcp_server.features.marketing", "register_marketing_tools", "marketing tools"),
+    ("src.mcp_server.features.design", "register_design_tools", "design tools"),
+    ("src.mcp_server.features.documents", "register_document_tools", "document tools"),
+    ("src.mcp_server.features.documents", "register_version_tools", "version tools"),
+    ("src.mcp_server.features.notebooklm", "register_notebooklm_tools", "NotebookLM tools"),
+    ("src.mcp_server.features.google_drive", "register_gdrive_tools", "Google Drive tools"),
+)
+
+
+def persist_tools_cache(target_mcp: FastMCP, cache_path: str = MCP_TOOLS_CACHE_PATH) -> int:
+    """Persist registered MCP tools in OpenAI function format to disk cache."""
+    tools = target_mcp._tool_manager.list_tools()
+    formatted = format_tools_as_openai(tools)
+    with open(cache_path, "w") as f:
+        json.dump(formatted, f)
+    logger.info(f"✅ PHYSICAL TOOLS PERSISTED: {len(formatted)} tools saved to {cache_path}")
+    return len(formatted)
+
+
+def register_modules(target_mcp: FastMCP | None = None, cache_path: str = MCP_TOOLS_CACHE_PATH) -> int:
     """Register all MCP tool modules."""
+    active_mcp = target_mcp or mcp
     logger.info("🔧 Registering MCP tool modules...")
     modules_registered = 0
 
-    try:
-        from src.mcp_server.features.infra_tools import register_infra_tools
-
-        register_infra_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ Infrastructure tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register infra tools: {e}")
-
-    try:
-        from src.mcp_server.features.rag import register_rag_tools
-
-        register_rag_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ RAG module registered (HTTP-based)")
-    except Exception as e:
-        logger.error(f"✗ Error registering RAG module: {e}")
-
-    try:
-        from src.mcp_server.features.projects import register_project_tools
-
-        register_project_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ Project tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register project tools: {e}")
-
-    try:
-        from src.mcp_server.features.tasks import register_task_tools
-
-        register_task_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ Task tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register task tools: {e}")
-
-    try:
-        from src.mcp_server.features.feature_tools import register_feature_tools
-
-        register_feature_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ Feature tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register feature tools: {e}")
-
-    try:
-        from src.mcp_server.features.developer import register_developer_tools
-
-        register_developer_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ Developer tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register developer tools: {e}")
-
-    try:
-        from src.mcp_server.features.marketing import register_marketing_tools
-
-        register_marketing_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ Marketing tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register marketing tools: {e}")
-
-    try:
-        from src.mcp_server.features.design import register_design_tools
-
-        register_design_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ Design tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register design tools: {e}")
-
-    try:
-        from src.mcp_server.features.documents import register_document_tools
-
-        register_document_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ Document tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register document tools: {e}")
-
-    try:
-        from src.mcp_server.features.documents import register_version_tools
-
-        register_version_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ Version tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register version tools: {e}")
-
-    try:
-        from src.mcp_server.features.notebooklm import register_notebooklm_tools
-
-        register_notebooklm_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ NotebookLM tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register NotebookLM tools: {e}")
-
-    try:
-        from src.mcp_server.features.google_drive import register_gdrive_tools
-
-        register_gdrive_tools(mcp)
-        modules_registered += 1
-        logger.info("✓ Google Drive tools registered")
-    except Exception as e:
-        logger.error(f"✗ Failed to register Google Drive tools: {e}")
+    for module_path, register_fn_name, label in _TOOL_MODULE_SPECS:
+        try:
+            module = importlib.import_module(module_path)
+            register_fn = getattr(module, register_fn_name)
+            register_fn(active_mcp)
+            modules_registered += 1
+            logger.info(f"✓ Registered {label}")
+        except Exception as e:
+            logger.error(f"✗ Failed to register {label}: {e}")
 
     logger.info(f"📦 Total modules registered: {modules_registered}")
     if modules_registered == 0:
@@ -206,19 +136,11 @@ def register_modules() -> None:
 
     # PHYSICAL PERSISTENCE (Phase 4.6.19)
     try:
-        tools = mcp._tool_manager.list_tools()
-        formatted = [
-            {
-                "type": "function",
-                "function": {"name": t.name, "description": t.description or "", "parameters": get_tool_schema(t)},
-            }
-            for t in tools
-        ]
-        with open("/tmp/mcp_tools.json", "w") as f:
-            json.dump(formatted, f)
-        logger.info(f"✅ PHYSICAL TOOLS PERSISTED: {len(formatted)} tools saved to /tmp/mcp_tools.json")
+        persist_tools_cache(active_mcp, cache_path=cache_path)
     except Exception as e:
         logger.error(f"Failed to persist physical tools: {e}")
+
+    return modules_registered
 
 
 # Register all modules

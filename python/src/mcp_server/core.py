@@ -23,7 +23,8 @@ _shared_context = None
 
 # GLOBAL REGISTRY FOR AGENTS (Phase 4.6.19)
 # This lives in the Worker Process memory
-GLOBAL_TOOL_REGISTRY = []
+GLOBAL_TOOL_REGISTRY: list[dict[str, Any]] = []
+MCP_TOOLS_CACHE_PATH = os.getenv("ARCHON_MCP_TOOLS_CACHE", "/tmp/mcp_tools.json")
 
 logger = logging.getLogger(__name__)
 
@@ -54,15 +55,37 @@ class ArchonContext:
             self.startup_time = time.time()
 
 
-def get_tool_schema(tool: Any) -> dict:
+def get_tool_schema(tool: Any) -> dict[str, Any]:
     """Safely extract tool schema regardless of FastMCP version."""
     if hasattr(tool, "inputSchema"):
-        return cast(dict, tool.inputSchema)
+        return cast(dict[str, Any], tool.inputSchema)
     if hasattr(tool, "parameters"):
-        return cast(dict, tool.parameters)
+        return cast(dict[str, Any], tool.parameters)
     if hasattr(tool, "model_dump"):
-        return cast(dict, tool.model_dump().get("inputSchema", {}))
+        return cast(dict[str, Any], tool.model_dump().get("inputSchema", {}))
     return {}
+
+
+def format_tools_as_openai(raw_tools: Any) -> list[dict[str, Any]]:
+    """Format FastMCP tool definitions into OpenAI function-calling schema."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": tool.name,
+                "description": tool.description or "",
+                "parameters": get_tool_schema(tool),
+            },
+        }
+        for tool in raw_tools
+    ]
+
+
+def populate_tool_registry(server: FastMCP) -> list[dict[str, Any]]:
+    """Populate GLOBAL_TOOL_REGISTRY from the FastMCP tool manager."""
+    raw_tools = server._tool_manager.list_tools()
+    GLOBAL_TOOL_REGISTRY[:] = format_tools_as_openai(raw_tools)
+    return GLOBAL_TOOL_REGISTRY
 
 
 async def perform_health_checks(context: ArchonContext):
@@ -146,15 +169,7 @@ async def lifespan(server: FastMCP) -> AsyncIterator[ArchonContext]:
             await perform_health_checks(context)
 
             # --- PHYSICAL REGISTRY POPULATION (Phase 4.6.19) ---
-            # Access the server's tool manager
-            raw_tools = server._tool_manager.list_tools()
-            GLOBAL_TOOL_REGISTRY = [
-                {
-                    "type": "function",
-                    "function": {"name": t.name, "description": t.description or "", "parameters": get_tool_schema(t)},
-                }
-                for t in raw_tools
-            ]
+            populate_tool_registry(server)
             logger.info(f"✅ [PID {os.getpid()}] PHYSICAL REGISTRY FINALIZED: {len(GLOBAL_TOOL_REGISTRY)} tools")
 
             _shared_context = context

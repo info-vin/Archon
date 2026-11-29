@@ -70,6 +70,18 @@ export default defineConfig(({ mode }) => {
         exclude: ['tests/playwright/**', 'node_modules', 'tests/e2e/**'],
         testTimeout: 10000,
         hookTimeout: 10000,
+        coverage: {
+          provider: 'v8',
+          reporter: ['text', 'text-summary', 'json-summary', 'lcov'],
+          reportsDirectory: './coverage',
+          exclude: ['node_modules/**', 'tests/**', 'test/**', '**/*.d.ts', '**/*.config.*'],
+          thresholds: {
+            statements: 21,
+            branches: 60,
+            functions: 48,
+            lines: 21,
+          },
+        },
       }
     };
 });
