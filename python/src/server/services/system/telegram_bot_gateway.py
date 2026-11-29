@@ -106,6 +106,24 @@ class TelegramBotGateway:
         res = await self._post_telegram_api("sendMessage", payload, cfg)
         return bool(res.get("ok"))
 
+    async def send_lead_action_card(
+        self,
+        lead: dict[str, Any],
+        chat_id: str | None = None,
+        config: NotificationConfig | None = None,
+    ) -> bool:
+        """Push an interactive dual-track lead card with inline action buttons."""
+        from .telegram_lead_handlers import build_lead_card_payload
+
+        cfg = config or await self.get_config()
+        target_chat = chat_id or cfg.telegram_chat_id
+        if not target_chat:
+            logger.warning("TelegramBotGateway: No target chat_id configured for lead card.")
+            return False
+        payload = build_lead_card_payload(lead, str(target_chat))
+        res = await self._post_telegram_api("sendMessage", payload, cfg)
+        return bool(res.get("ok"))
+
     async def handle_update(
         self,
         update: dict[str, Any],

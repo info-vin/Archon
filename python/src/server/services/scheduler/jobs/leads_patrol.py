@@ -122,10 +122,11 @@ async def run_market_report() -> bool:
 
         from src.server.repositories.base_repository import BaseRepository
         base_repo = BaseRepository(supabase)
+        await run_lead_followup_reminders(supabase_client=supabase)
         # Qualified Leads Only: Filter for high-intent qualified leads
         success, res_dict = base_repo.execute_query(
             supabase.table("leads")
-            .select("company_name, job_title, status, enrichment_score, source_job_url, identified_need")
+            .select("id, company_name, job_title, status, enrichment_score, source_job_url, identified_need, track, location, salary, contact_name")
             .eq("status", "qualified")
             .gt("created_at", last_run_time)
             .order("enrichment_score", desc=True)
@@ -190,6 +191,11 @@ async def run_market_report() -> bool:
                 )
                 await telegram_service.send_message(telegram_report)
                 logger.info("✅ Clockwork: Dispatched qualified leads battlecard to Telegram.")
+                from src.server.services.system.telegram_bot_gateway import telegram_bot_gateway
+
+                for lead in leads[:3]:
+                    if lead.get("id"):
+                        await telegram_bot_gateway.send_lead_action_card(lead)
             except Exception as tg_err:
                 logger.warning(f"Clockwork: Telegram delivery failed: {tg_err}")
 
@@ -254,3 +260,33 @@ async def check_and_resume_dag(scheduler: Any) -> None:
     if alice_date == now_date and bob_date != now_date:
         logger.info("🔗 L2 DAG Catchup: Resuming 'bob_market_report'")
         scheduler._trigger_stateful_daily_event(scheduler._run_market_report, "bob_market_report")
+
+
+async def run_lead_followup_reminders(supabase_client: Any = None) -> int:
+    """Push Telegram follow-up cards for contacted leads whose next_followup_date is due."""
+    from src.server.repositories.base_repository import BaseRepository
+    from src.server.services.system.telegram_bot_gateway import telegram_bot_gateway
+
+    try:
+        supabase = supabase_client or get_supabase_client()
+        repo = BaseRepository(supabase)
+        now_iso = datetime.now(UTC).isoformat()
+        ok, res = repo.execute_query(
+            supabase.table("leads")
+            .select("id, company_name, job_title, track, location, salary, contact_name, source_job_url")
+            .eq("status", "contacted")
+            .lte("next_followup_date", now_iso)
+            .order("next_followup_date")
+            .limit(5),
+            "Fetch due follow-ups",
+        )
+        raw_due = res.get("data", []) if ok and isinstance(res, dict) else []
+        due_leads = raw_due if isinstance(raw_due, list) else []
+        sent = 0
+        for lead in due_leads:
+            if isinstance(lead, dict) and lead.get("id") and await telegram_bot_gateway.send_lead_action_card(lead):
+                sent += 1
+        return sent
+    except Exception as e:
+        logger.warning(f"Clockwork: Lead follow-up reminder check failed: {e}")
+        return 0

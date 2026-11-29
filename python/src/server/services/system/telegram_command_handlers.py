@@ -98,7 +98,20 @@ async def handle_callback_query(
     if ":" not in data:
         return {"status": "ignored", "reason": "invalid_callback_data"}
 
-    action_raw, approval_id = data.split(":", 1)
+    action_raw, item_id = data.split(":", 1)
+    from .telegram_lead_handlers import handle_lead_callback_query, is_lead_callback
+
+    if is_lead_callback(data):
+        return await handle_lead_callback_query(
+            action_raw=action_raw,
+            lead_id=item_id,
+            chat_id=chat_id,
+            callback_id=callback_id,
+            config=config,
+            post_api_fn=post_api_fn,
+        )
+
+    approval_id = item_id
     try:
         action = TelegramApprovalAction(action_raw)
     except ValueError:

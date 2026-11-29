@@ -121,25 +121,42 @@ class LeadEvaluator:
             from ...services.prompt_service import prompt_service
             from ...services.token_usage_service import TokenUsageService
 
-            api_key = await credential_service.get_credential("GEMINI_API_KEY")
-            if not api_key:
-                logger.error("GEMINI_API_KEY missing.")
+            primary_key = await credential_service.get_credential("GEMINI_API_KEY")
+            backup_key = await credential_service.get_credential("GOOGLE_API_KEY")
+            candidate_keys = list(dict.fromkeys(k for k in (primary_key, backup_key) if k))
+            if not candidate_keys:
+                logger.error("GEMINI_API_KEY and GOOGLE_API_KEY missing.")
                 return None
 
-            client = genai.Client(api_key=api_key)
             prompt_template = prompt_service.get_prompt(prompt_name)
             prompt = prompt_template.format(**format_kwargs)
 
-            @retry_with_backoff(max_retries=max_retries, initial_delay=initial_delay)
-            async def _call_llm() -> Any:
-                return await client.aio.models.generate_content(
-                    model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                    contents=prompt
-                )
+            response: Any = None
+            last_error: Exception | None = None
+            for idx, api_key in enumerate(candidate_keys):
+                client = genai.Client(api_key=api_key)
 
-            async with self.rate_limiter.semaphore:
-                await self.rate_limiter.acquire(estimated_tokens=estimated_tokens)
-                response = await _call_llm()
+                @retry_with_backoff(max_retries=max_retries, initial_delay=initial_delay)
+                async def _call_llm(active_client: Any = client) -> Any:
+                    return await active_client.aio.models.generate_content(
+                        model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                        contents=prompt,
+                    )
+
+                try:
+                    async with self.rate_limiter.semaphore:
+                        await self.rate_limiter.acquire(estimated_tokens=estimated_tokens)
+                        response = await _call_llm()
+                    break
+                except Exception as key_err:
+                    last_error = key_err
+                    if idx < len(candidate_keys) - 1:
+                        logger.warning(f"LeadEvaluator: Key #{idx + 1} failed for {prompt_name} ({key_err}); trying fallback.")
+                    else:
+                        raise
+
+            if response is None and last_error is not None:
+                raise last_error
 
             if response and hasattr(response, 'usage_metadata') and response.usage_metadata:
                 try:

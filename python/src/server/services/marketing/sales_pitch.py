@@ -43,14 +43,16 @@ class SalesPitchGenerator:
     ) -> dict[str, Any]:
         try:
             from ..credential_service import credential_service
-            api_key = await credential_service.get_credential("GEMINI_API_KEY")
-            if not api_key:
-                return {"error_code": 401, "message": "GEMINI_API_KEY missing."}
+
+            primary_key = await credential_service.get_credential("GEMINI_API_KEY")
+            backup_key = await credential_service.get_credential("GOOGLE_API_KEY")
+            candidate_keys = list(dict.fromkeys(k for k in (primary_key, backup_key) if k))
+            if not candidate_keys:
+                return {"error_code": 401, "message": "GEMINI_API_KEY and GOOGLE_API_KEY missing."}
 
             rag_strategy_creds = await credential_service.get_credentials_by_category("rag_strategy")
             marketing_model = rag_strategy_creds.get("MARKETING_MODEL") or SYSTEM_MODELS["DEFAULT_TEXT"]
 
-            client = genai.Client(api_key=api_key)
             prompt_key = _TRACK_PROMPT_KEYS.get(track.lower(), "SALES_PITCH")
             sys_prompt = prompt_service.get_prompt(prompt_key)
 
@@ -68,15 +70,31 @@ class SalesPitchGenerator:
                         content_lines.append(f"{label}: {val}")
             user_contents = "\n".join(content_lines)
 
-            @retry_with_backoff(max_retries=2)
-            async def _call_gemini() -> Any:
-                return await client.aio.models.generate_content(
-                    model=marketing_model,
-                    contents=user_contents,
-                    config=types.GenerateContentConfig(system_instruction=sys_prompt),
-                )
+            response: Any = None
+            last_error: Exception | None = None
+            for idx, api_key in enumerate(candidate_keys):
+                client = genai.Client(api_key=api_key)
 
-            response = await _call_gemini()
+                @retry_with_backoff(max_retries=2)
+                async def _call_gemini(active_client: Any = client) -> Any:
+                    return await active_client.aio.models.generate_content(
+                        model=marketing_model,
+                        contents=user_contents,
+                        config=types.GenerateContentConfig(system_instruction=sys_prompt),
+                    )
+
+                try:
+                    response = await _call_gemini()
+                    break
+                except Exception as key_err:
+                    last_error = key_err
+                    if idx < len(candidate_keys) - 1:
+                        logger.warning(f"SalesPitchGenerator: Key #{idx + 1} failed ({key_err}); trying fallback key.")
+                    else:
+                        raise
+
+            if response is None and last_error is not None:
+                raise last_error
 
             # Token Logging
             try:

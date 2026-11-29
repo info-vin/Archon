@@ -1,0 +1,249 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from src.server.schemas.settings import NotificationConfig
+from src.server.services.marketing.sales_pitch import SalesPitchGenerator
+from src.server.services.system.telegram_bot_gateway import TelegramBotGateway
+from src.server.services.system.telegram_lead_handlers import (
+    TelegramLeadAction,
+    build_lead_card_payload,
+    is_lead_callback,
+)
+
+
+def _tg_config() -> NotificationConfig:
+    return NotificationConfig.model_validate({
+        "TELEGRAM_TOKEN": "12345:test",
+        "TELEGRAM_TO": "10001",
+        "TELEGRAM_ALLOWED_CHAT_IDS": "10001",
+    })
+
+
+@pytest.mark.asyncio
+async def test_sales_pitch_falls_back_from_403_gemini_key_to_google_key() -> None:
+    sb = MagicMock()
+    cred_calls: dict[str, str] = {
+        "GEMINI_API_KEY": "bad-gemini-key",
+        "GOOGLE_API_KEY": "good-google-key",
+    }
+
+    async def _fake_get_cred(key: str) -> str | None:
+        return cred_calls.get(key)
+
+    used_keys: list[str] = []
+
+    class _FakeModels:
+        def __init__(self, api_key: str) -> None:
+            self.api_key = api_key
+
+        async def generate_content(self, **kwargs: object) -> SimpleNamespace:
+            used_keys.append(self.api_key)
+            if self.api_key == "bad-gemini-key":
+                raise RuntimeError("403 PERMISSION_DENIED")
+            return SimpleNamespace(
+                text="現況 (As-Is)：缺乏自動化治理。\n目標 (To-Be)：建立低維護債架構。\n結論：約 20 分鐘對齊。",
+                usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=20),
+            )
+
+    def _fake_genai_client(api_key: str) -> SimpleNamespace:
+        return SimpleNamespace(aio=SimpleNamespace(models=_FakeModels(api_key)))
+
+    with (
+        patch("src.server.services.credential_service.credential_service.get_credential", side_effect=_fake_get_cred),
+        patch(
+            "src.server.services.credential_service.credential_service.get_credentials_by_category",
+            new=AsyncMock(return_value={}),
+        ),
+        patch("src.server.services.marketing.sales_pitch.genai.Client", side_effect=_fake_genai_client),
+        patch("asyncio.sleep", new=AsyncMock()),
+    ):
+        res = await SalesPitchGenerator(sb).generate_pitch(
+            company="永恆跨境數位有限公司",
+            job_title="AI 主管",
+            track="david",
+            context={"location": "台北市松山區", "salary": "月薪60,000~90,000元"},
+        )
+
+    assert used_keys[0] == "bad-gemini-key"
+    assert used_keys[-1] == "good-google-key"
+    assert "As-Is" in res["content"]
+    assert res["track"] == "david"
+    assert "linkedin.com" in res["linkedin_xray_url"]
+
+
+def test_build_lead_card_payload_tracks_and_64byte_limit() -> None:
+    lead_id = "12345678-1234-1234-1234-123456789012"
+    base = {
+        "id": lead_id,
+        "company_name": "永恆跨境數位有限公司",
+        "job_title": "AI 主管",
+        "location": "台北市松山區",
+        "salary": "月薪60,000~90,000元",
+        "contact_name": "謝志彥",
+        "source_job_url": "https://www.104.com.tw/job/96sd8",
+    }
+
+    both_payload = build_lead_card_payload({**base, "track": "both"}, "10001")
+    both_buttons = [btn["callback_data"] for row in both_payload["reply_markup"]["inline_keyboard"] for btn in row]
+    assert f"ld_d:{lead_id}" in both_buttons
+    assert f"ld_a:{lead_id}" in both_buttons
+    assert f"ld_s:{lead_id}" in both_buttons
+    assert f"ld_x:{lead_id}" in both_buttons
+    assert all(len(cb.encode("utf-8")) <= 64 for cb in both_buttons)
+    assert all(is_lead_callback(cb) for cb in both_buttons)
+
+    alice_payload = build_lead_card_payload({**base, "track": "alice"}, "10001")
+    alice_row0 = [btn["callback_data"] for btn in alice_payload["reply_markup"]["inline_keyboard"][0]]
+    assert alice_row0 == [f"ld_a:{lead_id}"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("action", "expected_track"),
+    [(TelegramLeadAction.DAVID_PITCH.value, "david"), (TelegramLeadAction.ALICE_PITCH.value, "alice")],
+)
+async def test_lead_callback_david_and_alice_generate_and_persist_pitch(action: str, expected_track: str) -> None:
+    lead_id = "12345678-1234-1234-1234-123456789012"
+    gateway = TelegramBotGateway()
+    cfg = _tg_config()
+    lead_row = {
+        "id": lead_id,
+        "company_name": "永恆跨境數位有限公司",
+        "job_title": "AI 主管",
+        "location": "台北市松山區",
+        "salary": "月薪60,000~90,000元",
+        "contact_name": "謝志彥",
+        "industry": "廣告行銷公關業",
+        "identified_need": "n8n 維護債",
+    }
+
+    sb = MagicMock()
+    sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
+        data=[lead_row]
+    )
+    sb.table.return_value.update.return_value.eq.return_value.execute.return_value = MagicMock(data=[lead_row])
+
+    api_calls: list[tuple[str, dict[str, object]]] = []
+
+    async def _fake_post(method: str, payload: dict[str, object], _cfg: NotificationConfig) -> dict[str, object]:
+        api_calls.append((method, payload))
+        return {"ok": True}
+
+    with (
+        patch("src.server.services.system.telegram_lead_handlers.get_supabase_client", return_value=sb),
+        patch(
+            "src.server.services.marketing.sales_pitch.SalesPitchGenerator.generate_pitch",
+            new=AsyncMock(return_value={"content": "結論版開發信內容", "linkedin_xray_url": "https://google.com/x"}),
+        ) as mock_gen,
+        patch.object(gateway, "_post_telegram_api", side_effect=_fake_post),
+    ):
+        res = await gateway.handle_update(
+            {
+                "update_id": 101,
+                "callback_query": {
+                    "id": "cb-1",
+                    "data": f"{action}:{lead_id}",
+                    "message": {"chat": {"id": 10001}},
+                },
+            },
+            config=cfg,
+        )
+
+    assert res["status"] == "processed"
+    assert res["track"] == expected_track
+    assert mock_gen.await_args is not None
+    assert mock_gen.await_args.kwargs["track"] == expected_track
+    sb.table.return_value.update.assert_called_once_with({"pitch_content": "結論版開發信內容"})
+    methods = [m for m, _ in api_calls]
+    assert methods == ["answerCallbackQuery", "sendMessage"]
+    sent_payload = api_calls[1][1]
+    assert "結論版開發信內容" in str(sent_payload["text"])
+
+
+@pytest.mark.asyncio
+async def test_lead_callback_mark_contacted_sets_ssot_followup_date() -> None:
+    lead_id = "12345678-1234-1234-1234-123456789012"
+    gateway = TelegramBotGateway()
+    cfg = _tg_config()
+
+    sb = MagicMock()
+    sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
+        data=[{"id": lead_id, "company_name": "鑫享科技", "job_title": "AI Engineer"}]
+    )
+    sb.table.return_value.update.return_value.eq.return_value.execute.return_value = MagicMock(data=[{"id": lead_id}])
+
+    with (
+        patch("src.server.services.system.telegram_lead_handlers.get_supabase_client", return_value=sb),
+        patch(
+            "src.server.services.system.telegram_lead_handlers.SettingsService.get_all_settings",
+            return_value={"LEAD_FOLLOWUP_DAYS": "5"},
+        ),
+        patch.object(gateway, "_post_telegram_api", new=AsyncMock(return_value={"ok": True})),
+    ):
+        res = await gateway.handle_update(
+            {
+                "update_id": 102,
+                "callback_query": {
+                    "id": "cb-2",
+                    "data": f"ld_s:{lead_id}",
+                    "message": {"chat": {"id": 10001}},
+                },
+            },
+            config=cfg,
+        )
+
+    assert res["status"] == "processed"
+    assert res["followup_days"] == 5
+    updated = sb.table.return_value.update.call_args[0][0]
+    assert updated["status"] == "contacted"
+    assert "last_contacted_at" in updated
+    assert "next_followup_date" in updated
+
+
+@pytest.mark.asyncio
+async def test_lead_callback_skip_archives_and_missing_returns_not_found() -> None:
+    lead_id = "12345678-1234-1234-1234-123456789012"
+    gateway = TelegramBotGateway()
+    cfg = _tg_config()
+
+    sb = MagicMock()
+    sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.side_effect = [
+        MagicMock(data=[{"id": lead_id, "company_name": "Skip Co", "job_title": "PM"}]),
+        MagicMock(data=[]),
+    ]
+    sb.table.return_value.update.return_value.eq.return_value.execute.return_value = MagicMock(data=[{"id": lead_id}])
+
+    with (
+        patch("src.server.services.system.telegram_lead_handlers.get_supabase_client", return_value=sb),
+        patch.object(gateway, "_post_telegram_api", new=AsyncMock(return_value={"ok": True})),
+    ):
+        res_skip = await gateway.handle_update(
+            {
+                "update_id": 103,
+                "callback_query": {
+                    "id": "cb-3",
+                    "data": f"ld_x:{lead_id}",
+                    "message": {"chat": {"id": 10001}},
+                },
+            },
+            config=cfg,
+        )
+        res_missing = await gateway.handle_update(
+            {
+                "update_id": 104,
+                "callback_query": {
+                    "id": "cb-4",
+                    "data": f"ld_x:{lead_id}",
+                    "message": {"chat": {"id": 10001}},
+                },
+            },
+            config=cfg,
+        )
+
+    assert res_skip["status"] == "processed"
+    sb.table.return_value.update.assert_called_once_with(
+        {"status": "archived", "auto_archived_reason": "telegram_skipped"}
+    )
+    assert res_missing["status"] == "not_found"
