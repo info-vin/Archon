@@ -29,7 +29,7 @@ jobs:
 
       - name: Run Git-Log-Verified Unreferenced Script Audit
         run: |
-          PYTHONPATH=python/src uv run python -c "
+          PYTHONPATH=python uv run --no-project python -c "
           import json, sys
           from pathlib import Path
           from src.server.services.scheduler.jobs.script_audit_helper import find_unreferenced_scripts
