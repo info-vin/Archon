@@ -62,5 +62,10 @@ async def discover_ollama_models(base_urls: list[str], session: aiohttp.ClientSe
                     all_models.extend(models)
                     logger.info(f"Discovered {len(models)} Ollama models from {base_url}")
         except Exception as e:
-            logger.error(f"Error discovering Ollama models from {base_url}: {e}")
+            logger.error(
+                "Error discovering Ollama models from %s: %s status_code=%s",
+                base_url,
+                type(e).__name__,
+                getattr(e, "status_code", None),
+            )
     return all_models

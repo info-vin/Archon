@@ -1,5 +1,6 @@
 """Provider catalog discovery. HTTP and the OpenAI client are mocked."""
 
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -41,7 +42,7 @@ class _Session:
         return result
 
 
-async def test_ollama_discovery_classifies_models_and_skips_failures() -> None:
+async def test_ollama_discovery_classifies_models_and_skips_failures(caplog: pytest.LogCaptureFixture) -> None:
     tags = {
         "models": [
             {"name": "llava-llama3:latest"},
@@ -53,19 +54,20 @@ async def test_ollama_discovery_classifies_models_and_skips_failures() -> None:
         {
             "http://127.0.0.1:11434/api/tags": _Response(200, tags),
             "http://127.0.0.1:11435/api/tags": _Response(404, {}),
-            "http://127.0.0.1:11436/api/tags": RuntimeError("down"),
+            "http://127.0.0.1:11436/api/tags": RuntimeError("down sk-ollamafragment"),
         }
     )
     probe = AsyncMock(return_value=True)
-    models = await discover_ollama_models(
-        [
-            "http://127.0.0.1:11434/v1",
-            "http://127.0.0.1:11435",
-            "http://127.0.0.1:11436",
-        ],
-        session,  # type: ignore[arg-type]
-        probe,
-    )
+    with caplog.at_level(logging.ERROR):
+        models = await discover_ollama_models(
+            [
+                "http://127.0.0.1:11434/v1",
+                "http://127.0.0.1:11435",
+                "http://127.0.0.1:11436",
+            ],
+            session,  # type: ignore[arg-type]
+            probe,
+        )
     assert session.urls[0] == "http://127.0.0.1:11434/api/tags"
     by_name = {model.name: model for model in models}
     vision = by_name["llava-llama3:latest"]
@@ -79,33 +81,71 @@ async def test_ollama_discovery_classifies_models_and_skips_failures() -> None:
     assert embed.aliases == []
     assert by_name["mystery"].context_window == 4096
     assert len(models) == 3
+    assert "sk-ollamafragment" not in caplog.text
 
 
-async def test_openai_discovery_maps_known_models_and_swallows_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Client:
-        def __init__(self, api_key: str) -> None:
-            self.api_key = api_key
+class _OpenAIClient:
+    def __init__(self, **kwargs: object) -> None:
+        self.kwargs = kwargs
 
-        async def list(self) -> SimpleNamespace:
-            return SimpleNamespace(data=[SimpleNamespace(id="gpt-4o"), SimpleNamespace(id="custom-x")])
+    async def list(self) -> SimpleNamespace:
+        list_result = self.kwargs.get("list_result")
+        if isinstance(list_result, Exception):
+            raise list_result
+        if isinstance(list_result, SimpleNamespace):
+            return list_result
+        return SimpleNamespace(data=[])
 
-        @property
-        def models(self) -> "Client":
-            return self
+    @property
+    def models(self) -> "_OpenAIClient":
+        return self
+
+
+def _patch_openai(monkeypatch: pytest.MonkeyPatch, seen: dict[str, object], list_result: object) -> None:
+    class Client(_OpenAIClient):
+        def __init__(self, **kwargs: object) -> None:
+            seen.clear()
+            seen.update(kwargs)
+            super().__init__(**kwargs, list_result=list_result)
 
     monkeypatch.setattr("src.server.services.discovery.providers.openai_handler.openai.AsyncOpenAI", Client)
+
+
+async def test_openai_discovery_passes_timeout_and_maps_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+    _patch_openai(
+        monkeypatch,
+        seen,
+        SimpleNamespace(data=[SimpleNamespace(id="gpt-4o"), SimpleNamespace(id="custom-x")]),
+    )
     models = await discover_openai_models("test-openai-key")
+    assert seen["timeout"] == 10
+    assert seen["max_retries"] == 0
     assert [model.name for model in models] == ["gpt-4o", "custom-x"]
     assert models[0].supports_vision is True
     assert models[1].description == "OpenAI model custom-x"
     assert "test-openai-key" not in models[1].description
 
-    class Boom:
-        def __init__(self, api_key: str) -> None:
-            raise RuntimeError("offline")
 
-    monkeypatch.setattr("src.server.services.discovery.providers.openai_handler.openai.AsyncOpenAI", Boom)
-    assert await discover_openai_models("test-openai-key") == []
+async def test_openai_error_log_keeps_type_and_status_without_key_text(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    fragment = "sk-testfragment"
+
+    class KeyEcho(Exception):
+        def __init__(self) -> None:
+            super().__init__(f"rejected {fragment}")
+            self.status_code = 401
+
+    seen: dict[str, object] = {}
+    _patch_openai(monkeypatch, seen, KeyEcho())
+    with caplog.at_level(logging.ERROR):
+        assert await discover_openai_models("test-openai-key") == []
+    assert seen["timeout"] == 10
+    assert seen["max_retries"] == 0
+    assert fragment not in caplog.text
+    assert "KeyEcho" in caplog.text
+    assert "status_code=401" in caplog.text
 
 
 @pytest.mark.parametrize(
