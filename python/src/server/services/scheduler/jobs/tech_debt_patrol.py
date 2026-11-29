@@ -14,12 +14,9 @@ async def run_tech_debt_audit() -> None:
     """Scans PRPs and scripts for technical debt, and dispatches DevBot if needed."""
     logger.info("🧹 Clockwork: Starting Tech Debt Patrol...")
     try:
-        import glob
-        import os
-        import time
-
         from src.server.services.agent_service import agent_service
         from src.server.services.projects.task_service import task_service
+        from src.server.services.scheduler.jobs.script_audit_helper import find_unreferenced_scripts
         from src.server.services.scheduler.utils import get_default_project_id, resolve_project_root
         from src.server.services.shared_constants import AI_AGENT_ROLES
         from src.server.utils import get_supabase_client
@@ -36,29 +33,18 @@ async def run_tech_debt_audit() -> None:
                 f"PRPs directory is cluttered ({len(prp_files)} unarchived files). Please archive completed phases."
             )
 
-        # 2. Check stale scripts (older than 14 days)
-        fourteen_days_ago = time.time() - (14 * 24 * 3600)
-        stale_scripts = []
-
-        script_patterns = [
-            str(project_root / "scripts" / "*.py"),
-            str(project_root / "scripts" / "*.sh"),
-            str(project_root / "python" / "scripts" / "*.py")
-        ]
-
-        for pattern in script_patterns:
-            for filepath in glob.glob(pattern):
-                if os.path.isfile(filepath):
-                    mtime = os.path.getmtime(filepath)
-                    if mtime < fourteen_days_ago:
-                        stale_scripts.append(os.path.relpath(filepath, str(project_root)))
+        # 2. Check stale & unreferenced scripts (verified against git log + build/CI/code references)
+        stale_scripts, prunable_archive = find_unreferenced_scripts(project_root)
 
         if stale_scripts:
-            stale_msg = f"Found {len(stale_scripts)} stale script(s) (no modifications in > 14 days):\n"
-            stale_msg += "\n".join([f"- {s}" for s in stale_scripts[:5]])
-            if len(stale_scripts) > 5:
-                stale_msg += "\n..."
+            stale_msg = f"Found {len(stale_scripts)} stale, unreferenced script(s) (git log > 14 days):\n"
+            stale_msg += "\n".join([f"- {s}" for s in stale_scripts[:10]])
             warnings.append(stale_msg)
+
+        if prunable_archive:
+            prune_msg = f"Found {len(prunable_archive)} unreferenced archived script(s) safe to delete (git log > 30 days):\n"
+            prune_msg += "\n".join([f"- {s}" for s in prunable_archive[:10]])
+            warnings.append(prune_msg)
 
         if not warnings:
             logger.info("✅ Clockwork: Tech Debt Patrol found no issues.")
