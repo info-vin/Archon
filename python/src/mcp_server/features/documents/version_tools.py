@@ -33,7 +33,7 @@ def optimize_version_response(version: dict) -> dict:
     return version
 
 
-def register_version_tools(mcp: FastMCP):
+def register_version_tools(mcp: FastMCP) -> None:
     """Register consolidated version management tools with the MCP server."""
 
     @mcp.tool()

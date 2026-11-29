@@ -191,7 +191,7 @@
 | :--- | :--- | :--- |
 | **靜態語法與型別分析** | `make lint`<br>`make lint-fe`<br>`make lint-be` | **時機**: 提交程式碼 (Commit/Push) 前。<br>**說明**: 確保代碼符合 Biome/ESLint/Ruff 規範及 MyPy 型別安全。 |
 | **全域 Persona 物理巡檢** | `make persona-audit` | **時機**: 涉及 RBAC 權限或核心流程修改後。<br>**說明**: 確保五大核心角色 (Alice, Bob, Charlie, David, Agents) 的工作流程暢通，且回傳非零退出碼以防錯誤被吞。 |
-| **階段與型別健康度稽核** | `make phase-audit` | **時機**: 階段性驗收、開啟新 Phase 或架構重構後。<br>**說明**: 物理掃描 PRPs 斷層，公證後端四大架構 (MCP/Agents/Services/API Routes) 17 個子分區之動態型別健康度。 |
+| **階段與型別健康度稽核** | `make phase-audit` | **時機**: 階段性驗收、開啟新 Phase 或架構重構後。<br>**說明**: 物理掃描 PRPs 斷層，並以整個 python/src 的 `mypy --disallow-untyped-defs` error 數（按分區列出，並與基準比較）公證後端型別。 |
 | **數位雙生偵察員 (容器化)** | `make twin-scout` | **時機**: UI 流程大改或部署前。<br>**說明**: 透過 Headless 瀏覽器在容器內進行使用者體驗的盲測公證。 |
 | **數位雙生偵察員 (本機行動)** | `make twin-scout-action` | **時機**: 需肉眼觀察或繼承本機登入狀態時。<br>**說明**: 帶有 UI (Headed) 的原生執行模式，適合測試星型群聊動態渲染等場景。 |
 | **數位雙生百關動態模擬** | `make twin-simulator` | **時機**: 驗證極端混沌環境下的 UI 自癒能力時。<br>**說明**: 跑百關 E2E 模擬矩陣驗證（限額執行前幾關防超時），會搭配 `make twin-gen-levels` 生成與 `make twin-record` 單關錄影除錯。 |
@@ -645,7 +645,7 @@ Phase 4.4.5 引入了 **Clockwork** 進行系統自動檢測。
 ## 附錄 B：技術債監控 (Technical Debt Monitor)
 
 > **結算日期**: Phase 5.11.3
-> **狀態**: 🟢 **全系統 0 Monolith 巨型檔案 (>400行)**，由 `make phase-audit` (Step 6) 與 `make tech-debt-audit` 自動化動態監控過期腳本與 PRPs 雜亂檔案。
+> **狀態**: 🟢 **全系統 0 Monolith 巨型檔案 (>400行)**，由 `make phase-audit` 的 `monolith_check` 自動化動態監控；過期腳本與 PRPs 雜亂檔案由 `make tech-debt-audit` 監控。
 
 ### 第三方依賴已知問題 (Third-Party Known Issues)
 1. **`notebooklm-py` MCP 註冊失敗 (0.8.1 vs FastMCP 2.12.4)**

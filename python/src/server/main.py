@@ -235,7 +235,7 @@ async def api_health_check_route():
 # Export the app directly for uvicorn to use
 
 
-def main():
+def main() -> None:
     """Main entry point for running the server."""
     import uvicorn
 

@@ -5,7 +5,7 @@ from .file_operation_tools import developer_file_tools
 from .version_control_tools import developer_version_control_tools
 
 
-def register_developer_tools(mcp: FastMCP):
+def register_developer_tools(mcp: FastMCP) -> None:
     """Register all developer tools with the MCP server."""
 
     # Register file operation tools

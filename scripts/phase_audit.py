@@ -163,13 +163,10 @@ def docker_deploy_sync_audit():
         print(f"✅ Dockerfile.server and deploy_to_hf.sh are 100% in sync.")
 
 def architecture_health_audit():
-    print_header("Step 6: Four Major Backend Architectures Health Check")
-    try:
-        sys.path.insert(0, os.path.dirname(__file__))
-        from backend_type_health import generate_health_report_markdown
-        print(generate_health_report_markdown())
-    except Exception as e:
-        print(f"❌ Architecture health audit failed: {e}")
+    print_header("Step 6: Backend Type Health (mypy --disallow-untyped-defs errors)")
+    sys.path.insert(0, os.path.dirname(__file__))
+    from backend_type_health import generate_health_report_markdown
+    print(generate_health_report_markdown())
 
 def schema_sync_audit():
     import re

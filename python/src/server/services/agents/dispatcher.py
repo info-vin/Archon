@@ -6,6 +6,7 @@ different agent execution behaviors into independent strategies.
 
 import asyncio
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import Any
 
 from src.server.config.logfire_config import get_logger
@@ -309,7 +310,7 @@ class AgentDispatcher:
             DraftFromLeadsStrategy(),
         )
 
-    def register_strategy(self, condition_func: Any, strategy: BaseAgentStrategy):
+    def register_strategy(self, condition_func: Callable[..., bool], strategy: BaseAgentStrategy) -> None:
         self._strategies.append((condition_func, strategy))
 
     def get_strategy(self, agent_id: str, task_data: dict[str, Any]) -> BaseAgentStrategy:

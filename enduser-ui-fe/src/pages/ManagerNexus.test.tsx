@@ -2,6 +2,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { ManagerNexus } from './ManagerNexus';
 import { AuthProvider } from '@/hooks/useAuth';
+import { OpLoadPanel } from '../features/manager/components/OpLoadPanel';
 
 // Define the icons mock to ensure XIcon exists
 vi.mock('../components/Icons', async (importOriginal) => {
@@ -92,23 +93,39 @@ describe('ManagerNexus Reliability Verification', () => {
     console.log("✅ Success: ManagerNexus rendered and Spec Panel opened without crashing.");
   });
 
-  it('renders DevOps proposals within Op Load tab without crashing (BUG-054 Fix Verification)', async () => {
+  it('keeps the removed Op Load card off Manager Nexus', async () => {
     render(
       <AuthProvider>
         <ManagerNexus />
       </AuthProvider>
     );
 
-    // 1. Navigate to Op Load
-    const opLoadCard = await screen.findByText(/Op Load/i);
-    fireEvent.click(opLoadCard);
+    expect(await screen.findByText(/Manager Nexus/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Op Load/i)).not.toBeInTheDocument();
+  });
 
-    // 2. Switch to DevOps tab
-    const devOpsTab = await screen.findByRole('button', { name: /Dev Ops/i });
-    fireEvent.click(devOpsTab);
+  it('renders DevOps proposals in the Op Load panel without crashing (BUG-054 Fix Verification)', async () => {
+    render(
+      <OpLoadPanel
+        commanderTrends={[]}
+        approvals={{ blogs: [], leads: [] }}
+        codeProposals={[
+          {
+            id: 'change-1',
+            type: 'file',
+            created_at: new Date().toISOString(),
+            request_payload: { description: 'Update API' },
+          },
+        ]}
+        processingId={null}
+        setProcessingId={() => undefined}
+        handleApproveContent={async () => undefined}
+        handleCodeAction={async () => undefined}
+        fetchData={async () => undefined}
+      />
+    );
 
-    // 3. Verify real data from getPendingChanges mock is visible
+    fireEvent.click(await screen.findByRole('button', { name: /Dev Ops/i }));
     expect(await screen.findByText(/Update API/i)).toBeInTheDocument();
-    console.log("✅ Success: DevOps proposals rendered correctly in Nexus.");
   });
 });

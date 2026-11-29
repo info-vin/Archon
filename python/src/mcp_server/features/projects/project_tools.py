@@ -52,7 +52,7 @@ def optimize_project_response(project: dict) -> dict:
     return project
 
 
-def register_project_tools(mcp: FastMCP):
+def register_project_tools(mcp: FastMCP) -> None:
     """Register consolidated project management tools with the MCP server."""
 
     @mcp.tool()

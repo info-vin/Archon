@@ -18,7 +18,7 @@ from ..core import perform_health_checks
 logger = logging.getLogger(__name__)
 
 
-def register_infra_tools(mcp: FastMCP):
+def register_infra_tools(mcp: FastMCP) -> None:
     """Register infrastructure tools with the MCP server."""
 
     @mcp.custom_route("/sessions", methods=["GET"])

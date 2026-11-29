@@ -13,12 +13,12 @@ def get_active_orchestration(progress_id: str) -> Optional["CrawlingService"]:
     return _active_orchestrations.get(progress_id)
 
 
-def register_orchestration(progress_id: str, orchestration: "CrawlingService"):
+def register_orchestration(progress_id: str, orchestration: "CrawlingService") -> None:
     """Register an active orchestration service."""
     _active_orchestrations[progress_id] = orchestration
 
 
-def unregister_orchestration(progress_id: str):
+def unregister_orchestration(progress_id: str) -> None:
     """Unregister an orchestration service."""
     if progress_id in _active_orchestrations:
         del _active_orchestrations[progress_id]

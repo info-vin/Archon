@@ -291,7 +291,14 @@ class SchedulerService:
         await report_service.generate_monthly_executive_summary()
     async def _run_api_deprecation_scan(self) -> None: await sentinel_patrol.run_api_deprecation_scan()
     async def _run_task_dispatcher(self) -> None: await task_dispatcher.run_task_dispatcher()
-    async def _run_architecture_health_audit(self) -> None: await architecture_patrol.run_architecture_health_audit()
+    async def _run_architecture_health_audit(self) -> None:
+        verdict = await architecture_patrol.run_architecture_health_audit()
+        logger.info(
+            "architecture_health_audit status=%s errors=%s baseline_errors=%s",
+            verdict.get("status"),
+            verdict.get("errors"),
+            verdict.get("baseline_errors"),
+        )
 
     @API_RETRY_POLICY
     async def _run_engineering_retrospective(self) -> None: await tech_debt_patrol.run_engineering_retrospective()
