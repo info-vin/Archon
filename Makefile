@@ -373,9 +373,14 @@ deploy-hf:
 	@echo "🚀 Starting Hugging Face Spaces deployment..."
 	@bash scripts/deploy_to_hf.sh
 
+# Same groups as .github/workflows/dev-twins-pr-checks.yml:
+# uv sync --frozen --group dev --group mcp --group agents --group server
+# requests is already in the dev group. A dev-only sync makes Step 6 report 90, not 85.
+UV_BACKEND_GROUPS := --group dev --group mcp --group agents --group server
+
 # Phase Audit Automation
 phase-audit:
-	@set -a; [ -f .env ] && . ./.env; set +a; $(UV) run --with requests python scripts/phase_audit.py
+	@set -a; [ -f .env ] && . ./.env; set +a; $(UV) run --project python --frozen $(UV_BACKEND_GROUPS) python scripts/phase_audit.py
 
 test-lean:
 	@echo "--- Testing Lean 4 Subproject (lean_proofs) ---"

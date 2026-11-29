@@ -22,6 +22,18 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 BASELINE_PATH = SCRIPT_DIR / "baselines" / "health_baseline.json"
 JSON_MARKER = "--- backend-type-health-json ---"
 MYPY_TIMEOUT_SECONDS = 300
+# Same groups as dev-twins-pr-checks.yml `uv sync --frozen` and Makefile UV_BACKEND_GROUPS.
+# `uv run` alone installs the project plus dev. server/mcp/agents stay out, and mypy then
+# reports 90 errors (Services 19, API Routes 13) instead of the baseline 85.
+PR_CHECK_GROUPS: tuple[str, ...] = ("dev", "mcp", "agents", "server")
+# fastapi is not in the base dependencies or the dev group; server, mcp, and agents all ship it.
+PR_CHECK_GROUP_PROBE = "import fastapi"
+INCOMPLETE_GROUPS_HINT = (
+    "mypy ran without the PR CI dependency groups (dev, mcp, agents, server), "
+    "so this count can disagree with scripts/baselines/health_baseline.json. "
+    "Use `make phase-audit`, which syncs the same groups as "
+    ".github/workflows/dev-twins-pr-checks.yml."
+)
 
 PARTITIONS: tuple[tuple[str, str, str], ...] = (
     ("mcp", "MCP", "src/mcp_server/"),
@@ -143,6 +155,21 @@ def _is_module_missing(completed: subprocess.CompletedProcess[str]) -> bool:
     return "No module named mypy" in blob
 
 
+def uv_mypy_command(uv_bin: str, python_root: Path) -> list[str]:
+    """mypy via uv with the same frozen groups PR CI syncs before type health."""
+    command = [uv_bin, "run", "--directory", str(python_root), "--frozen"]
+    for group in PR_CHECK_GROUPS:
+        command.extend(["--group", group])
+    command.append("mypy")
+    command.extend(_mypy_args())
+    return command
+
+
+def _interpreter_has_pr_groups(python_executable: str) -> bool:
+    completed = _run_command([python_executable, "-c", PR_CHECK_GROUP_PROBE], Path.cwd())
+    return completed.returncode == 0
+
+
 def _run_command(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
@@ -186,17 +213,29 @@ def _validated_error_counts(
     raise MypyInvocationError(f"mypy failed with exit code {completed.returncode}: {detail[:800]}")
 
 
-def run_mypy(python_root: Path) -> dict[str, int]:
+def run_mypy(python_root: Path) -> tuple[dict[str, int], bool]:
+    """Return error counts and whether they came from an interpreter missing PR CI groups.
+
+    The second value is true only when mypy ran, the groups were missing, and uv could not
+    re-run it. Callers should say so when that count disagrees with the baseline.
+    """
     completed = _run_command([sys.executable, "-m", "mypy", *_mypy_args()], python_root)
-    if _is_module_missing(completed):
-        uv_bin = shutil.which("uv")
-        if uv_bin is None:
+    missing_mypy = _is_module_missing(completed)
+    missing_groups = False if missing_mypy else not _interpreter_has_pr_groups(sys.executable)
+    if not missing_mypy and not missing_groups:
+        return _validated_error_counts(completed, python_root), False
+
+    uv_bin = shutil.which("uv")
+    if uv_bin is None:
+        if missing_mypy:
             detail = (completed.stderr or completed.stdout or "").strip()
             raise MypyInvocationError(
                 "mypy is not installed in this interpreter and uv is not on PATH. " + detail
             )
-        completed = _run_command([uv_bin, "run", "--directory", str(python_root), "mypy", *_mypy_args()], python_root)
-    return _validated_error_counts(completed, python_root)
+        return _validated_error_counts(completed, python_root), True
+
+    repaired = _run_command(uv_mypy_command(uv_bin, python_root), python_root)
+    return _validated_error_counts(repaired, python_root), False
 
 
 REQUIRED_BASELINE_FIELDS = ("source_commit", "measured_at", "generated_by", "total_errors", "partitions")
@@ -396,8 +435,12 @@ def collect_type_health() -> dict[str, object]:
     file_rows = iter_python_files(python_root / "src")
     if not file_rows:
         raise MypyInvocationError(f"No Python files found under {python_root / 'src'}")
-    error_counts = run_mypy(python_root)
-    return assemble_report(file_rows, error_counts, load_baseline())
+    error_counts, deps_incomplete = run_mypy(python_root)
+    report = assemble_report(file_rows, error_counts, load_baseline())
+    total = report["total"]
+    if deps_incomplete and isinstance(total, dict) and total.get("status") != "unchanged":
+        print(INCOMPLETE_GROUPS_HINT, file=sys.stderr)
+    return report
 
 
 def _cell(value: object) -> str:
