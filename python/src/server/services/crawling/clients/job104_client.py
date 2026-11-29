@@ -1,5 +1,6 @@
 import asyncio
 import random
+from typing import Any, TypedDict
 from urllib.parse import quote
 
 from curl_cffi import requests as curl_requests
@@ -15,6 +16,65 @@ class CrawlerBlockedException(Exception):
     pass
 
 
+class JobDetailPayload(TypedDict, total=False):
+    description: str | None
+    location: str | None
+    salary: str | None
+    contact_name: str | None
+    company_website: str | None
+    appear_date: str | None
+    company_employees: str | None
+    industry: str | None
+
+
+def extract_job_id_from_url(job_url: str | None) -> str | None:
+    """Extract 104 job ID from a standard 104 job URL."""
+    if not job_url or "/job/" not in job_url:
+        return None
+    raw_id = job_url.split("?")[0].split("/job/")[1].strip("/")
+    return raw_id or None
+
+
+def _clean_text(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def parse_job_detail_payload(raw_json: dict[str, Any]) -> JobDetailPayload:
+    """Extract structured job, salary, location, and HR contact fields from 104 detail JSON."""
+    data = raw_json.get("data")
+    if not isinstance(data, dict):
+        return {}
+
+    raw_job_detail = data.get("jobDetail")
+    job_detail: dict[str, Any] = raw_job_detail if isinstance(raw_job_detail, dict) else {}
+    raw_contact = data.get("contact")
+    contact: dict[str, Any] = raw_contact if isinstance(raw_contact, dict) else {}
+    raw_header = data.get("header")
+    header: dict[str, Any] = raw_header if isinstance(raw_header, dict) else {}
+
+    region = _clean_text(job_detail.get("addressRegion"))
+    detail = _clean_text(job_detail.get("addressDetail"))
+    location: str | None
+    if region and detail:
+        location = detail if detail.startswith(region) else f"{region} {detail}"
+    else:
+        location = region or detail
+
+    return JobDetailPayload(
+        description=_clean_text(job_detail.get("jobDescription")),
+        location=location,
+        salary=_clean_text(job_detail.get("salary")),
+        contact_name=_clean_text(contact.get("hrName")),
+        company_website=_clean_text(header.get("custUrl")),
+        appear_date=_clean_text(header.get("appearDate")),
+        company_employees=_clean_text(data.get("employees")),
+        industry=_clean_text(data.get("industry")),
+    )
+
+
 class JobData(BaseModel):
     title: str
     company: str
@@ -26,6 +86,10 @@ class JobData(BaseModel):
     skills: list[str] | None = None
     source: str = "104"
     company_website: str | None = None
+    contact_name: str | None = None
+    company_employees: str | None = None
+    industry: str | None = None
+    appear_date: str | None = None
     keyword: str | None = None
 
     identified_need: str | None = None
@@ -83,7 +147,7 @@ class Job104Crawler:
             for item in raw_jobs[:limit]:
                 raw_link = item.get("link", {}).get("job", "")
                 url = f"https:{raw_link}" if raw_link.startswith("//") else raw_link
-                real_id = url.split("?")[0].split("/job/")[1] if "/job/" in url else None
+                real_id = extract_job_id_from_url(url)
                 parsed_jobs.append(
                     JobData(
                         title=item.get("jobName", "Unknown"),
@@ -101,13 +165,12 @@ class Job104Crawler:
             logger.exception(f"Error fetching jobs: {e}")
             return []
 
-    def _fetch_job_detail_sync(self, client: curl_requests.Session, job_id: str, job_url: str | None) -> str | None:
+    def _fetch_job_detail_payload_sync(
+        self, client: curl_requests.Session, job_id: str, job_url: str | None
+    ) -> JobDetailPayload | None:
         try:
             url = f"{self.detail_base_url}{job_id}"
-            headers = self.get_headers()
-            if job_url:
-                headers["Referer"] = job_url
-                client.get(job_url, headers=headers)
+            headers = self.get_headers(referer=job_url or "https://www.104.com.tw/jobs/search/")
             response = client.get(url, headers=headers)
             if response.status_code == 429:
                 logger.warning("429 Too Many Requests detected during detail fetch. Backing off.")
@@ -115,22 +178,51 @@ class Job104Crawler:
             if response.status_code == 503:
                 logger.warning("503 Service Unavailable during detail fetch.")
                 return None
-            return (
-                response.json().get("data", {}).get("jobDetail", {}).get("jobDescription")
-                if response.status_code == 200
-                else None
-            )
+            content_type = response.headers.get("content-type", "")
+            if response.status_code != 200 or "application/json" not in content_type:
+                logger.warning(
+                    f"104 detail fetch non-JSON/non-200 | job_id={job_id} | status={response.status_code} | ct={content_type}"
+                )
+                return None
+            raw_json = response.json()
+            if not isinstance(raw_json, dict):
+                return None
+            return parse_job_detail_payload(raw_json)
         except Exception as e:
             logger.exception(f"Error fetching job detail: {e}")
             return None
+
+    def _fetch_job_detail_sync(self, client: curl_requests.Session, job_id: str, job_url: str | None) -> str | None:
+        payload = self._fetch_job_detail_payload_sync(client, job_id, job_url)
+        return payload.get("description") if payload else None
+
+    async def fetch_job_detail_by_url(
+        self, job_url: str, client: curl_requests.Session | None = None
+    ) -> JobDetailPayload | None:
+        """Fetch structured 104 job detail fields directly from a 104 job URL."""
+        job_id = extract_job_id_from_url(job_url)
+        if not job_id:
+            return None
+
+        def _fetch_one(session: curl_requests.Session) -> JobDetailPayload | None:
+            return self._fetch_job_detail_payload_sync(session, job_id, job_url)
+
+        if client:
+            return await asyncio.to_thread(_fetch_one, client)
+
+        def _with_session() -> JobDetailPayload | None:
+            with self.create_session() as new_client:
+                return _fetch_one(new_client)
+
+        return await asyncio.to_thread(_with_session)
 
     def create_session(self) -> curl_requests.Session:
         from ....services.settings_service import SettingsService
         proxy_url = SettingsService().get_setting("CRAWLER_PROXY_URL")
         proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
-        impersonates = ["chrome110", "chrome120", "safari15_3", "safari17_0", "edge101"] # 合法
+        # Use chrome120 TLS fingerprint to match Chrome Sec-Fetch-* CORS headers (avoids Cloudflare 403)
         return curl_requests.Session(
-            impersonate=random.choice(impersonates), headers=self.get_headers(), timeout=20.0, proxies=proxies  # type: ignore
+            impersonate="chrome120", timeout=20.0, proxies=proxies  # type: ignore
         )
 
     async def search_jobs(self, keyword: str, limit: int = 8, client: curl_requests.Session | None = None, page: int = 1) -> list[JobData]:
@@ -159,8 +251,18 @@ class Job104Crawler:
                         if i > 0:
                             import time
                             time.sleep(random.uniform(3.0, 7.0)) # Increased jitter
-                        detail = self._fetch_job_detail_sync(session, job.real_id, job.url)
-                        job.description_full = detail or f"[Snippet Only] {job.description}"
+                        payload = self._fetch_job_detail_payload_sync(session, job.real_id, job.url)
+                        if payload:
+                            job.description_full = payload.get("description") or f"[Snippet Only] {job.description}"
+                            job.location = payload.get("location") or job.location
+                            job.salary = payload.get("salary") or job.salary
+                            job.contact_name = payload.get("contact_name") or job.contact_name
+                            job.company_website = payload.get("company_website") or job.company_website
+                            job.appear_date = payload.get("appear_date") or job.appear_date
+                            job.company_employees = payload.get("company_employees") or job.company_employees
+                            job.industry = payload.get("industry") or job.industry
+                        else:
+                            job.description_full = f"[Snippet Only] {job.description}"
                 return jobs
             except CrawlerBlockedException:
                 raise

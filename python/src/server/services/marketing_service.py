@@ -188,10 +188,18 @@ class MarketingService(BaseRepository):
 
     # --- 2. AI Content & Approvals (ContentHandler) ---
 
-    async def generate_pitch(self, company: str, job_title: str) -> PitchResultDict | dict[str, Any]:
+    async def generate_pitch(
+        self,
+        company: str,
+        job_title: str,
+        track: str = "alice",
+        context: dict[str, str | None] | None = None,
+    ) -> PitchResultDict | dict[str, Any]:
         from .marketing.content_handler import ContentHandler
 
-        return await ContentHandler(self.supabase_client).generate_pitch(company, job_title)
+        return await ContentHandler(self.supabase_client).generate_pitch(
+            company, job_title, track=track, context=context
+        )
 
     async def generate_visual_asset(self, style: str) -> VisualAssetDict | dict[str, Any]:
         from .marketing.content_handler import ContentHandler

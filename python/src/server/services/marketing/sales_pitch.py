@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 from typing import Any
+from urllib.parse import quote_plus
 
 from google import genai
 from google.genai import types
@@ -14,14 +15,32 @@ from .content_handler import get_logger
 
 logger = get_logger(__name__)
 
+_TRACK_PROMPT_KEYS: dict[str, str] = {
+    "alice": "SALES_PITCH",
+    "david": "DAVID_JOB_PITCH",
+    "both": "DUAL_TRACK_PITCH",
+}
+
+
+def build_linkedin_xray_url(company: str, roles: str = "CEO OR CTO OR VP OR 總經理 OR 執行長 OR 資訊長") -> str:
+    """Build a zero-cost Google X-Ray search URL to locate decision-makers on LinkedIn."""
+    query = f'site:tw.linkedin.com/in/ "{company}" ({roles})'
+    return f"https://www.google.com/search?q={quote_plus(query)}"
+
 
 class SalesPitchGenerator:
-    """Handles sales pitch AI generation workflows."""
+    """Handles dual-track sales pitch & executive job outreach generation workflows."""
 
     def __init__(self, supabase_client: Any) -> None:
         self.supabase_client = supabase_client
 
-    async def generate_pitch(self, company: str, job_title: str) -> dict:
+    async def generate_pitch(
+        self,
+        company: str,
+        job_title: str,
+        track: str = "alice",
+        context: dict[str, str | None] | None = None,
+    ) -> dict[str, Any]:
         try:
             from ..credential_service import credential_service
             api_key = await credential_service.get_credential("GEMINI_API_KEY")
@@ -32,13 +51,28 @@ class SalesPitchGenerator:
             marketing_model = rag_strategy_creds.get("MARKETING_MODEL") or SYSTEM_MODELS["DEFAULT_TEXT"]
 
             client = genai.Client(api_key=api_key)
-            sys_prompt = prompt_service.get_prompt("SALES_PITCH")
+            prompt_key = _TRACK_PROMPT_KEYS.get(track.lower(), "SALES_PITCH")
+            sys_prompt = prompt_service.get_prompt(prompt_key)
+
+            content_lines = [f"Company: {company}", f"Role: {job_title}", f"Track: {track}"]
+            if context:
+                for label, key in (
+                    ("Location", "location"),
+                    ("Salary", "salary"),
+                    ("Contact", "contact_name"),
+                    ("Industry", "industry"),
+                    ("Identified Need", "identified_need"),
+                ):
+                    val = context.get(key)
+                    if val:
+                        content_lines.append(f"{label}: {val}")
+            user_contents = "\n".join(content_lines)
 
             @retry_with_backoff(max_retries=2)
             async def _call_gemini() -> Any:
                 return await client.aio.models.generate_content(
                     model=marketing_model,
-                    contents=f"Company: {company}\nRole: {job_title}",
+                    contents=user_contents,
                     config=types.GenerateContentConfig(system_instruction=sys_prompt),
                 )
 
@@ -63,7 +97,12 @@ class SalesPitchGenerator:
             except Exception as log_err:
                 logger.warning(f"SalesPitchGenerator: Failed to log pitch tokens: {log_err}")
 
-            return {"content": response.text or "AI Error", "references": []}
+            return {
+                "content": response.text or "AI Error",
+                "references": [],
+                "track": track,
+                "linkedin_xray_url": build_linkedin_xray_url(company),
+            }
 
         except Exception as e:
             logger.error(f"SalesPitchGenerator: Pitch generation failed: {e}")

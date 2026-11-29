@@ -198,9 +198,22 @@ class LeadEvaluator:
         from ..llm.decisions_client import DecisionsUnavailableError, decisions_client
 
         desc_snippet = (job.description_full or job.description or "")[:1000]
+        meta_lines = [
+            f"Location: {job.location}" if job.location else None,
+            f"Salary: {job.salary}" if job.salary else None,
+            f"Employees: {job.company_employees}" if job.company_employees else None,
+            f"Industry: {job.industry}" if job.industry else None,
+        ]
+        meta_block = "\n".join(line for line in meta_lines if line)
+        enriched_desc = f"{meta_block}\n\n{desc_snippet}" if meta_block else desc_snippet
+
         try:
             decision = await decisions_client.classify_choice(
-                input_text=f"Company Core Capabilities:\n{core_text}\n\nJob Title: {job.title}\nCompany: {job.company}\nJob Description:\n{desc_snippet}",
+                input_text=(
+                    f"Company Core Capabilities:\n{core_text}\n\n"
+                    f"Job Title: {job.title}\nCompany: {job.company}\n"
+                    f"Job Metadata & Description:\n{enriched_desc}"
+                ),
                 question_key="icp_category",
                 instructions="Classify this hiring company into A, B, C, or X based on the ICP criteria.",
                 criteria=ALICE_LEAD_ICP_CRITERIA,
@@ -220,7 +233,7 @@ class LeadEvaluator:
             format_kwargs={
                 "core_text": core_text,
                 "title": job.title,
-                "desc": desc_snippet,
+                "desc": enriched_desc,
             },
             estimated_tokens=500,
             max_retries=3,

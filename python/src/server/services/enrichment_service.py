@@ -1,6 +1,5 @@
-import asyncio
 from datetime import datetime, timedelta
-from typing import NotRequired, TypedDict, cast
+from typing import Any, NotRequired, TypedDict, cast
 
 from ..config.logfire_config import get_logger
 from ..utils import get_supabase_client
@@ -15,29 +14,37 @@ class LeadDTO(TypedDict):
     identified_need: NotRequired[str | None]
     source_job_url: NotRequired[str | None]
     enrichment_score: NotRequired[int | None]
+    contact_name: NotRequired[str | None]
     contact_email: NotRequired[str | None]
-    data_last_verified_at: NotRequired[str | None]
+    company_website: NotRequired[str | None]
+    location: NotRequired[str | None]
+    salary: NotRequired[str | None]
+    company_employees: NotRequired[str | None]
+    industry: NotRequired[str | None]
+    appear_date: NotRequired[str | None]
+    last_enriched_at: NotRequired[str | None]
 
 
 class EnrichmentService:
     """
-    Service to handle the enrichment loop for leads.
-    1. Tries to fetch more data from 104 (via JobBoardService) or Google Search (Mocked).
+    Service to handle real enrichment and pruning for leads.
+    1. Fetches verified structured fields from 104 job detail API (never fabricates mock contacts/funding).
     2. Prunes stale leads that haven't been converted or enriched in time.
     """
 
     @staticmethod
     async def enrich_lead(lead_id: str) -> bool:
         """
-        Attempts to enrich a single lead with external data.
+        Attempts to enrich a single lead with verified 104 job detail data.
+        Returns True if real enrichment data was retrieved and saved, False otherwise.
         """
         supabase = get_supabase_client()
         try:
             from ..repositories.base_repository import BaseRepository
             base_repo = BaseRepository(supabase)
             success, res_dict = base_repo.execute_query(
-                supabase.table("leads").select("*").eq("id", lead_id), # 合法
-                error_context="Failed to fetch lead for enrichment"
+                supabase.table("leads").select("*").eq("id", lead_id),  # 合法
+                error_context="Failed to fetch lead for enrichment",
             )
             if not success or not res_dict.get("data"):
                 logger.warning(f"Enrichment: Lead not found | id={lead_id}")
@@ -49,76 +56,84 @@ class EnrichmentService:
 
             logger.info(f"Enrichment: Starting | id={lead_id} | company={lead.get('company_name')}")
 
-            # Check Toggle for Real vs Mock
-            from ..services.credential_service import credential_service
-
-            # We reuse 'rag_strategy' category as per migration
-            enable_real = await credential_service.get_credential("ENABLE_REAL_ENRICHMENT")
-            is_real_mode = str(enable_real).lower() == "true"
-
-            # Implement GAP-015: Dynamic Scoring via SettingsService
-            from ..services.settings_service import SettingsService
-            settings_service = SettingsService(supabase)
-
-            # Fetch rules (with defaults via SSOT)
             from ..schemas.settings import EnrichmentConfig
+            from ..services.settings_service import SettingsService
+
+            settings_service = SettingsService(supabase)
             try:
                 config = EnrichmentConfig.model_validate(settings_service.get_all_settings())
             except Exception as e:
                 logger.warning(f"Failed to parse EnrichmentConfig, using defaults: {e}")
                 config = EnrichmentConfig()
 
-            if is_real_mode:
-                logger.info(f"Enrichment: Running in REAL mode (Simulated Real API Call) | id={lead_id}")
-                # Real Implementation Hook:
-                # 1. Get JobBoard/Google API Key
-                # 2. Call Crawler
-                # 3. Parse results
-                # For Phase 4.6, we simulate a 'Real' call taking longer or hitting a different endpoint
-                await asyncio.sleep(config.enrichment_api_delay_long)
-            else:
-                logger.info(f"Enrichment: Running in MOCK mode | id={lead_id}")
-                await asyncio.sleep(config.enrichment_api_delay_short)
+            source_job_url = lead.get("source_job_url")
+            if not source_job_url:
+                logger.info(f"Enrichment: Skipped (no source_job_url) | id={lead_id}")
+                base_repo.execute_query(
+                    supabase.table("leads")  # 合法
+                    .update({
+                        "enrichment_status": "no_source_data",
+                        "last_enriched_at": datetime.now().isoformat(),
+                    })
+                    .eq("id", lead_id),
+                    error_context="Failed to mark lead without source_job_url",
+                )
+                return False
 
-            # logic: If successful, update status and score
-            # Real implementation would call scraping tools here.
+            from .crawling.clients.job104_client import Job104Crawler
 
-            # Generate Mock Enriched Data
-            mock_tax_id = "12345678"
-            mock_email = f"contact@{(lead.get('company_name') or 'company').lower().replace(' ', '')}.com"
-            mock_news = "Recent news indicates expansion into AI sector with $10M Series B funding."
+            payload = await Job104Crawler().fetch_job_detail_by_url(source_job_url)
+            if not payload:
+                logger.warning(f"Enrichment: No 104 detail payload retrieved | id={lead_id} | url={source_job_url}")
+                base_repo.execute_query(
+                    supabase.table("leads")  # 合法
+                    .update({
+                        "enrichment_status": "no_source_data",
+                        "last_enriched_at": datetime.now().isoformat(),
+                    })
+                    .eq("id", lead_id),
+                    error_context="Failed to mark lead enrichment no_source_data",
+                )
+                return False
 
-            # Append to identified_need for visibility
-            current_need = lead.get("identified_need") or ""
-            enriched_summary = (
-                f"{current_need}\n\n[Auto-Enriched Data]\nTax ID: {mock_tax_id}\nEmail: {mock_email}\nNews: {mock_news}"
-            )
+            contact_name = payload.get("contact_name") or lead.get("contact_name")
+            contact_email = lead.get("contact_email")
+            company_website = payload.get("company_website") or lead.get("company_website")
+            location = payload.get("location") or lead.get("location")
+            salary = payload.get("salary") or lead.get("salary")
+            company_employees = payload.get("company_employees") or lead.get("company_employees")
+            industry = payload.get("industry") or lead.get("industry")
+            appear_date = payload.get("appear_date") or lead.get("appear_date")
 
-            score_vital = config.scoring_vital_contact
-            score_funding = config.scoring_news_funding
-            score_job = config.scoring_has_job_url
+            score = config.scoring_base
+            if contact_name or contact_email:
+                score += config.scoring_vital_contact
+            if source_job_url:
+                score += config.scoring_has_job_url
+            if company_website:
+                score += config.scoring_has_website
+            if salary:
+                score += config.scoring_has_salary
+            score = min(100, score)
 
-            base_score = 20  # Baseline for existing
-            if mock_email:
-                base_score += score_vital
-            if "funding" in mock_news.lower():
-                base_score += score_funding
-            if lead.get("source_job_url"):
-                base_score += score_job
-
-            enrichment_data = {
+            enrichment_data: dict[str, Any] = {
                 "enrichment_status": "success",
-                "enrichment_score": base_score,
-                "data_last_verified_at": datetime.now().isoformat(),
-                "identified_need": enriched_summary,
-                "contact_email": mock_email,  # Try saving to column if exists (based on API usage)
+                "enrichment_score": score,
+                "last_enriched_at": datetime.now().isoformat(),
+                "contact_name": contact_name,
+                "company_website": company_website,
+                "location": location,
+                "salary": salary,
+                "company_employees": company_employees,
+                "industry": industry,
+                "appear_date": appear_date,
             }
 
             base_repo.execute_query(
-                supabase.table("leads").update(enrichment_data).eq("id", lead_id), # 合法
-                error_context="Failed to update lead enrichment data"
+                supabase.table("leads").update(enrichment_data).eq("id", lead_id),  # 合法
+                error_context="Failed to update lead enrichment data",
             )
-            logger.info(f"Enrichment: Success | id={lead_id}")
+            logger.info(f"Enrichment: Success | id={lead_id} | score={score}")
             return True
 
         except Exception as e:
@@ -126,8 +141,8 @@ class EnrichmentService:
             from ..repositories.base_repository import BaseRepository
             base_repo = BaseRepository(supabase)
             base_repo.execute_query(
-                supabase.table("leads").update({"enrichment_status": "failed"}).eq("id", lead_id), # 合法
-                error_context="Failed to set lead enrichment_status to failed"
+                supabase.table("leads").update({"enrichment_status": "failed"}).eq("id", lead_id),  # 合法
+                error_context="Failed to set lead enrichment_status to failed",
             )
             return False
 

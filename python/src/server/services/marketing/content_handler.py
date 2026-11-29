@@ -25,8 +25,14 @@ class ContentHandler:
         self.blog_generator = BlogGenerator(supabase_client)
         self.approval_manager = ApprovalManager(supabase_client)
 
-    async def generate_pitch(self, company: str, job_title: str) -> dict:
-        return await self.sales_pitch.generate_pitch(company, job_title)
+    async def generate_pitch(
+        self,
+        company: str,
+        job_title: str,
+        track: str = "alice",
+        context: dict[str, str | None] | None = None,
+    ) -> dict[str, Any]:
+        return await self.sales_pitch.generate_pitch(company, job_title, track=track, context=context)
 
     async def generate_visual_asset(self, style: str) -> dict:
         return await self.visual_generator.generate_visual_asset(style)

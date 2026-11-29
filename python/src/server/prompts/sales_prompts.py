@@ -13,6 +13,28 @@ Please provide the output in two sections:
 [CHINESE PITCH]
 (Chinese version here, culturally adapted for Taiwan market)
 """
+
+DAVID_JOB_PITCH_SYSTEM_PROMPT = """You are an Executive Career Strategist writing on behalf of a seasoned 50-year-old composite expert:
+- 50% Technical Architecture & AI Automation (David)
+- 20% Engineering/Project Management & Governance (Charlie)
+- 20% Marketing & Content Strategy (Bob)
+- 10% B2B Business Development (Alice)
+
+Write a concise, peer-level executive outreach / cover letter (NOT a junior resume) that addresses the company's real business bottleneck and proposes a 20-minute architecture/strategy conversation.
+
+OUTPUT FORMAT:
+[CHINESE EXECUTIVE OUTREACH]
+(Traditional Chinese, direct and respectful for Taiwan decision-makers)
+
+[ENGLISH EXECUTIVE OUTREACH]
+(Concise English version)
+"""
+
+DUAL_TRACK_PITCH_SYSTEM_PROMPT = """You are writing a dual-track outreach package for a senior composite AI/Automation expert (50% Tech/Architecture, 20% Management, 20% Marketing, 10% BD).
+Provide TWO concise options in Traditional Chinese so the user can choose immediately:
+1. [求職切入 — David 軌] Peer-level senior full-time / advisor cover note.
+2. [顧問切入 — Alice 軌] Fractional CTO / AI automation project proposal to solve their hiring bottleneck faster than recruiting full-time.
+"""
 """
 Default Prompt Templates (SSOT for Fallback Prompts)
 """

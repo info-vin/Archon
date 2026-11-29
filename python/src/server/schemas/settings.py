@@ -242,6 +242,11 @@ class CrawlerJobConfig(BaseModel):
     lead_qualify_min_score: int = Field(default=50, alias="LEAD_QUALIFY_MIN_SCORE")
     crawler_waf_delay_min: float = Field(default=6.0, alias="CRAWLER_WAF_DELAY_MIN")
     crawler_waf_delay_max: float = Field(default=17.0, alias="CRAWLER_WAF_DELAY_MAX")
+    david_allowed_regions: str = Field(default="台北市,臺北市", alias="DAVID_ALLOWED_REGIONS")
+    david_excluded_regions: str = Field(default="內湖", alias="DAVID_EXCLUDED_REGIONS")
+    dual_track_remote_keywords: str = Field(default="遠端,remote,wfh,居家辦公,在家工作", alias="DUAL_TRACK_REMOTE_KEYWORDS")
+    dual_track_exclude_title_keywords: str = Field(default="實習,工讀,兼職,intern", alias="DUAL_TRACK_EXCLUDE_TITLE_KEYWORDS")
+    dual_track_exclude_salary_keywords: str = Field(default="時薪", alias="DUAL_TRACK_EXCLUDE_SALARY_KEYWORDS")
 
 
 class LeadScoringConfig(BaseModel):
@@ -252,9 +257,12 @@ class LeadScoringConfig(BaseModel):
 
 
 class EnrichmentConfig(BaseModel):
+    scoring_base: int = Field(default=20, alias="SCORING_ENRICHMENT_BASE")
     scoring_vital_contact: int = Field(default=20, alias="SCORING_VITAL_CONTACT")
     scoring_news_funding: int = Field(default=30, alias="SCORING_NEWS_FUNDING")
     scoring_has_job_url: int = Field(default=15, alias="SCORING_HAS_JOB_URL")
+    scoring_has_website: int = Field(default=10, alias="SCORING_HAS_WEBSITE")
+    scoring_has_salary: int = Field(default=10, alias="SCORING_HAS_SALARY")
     enrichment_api_delay_long: float = Field(default=3.0, alias="ENRICHMENT_API_DELAY_LONG")
     enrichment_api_delay_short: float = Field(default=1.5, alias="ENRICHMENT_API_DELAY_SHORT")
 

@@ -314,3 +314,109 @@ async def test_auto_fetch_pagination_fallback():
                 # AI P2 (success -> breaks)
                 assert mock_search.call_count == 3
 
+
+def test_parse_job_detail_payload_extracts_all_verified_fields():
+    from src.server.services.crawling.clients.job104_client import (
+        extract_job_id_from_url,
+        parse_job_detail_payload,
+    )
+
+    assert extract_job_id_from_url("https://www.104.com.tw/job/8abc123?jobsource=index_s") == "8abc123"
+    assert extract_job_id_from_url("https://example.com/no-job") is None
+
+    raw = {
+        "data": {
+            "jobDetail": {
+                "jobDescription": "負責企業 AI 導入",
+                "addressRegion": "台北市松山區",
+                "addressDetail": "南京東路四段100號",
+                "salary": "月薪80,000~120,000元",
+            },
+            "contact": {"hrName": "謝志彥"},
+            "header": {
+                "appearDate": "2026/11/26",
+                "custUrl": "https://www.104.com.tw/company/testco",
+            },
+            "employees": "150人",
+            "industry": "電腦軟體服務業",
+        }
+    }
+    parsed = parse_job_detail_payload(raw)
+    assert parsed["description"] == "負責企業 AI 導入"
+    assert parsed["location"] == "台北市松山區 南京東路四段100號"
+    assert parsed["salary"] == "月薪80,000~120,000元"
+    assert parsed["contact_name"] == "謝志彥"
+    assert parsed["company_website"] == "https://www.104.com.tw/company/testco"
+    assert parsed["appear_date"] == "2026/11/26"
+    assert parsed["company_employees"] == "150人"
+    assert parsed["industry"] == "電腦軟體服務業"
+
+
+def test_classify_dual_track_rules():
+    from src.server.services.job_board_service import classify_dual_track
+
+    # Taipei core (non-Neihu) + Category A -> both
+    assert classify_dual_track(
+        JobData(title="AI 架構師", company="Core Corp", location="台北市松山區", salary="月薪100,000元以上"),
+        "A",
+    ) == "both"
+
+    # Neihu -> excluded from David, kept for Alice B2B consulting
+    assert classify_dual_track(
+        JobData(title="AI 經理", company="Neihu Corp", location="台北市內湖區瑞光路", salary="待遇面議"),
+        "A",
+    ) == "alice"
+
+    # Outer county -> excluded from David, kept for Alice B2B consulting
+    assert classify_dual_track(
+        JobData(title="數位轉型顧問", company="Taichung Mfg", location="台中市大甲區", salary="待遇面議"),
+        "A",
+    ) == "alice"
+
+    # Remote -> eligible for both David and Alice
+    assert classify_dual_track(
+        JobData(title="Senior AI Engineer (Remote)", company="Remote Co", location="新竹市", salary="待遇面議"),
+        "B",
+    ) == "both"
+
+    # Hourly / Intern -> rejected for both tracks
+    assert classify_dual_track(
+        JobData(title="AI 應用工程師", company="Hourly Co", location="台北市大安區", salary="時薪210元"),
+        "A",
+    ) == "rejected"
+    assert classify_dual_track(
+        JobData(title="資料分析實習生", company="Intern Co", location="台北市信義區", salary="月薪30,000元"),
+        "B",
+    ) == "rejected"
+
+
+def test_classify_dual_track_respects_ssot_config_overrides():
+    from src.server.schemas.settings import CrawlerJobConfig
+    from src.server.services.job_board_service import classify_dual_track
+
+    custom_cfg = CrawlerJobConfig.model_validate({
+        "DAVID_ALLOWED_REGIONS": "新竹市",
+        "DAVID_EXCLUDED_REGIONS": "竹北",
+    })
+    assert classify_dual_track(
+        JobData(title="AI 架構師", company="Hsinchu Co", location="新竹市東區", salary="待遇面議"),
+        "A",
+        config=custom_cfg,
+    ) == "both"
+    assert classify_dual_track(
+        JobData(title="AI 架構師", company="Taipei Co", location="台北市大安區", salary="待遇面議"),
+        "A",
+        config=custom_cfg,
+    ) == "alice"
+
+
+def test_build_linkedin_xray_url():
+    from src.server.services.marketing.sales_pitch import build_linkedin_xray_url
+
+    url = build_linkedin_xray_url("巨曜科技")
+    assert url.startswith("https://www.google.com/search?q=")
+    assert "tw.linkedin.com" in url
+    assert "%E5%B7%A8%E6%9B%9C%E7%A7%91%E6%8A%80" in url
+
+
+

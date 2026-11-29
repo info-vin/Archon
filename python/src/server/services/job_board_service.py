@@ -25,6 +25,61 @@ class LeadDataDTO(TypedDict):
     enrichment_status: NotRequired[str | None]
     enrichment_score: NotRequired[int | None]
     identified_need: str
+    location: NotRequired[str | None]
+    salary: NotRequired[str | None]
+    company_website: NotRequired[str | None]
+    contact_name: NotRequired[str | None]
+    company_employees: NotRequired[str | None]
+    industry: NotRequired[str | None]
+    appear_date: NotRequired[str | None]
+    track: NotRequired[str | None]
+
+
+def _split_csv_lower(raw: str) -> tuple[str, ...]:
+    return tuple(item.strip().lower() for item in raw.split(",") if item.strip())
+
+
+def _split_csv_exact(raw: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in raw.split(",") if item.strip())
+
+
+def classify_dual_track(job: JobData, category: str, config: CrawlerJobConfig | None = None) -> str:
+    """
+    Classify a 104 job into dual-track targets using CrawlerJobConfig SSOT settings:
+    - 'both': Eligible for both David (allowed core regions / remote) and Alice (B2B consulting)
+    - 'david': Eligible for David job search only
+    - 'alice': Eligible for Alice B2B consulting only (location-agnostic)
+    - 'rejected': Excluded title/salary noise or non-qualifying category
+    """
+    cfg = config or CrawlerJobConfig()
+    exclude_titles = _split_csv_lower(cfg.dual_track_exclude_title_keywords)
+    exclude_salaries = _split_csv_exact(cfg.dual_track_exclude_salary_keywords)
+    remote_keywords = _split_csv_lower(cfg.dual_track_remote_keywords)
+    allowed_regions = _split_csv_exact(cfg.david_allowed_regions)
+    excluded_regions = _split_csv_exact(cfg.david_excluded_regions)
+
+    title_lower = (job.title or "").lower()
+    salary_text = job.salary or ""
+    if any(kw in title_lower for kw in exclude_titles) or any(kw in salary_text for kw in exclude_salaries):
+        return "rejected"
+
+    location_text = job.location or ""
+    combined_remote_text = f"{job.title or ''} {location_text} {job.description or ''}".lower()
+    is_remote = any(kw in combined_remote_text for kw in remote_keywords)
+    is_allowed_region = any(r in location_text for r in allowed_regions)
+    is_excluded_region = any(r in location_text for r in excluded_regions)
+    is_david_region = is_allowed_region and not is_excluded_region
+
+    david_eligible = is_david_region or is_remote
+    alice_eligible = category in ("A", "B")
+
+    if david_eligible and alice_eligible:
+        return "both"
+    if david_eligible and category != "X":
+        return "david"
+    if alice_eligible:
+        return "alice"
+    return "rejected"
 
 
 
@@ -230,6 +285,27 @@ class JobBoardService(BaseRepository):
                     })
                     return None
 
+                # Dual-track classification (David job search vs Alice B2B consulting)
+                track = classify_dual_track(job, judge_result.category, config=config)
+                if track == "rejected":
+                    rejected_logs.append({
+                        "source": "job_board_service_triage",
+                        "level": "INFO",
+                        "message": f"Lead rejected [layer2_dual_track_filter]: {job.company} - {job.title}",
+                        "details": {
+                            "stage": "layer2_dual_track_filter",
+                            "company": job.company,
+                            "job_title": job.title,
+                            "url": job.url,
+                            "keyword": job.keyword,
+                            "location": job.location,
+                            "salary": job.salary,
+                            "category": judge_result.category,
+                            "reason": "Excluded by dual-track filter (intern/hourly or ineligible)",
+                        },
+                    })
+                    return None
+
                 # Generate the identified need only if it passes both layers
                 base_need = job.identified_need or await self.evaluator.infer_need(job)
                 identified_need = f"[{judge_result.category}類 | 信心 {judge_result.confidence:.0%}] {judge_result.reason}\n{base_need}"
@@ -247,6 +323,14 @@ class JobBoardService(BaseRepository):
                     "enrichment_status": "completed",
                     "enrichment_score": score,
                     "identified_need": identified_need,
+                    "location": job.location,
+                    "salary": job.salary,
+                    "company_website": job.company_website,
+                    "contact_name": job.contact_name,
+                    "company_employees": job.company_employees,
+                    "industry": job.industry,
+                    "appear_date": job.appear_date,
+                    "track": track,
                 }
                 return lead_dto, judge_result.category
             except Exception as e:
