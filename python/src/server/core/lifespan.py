@@ -1,6 +1,7 @@
 # python/src/server/core/lifespan.py
 
 import asyncio
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -10,7 +11,7 @@ from src.server.config.logfire_config import api_logger
 from .app_state import app_state
 
 
-async def lazy_mcp_neural_wiring():
+async def lazy_mcp_neural_wiring() -> None:
     """Background task for MCP wiring with infinite retries."""
     import os
 
@@ -37,7 +38,7 @@ async def lazy_mcp_neural_wiring():
         await asyncio.sleep(retry_delay)
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     Lifespan context manager for FastAPI application.
     Handles startup and shutdown events cleanly.

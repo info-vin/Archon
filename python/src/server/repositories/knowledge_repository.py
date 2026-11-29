@@ -1,3 +1,5 @@
+from supabase import Client
+
 from ..config.logfire_config import get_logger
 from .base_repository import BaseRepository
 
@@ -12,7 +14,7 @@ class KnowledgeRepository(BaseRepository):
     Decoupled from LibrarianService during Phase 4.6.50 God Object Refactoring.
     """
 
-    def __init__(self, supabase_client):
+    def __init__(self, supabase_client: Client | None = None) -> None:
         super().__init__(supabase_client)
 
     def insert_crawled_page(self, page_data: dict | list[dict]) -> bool:

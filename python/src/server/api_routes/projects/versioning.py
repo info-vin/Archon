@@ -2,7 +2,7 @@
 Projects Versioning API - Handles version history and restoration.
 """
 
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -24,7 +24,7 @@ from ...auth.dependencies import get_current_user
 router = APIRouter()
 
 
-def _err(res: Any, code: int = 500):
+def _err(res: Any, code: int = 500) -> NoReturn:
     detail = res.get("error", res) if isinstance(res, dict) else res
     raise HTTPException(status_code=code, detail=detail)
 

@@ -252,7 +252,7 @@ async def trigger_cron_jobs(
 
 
 @router.get("/david/read")
-async def david_read_file(request: Request, path: str):
+async def david_read_file(request: Request, path: str) -> str:
     """
     Internal endpoint for David to read codebase files.
     """
@@ -271,7 +271,7 @@ async def david_read_file(request: Request, path: str):
 
 
 @router.post("/david/propose")
-async def david_create_proposal(request: Request, payload: dict[str, Any]):
+async def david_create_proposal(request: Request, payload: dict[str, Any]) -> Any:
     """
     Internal endpoint for David to submit code change proposals.
     """

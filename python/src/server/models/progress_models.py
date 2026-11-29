@@ -65,7 +65,7 @@ class BaseProgressResponse(BaseModel):
 
     @field_validator("logs", mode="before")
     @classmethod
-    def ensure_logs_is_list(cls, v):
+    def ensure_logs_is_list(cls, v: Any) -> list[str]:
         """Ensure logs is always a list of strings, converting from dict if necessary."""
         if v is None:
             return []
@@ -143,13 +143,13 @@ class CrawlProgressResponse(BaseProgressResponse):
 
     @field_validator("duration", mode="before")
     @classmethod
-    def convert_duration_to_string(cls, v):
+    def convert_duration_to_string(cls, v: Any) -> str | None:
         """Convert duration to string if it's a float."""
         if v is None:
             return None
         if isinstance(v, int | float):
             return str(v)
-        return v
+        return str(v)
 
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 

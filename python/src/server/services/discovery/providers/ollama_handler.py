@@ -1,3 +1,4 @@
+from typing import Any
 from urllib.parse import urlparse
 
 import aiohttp
@@ -15,7 +16,9 @@ from ..models import (
 logger = get_logger(__name__)
 
 
-async def discover_ollama_models(base_urls: list[str], session: aiohttp.ClientSession, test_tool_fn) -> list[ModelSpec]:
+async def discover_ollama_models(
+    base_urls: list[str], session: aiohttp.ClientSession, test_tool_fn: Any
+) -> list[ModelSpec]:
     """1:1 Physical Parity Implementation from ProviderDiscoveryService."""
     all_models = []
     for base_url in base_urls:

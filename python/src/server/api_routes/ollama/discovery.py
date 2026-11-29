@@ -237,7 +237,7 @@ async def test_model_capabilities_endpoint(
 
 
 # --- Helpers ---
-async def _warm_model_cache(instance_urls: list[str]):
+async def _warm_model_cache(instance_urls: list[str]) -> None:
     """Background task to warm cache."""
     for url in instance_urls:
         try:

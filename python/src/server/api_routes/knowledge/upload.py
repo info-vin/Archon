@@ -1,6 +1,7 @@
 import asyncio
 import json
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 
@@ -30,7 +31,7 @@ async def upload_document(
     tags: str = Form("[]"),
     x_user_role: str | None = Header(None, alias="X-User-Role"),
     current_user: UserProfileDTO = Depends(requires_permission(TASK_CREATE)),
-):
+) -> dict[str, Any]:
     """Upload a document and process it into knowledge chunks. Requires TASK_CREATE."""
     try:
         tag_list = json.loads(tags)
@@ -68,12 +69,12 @@ async def upload_document(
 
 async def background_upload(
     file_content: bytes,
-    file_metadata: dict,
+    file_metadata: dict[str, Any],
     progress_id: str,
     tags: list[str],
     knowledge_type: str,
     tracker: ProgressTracker,
-):
+) -> None:
     """Background task for processing uploaded documents."""
     try:
         # Use top-level imported services

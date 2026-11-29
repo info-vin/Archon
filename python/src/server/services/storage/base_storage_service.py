@@ -230,7 +230,7 @@ class BaseStorageService(BaseRepository, ABC):
         return results
 
     @abstractmethod
-    async def store_documents(self, documents: list[dict[str, Any]], **kwargs) -> dict[str, Any]:
+    async def store_documents(self, documents: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
         """
         Store documents in the database. Must be implemented by subclasses.
 
@@ -244,7 +244,7 @@ class BaseStorageService(BaseRepository, ABC):
         pass
 
     @abstractmethod
-    async def process_document(self, document: dict[str, Any], **kwargs) -> dict[str, Any]:
+    async def process_document(self, document: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
         """
         Process a single document. Must be implemented by subclasses.
 

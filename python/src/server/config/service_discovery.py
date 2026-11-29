@@ -7,6 +7,7 @@ across Docker Compose and local development environments.
 
 import os
 from enum import Enum
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -198,7 +199,7 @@ def get_discovery() -> ServiceDiscovery:
 
 # For backward compatibility - create a property that lazy-loads
 class _LazyDiscovery:
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(get_discovery(), name)
 
 

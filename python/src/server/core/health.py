@@ -1,6 +1,6 @@
 # python/src/server/core/health.py
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from src.server.config.logfire_config import api_logger
 
@@ -10,7 +10,7 @@ from .app_state import app_state
 _schema_check_cache: dict[str, Any] = {"valid": None, "checked_at": 0.0}
 
 
-async def _check_database_schema():
+async def _check_database_schema() -> dict[str, Any]:
     """Check if the projects table exists to determine schema validity."""
     import time
 
@@ -22,7 +22,7 @@ async def _check_database_schema():
     current_time = time.time()
     last_checked = float(_schema_check_cache.get("checked_at", 0.0))
     if _schema_check_cache.get("valid") is False and current_time - last_checked < 30:
-        return _schema_check_cache.get("result", {"valid": False, "message": "Schema check recently failed."})
+        return cast(dict[str, Any], _schema_check_cache.get("result", {"valid": False, "message": "Schema check recently failed."}))
 
     try:
         from src.server.services.client_manager import get_supabase_client
@@ -37,7 +37,7 @@ async def _check_database_schema():
         _schema_check_cache["checked_at"] = current_time
         _schema_check_cache["result"] = {"valid": True, "message": "Schema is up to date"}
 
-        return _schema_check_cache["result"]
+        return cast(dict[str, Any], _schema_check_cache["result"])
 
     except Exception as e:
         error_msg = str(e).lower()
@@ -61,7 +61,7 @@ async def _check_database_schema():
         return {"valid": True, "message": f"Schema check inconclusive: {str(e)}"}
 
 
-async def check_system_health():
+async def check_system_health() -> dict[str, Any]:
     """Core health check logic shared between /health and /api/health."""
     # Check if initialization is complete
     if not app_state.initialization_complete:

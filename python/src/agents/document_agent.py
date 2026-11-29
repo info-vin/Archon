@@ -26,14 +26,14 @@ class DocumentAgent(BaseAgent[DocumentDependencies, DocumentOperation]):
     Facade pattern maintained for full backward compatibility.
     """
 
-    def __init__(self, model: str | None = None, supabase_client: Any = None, **kwargs):
+    def __init__(self, model: str | None = None, supabase_client: Any = None, **kwargs: Any) -> None:
         if model is None:
             model = os.getenv("DOCUMENT_AGENT_MODEL")
 
         super().__init__(model=model, name="DocumentAgent", retries=3, enable_rate_limiting=True, **kwargs)
         self.supabase_client = supabase_client
 
-    def _create_agent(self, **kwargs) -> Agent[DocumentDependencies, DocumentOperation]:
+    def _create_agent(self, **kwargs: Any) -> Agent[DocumentDependencies, DocumentOperation]:
         """Create the PydanticAI agent with tools and prompts."""
         system_prompt = self.get_system_prompt()
 

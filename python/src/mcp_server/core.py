@@ -88,7 +88,7 @@ def populate_tool_registry(server: FastMCP) -> list[dict[str, Any]]:
     return GLOBAL_TOOL_REGISTRY
 
 
-async def perform_health_checks(context: ArchonContext):
+async def perform_health_checks(context: ArchonContext) -> None:
     """Perform health checks on dependent services via HTTP."""
     try:
         # Check dependent services

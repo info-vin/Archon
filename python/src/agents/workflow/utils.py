@@ -24,7 +24,7 @@ async def _run_agent_with_retry(
     """
 
     @retry_with_backoff(max_retries=5, initial_delay=2.0)
-    async def _execute(override_key: str | None = None, override_model: str | None = None):
+    async def _execute(override_key: str | None = None, override_model: str | None = None) -> Any:
         target_model = override_model or model_name
         if override_key or override_model:
             # Re-initialize the model with the backup key/model if we hit a hard quota.
@@ -80,7 +80,7 @@ def _get_output(result: Any) -> Any:
     return getattr(result, "output", getattr(result, "data", None))
 
 
-def _accumulate_usage(ctx_state: SharedState, result: Any, model_name: str):
+def _accumulate_usage(ctx_state: SharedState, result: Any, model_name: str) -> None:
     """Utility to safely extract and add usage tokens."""
     try:
         usage = result.usage()

@@ -11,7 +11,7 @@ router = APIRouter(prefix="/internal/llm", tags=["internal_llm"])
 
 
 @router.post("/gemini/v1beta/{path:path}")
-async def proxy_gemini_v1beta(path: str, request: Request):
+async def proxy_gemini_v1beta(path: str, request: Request) -> Response:
     """
     Transparent proxy for Gemini API to enforce centralized Rate Limiting.
     All LLM requests from archon-agents and archon-mcp route through here.

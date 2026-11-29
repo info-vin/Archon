@@ -2,7 +2,7 @@
 Projects Ops API - Handles Tasks, AI Dispatching, and Agent Callbacks.
 """
 
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
@@ -37,7 +37,7 @@ from ...utils.etag_utils import check_etag, generate_etag
 router = APIRouter()
 
 
-def _err(res: Any, code: int = 500):
+def _err(res: Any, code: int = 500) -> NoReturn:
     detail = res.get("error", res) if isinstance(res, dict) else res
     raise HTTPException(status_code=code, detail=detail)
 

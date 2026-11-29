@@ -4,6 +4,7 @@ Handles leads, market reports, and sales operations.
 """
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from src.server.config.logfire_config import get_logger
@@ -228,7 +229,7 @@ async def run_market_report() -> bool:
         return False
 
 
-async def check_and_resume_dag(scheduler) -> None:
+async def check_and_resume_dag(scheduler: Any) -> None:
     """L2 模組化：檢查今日 leads 相關 DAG 的執行狀態，若遇當機則接力執行未完成的後游任務。"""
     from src.server.schemas.settings import SchedulerConfig
     from src.server.services.settings_service import SettingsService

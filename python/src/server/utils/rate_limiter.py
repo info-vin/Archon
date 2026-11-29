@@ -104,7 +104,7 @@ class RateLimiter:
 
         return True
 
-    def _clean_old_entries(self, current_time: float):
+    def _clean_old_entries(self, current_time: float) -> None:
         """Remove entries older than 1 minute"""
         cutoff_time = current_time - 60
 

@@ -73,7 +73,7 @@ class NexusOracleAgent(BaseAgent[NexusDependencies, ConsolidatedNexusState]):
     It summarizes them into a simplified ConsolidatedNexusState for Charlie.
     """
 
-    def __init__(self, model: str | None = None, **kwargs):
+    def __init__(self, model: str | None = None, **kwargs: Any) -> None:
         if model is None:
             # Keep NexusOracleAgent on DEFAULT_PRO (gemini-3.5-flash-lite) to preserve 3.6-flash quota for Supervisor
             model = os.getenv("ORACLE_AGENT_MODEL")
@@ -88,7 +88,7 @@ class NexusOracleAgent(BaseAgent[NexusDependencies, ConsolidatedNexusState]):
 
         super().__init__(model=model, name="NexusOracleAgent", retries=3, enable_rate_limiting=True, **kwargs)
 
-    def _create_agent(self, **kwargs) -> Agent[NexusDependencies, ConsolidatedNexusState]:
+    def _create_agent(self, **kwargs: Any) -> Agent[NexusDependencies, ConsolidatedNexusState]:
         """Create the PydanticAI agent configuration."""
         from src.server.services.prompt_service import prompt_service
         from src.server.services.shared_constants import PromptNameEnum

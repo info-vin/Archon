@@ -128,7 +128,7 @@ Format your response as JSON:
 
 
 async def generate_code_summaries_batch_logic(
-    service_instance,
+    service_instance: Any,
     code_blocks: list[dict[str, Any]],
     max_workers: int | None = None,
     progress_callback: Any = None,

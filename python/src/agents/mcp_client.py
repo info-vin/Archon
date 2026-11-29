@@ -169,17 +169,17 @@ class MCPClient:
         result = await self.call_tool("search_code_examples", query=query, source_id=source_id, match_count=match_count)
         return json.dumps(result) if isinstance(result, dict) else str(result)
 
-    async def manage_project(self, action: str, **kwargs) -> str:
+    async def manage_project(self, action: str, **kwargs: Any) -> str:
         """Manage projects through MCP."""
         result = await self.call_tool("manage_project", action=action, **kwargs)
         return json.dumps(result) if isinstance(result, dict) else str(result)
 
-    async def manage_document(self, action: str, project_id: str, **kwargs) -> str:
+    async def manage_document(self, action: str, project_id: str, **kwargs: Any) -> str:
         """Manage documents through MCP."""
         result = await self.call_tool("manage_document", action=action, project_id=project_id, **kwargs)
         return json.dumps(result) if isinstance(result, dict) else str(result)
 
-    async def manage_task(self, action: str, project_id: str, **kwargs) -> str:
+    async def manage_task(self, action: str, project_id: str, **kwargs: Any) -> str:
         """Manage tasks through MCP."""
         result = await self.call_tool("manage_task", action=action, project_id=project_id, **kwargs)
         return json.dumps(result) if isinstance(result, dict) else str(result)

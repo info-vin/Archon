@@ -51,7 +51,7 @@ class ProgressTracker:
         if progress_id in cls._progress_states:
             del cls._progress_states[progress_id]
 
-    async def start(self, initial_data: dict[str, Any] | None = None):
+    async def start(self, initial_data: dict[str, Any] | None = None) -> None:
         """
         Start progress tracking with initial data.
 
@@ -67,7 +67,7 @@ class ProgressTracker:
         self._update_state()
         safe_logfire_info(f"Progress tracking started | progress_id={self.progress_id} | type={self.operation_type}")
 
-    async def update(self, status: str, progress: int, log: str, **kwargs):
+    async def update(self, status: str, progress: int, log: str, **kwargs: Any) -> None:
         """
         Update progress with status, progress, and log message.
 
@@ -122,7 +122,7 @@ class ProgressTracker:
 
         self._update_state()
 
-    async def complete(self, completion_data: dict[str, Any] | None = None):
+    async def complete(self, completion_data: dict[str, Any] | None = None) -> None:
         """
         Mark progress as completed with optional completion data.
 
@@ -151,7 +151,7 @@ class ProgressTracker:
             f"Progress completed | progress_id={self.progress_id} | type={self.operation_type} | duration={self.state.get('duration_formatted', 'unknown')}"
         )
 
-    async def error(self, error_message: str, error_details: dict[str, Any] | None = None):
+    async def error(self, error_message: str, error_details: dict[str, Any] | None = None) -> None:
         """
         Mark progress as failed with error information.
 
@@ -175,7 +175,7 @@ class ProgressTracker:
             f"Progress error | progress_id={self.progress_id} | type={self.operation_type} | error={error_message}"
         )
 
-    async def update_batch_progress(self, current_batch: int, total_batches: int, batch_size: int, message: str):
+    async def update_batch_progress(self, current_batch: int, total_batches: int, batch_size: int, message: str) -> None:
         """
         Update progress for batch operations.
 
@@ -195,7 +195,7 @@ class ProgressTracker:
             batch_size=batch_size,
         )
 
-    async def update_crawl_stats(self, processed_pages: int, total_pages: int, current_url: str | None = None):
+    async def update_crawl_stats(self, processed_pages: int, total_pages: int, current_url: str | None = None) -> None:
         """
         Update crawling statistics.
 
@@ -218,7 +218,7 @@ class ProgressTracker:
             current_url=current_url,
         )
 
-    async def update_storage_progress(self, chunks_stored: int, total_chunks: int, operation: str = "storing"):
+    async def update_storage_progress(self, chunks_stored: int, total_chunks: int, operation: str = "storing") -> None:
         """
         Update document storage progress.
 
@@ -243,7 +243,7 @@ class ProgressTracker:
         code_blocks_found: int,
         total_summaries: int,
         current_file: str,
-    ):
+    ) -> None:
         """
         Update code extraction progress.
 

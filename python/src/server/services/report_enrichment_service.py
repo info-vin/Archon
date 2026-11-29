@@ -181,7 +181,7 @@ class ReportEnrichmentService:
                     if signed_url:
                         uploaded_urls.append(f"[{track['lang']} Audio]({signed_url})")
                 else:
-                    logger.warning(f"⚠️ ReportEnrichmentService: {track['lang']} TTS skipped/failed: {audio_res}")
+                    logger.warning(f"⚠️ ReportEnrichmentService: {track['lang']} TTS skipped/failed: {audio_res!r}")
             except Exception as track_err:
                 logger.error(f"❌ ReportEnrichmentService: Error in {track['lang']} voice pipeline: {track_err}")
 
@@ -276,7 +276,7 @@ class ReportEnrichmentService:
                     task_desc += f"\n\n🎧 **Listen to Podcast**: [Audio Link]({audio_url})"
                 logger.info("✅ ReportEnrichmentService: TTS Podcast generated and attached.")
             else:
-                logger.warning(f"⚠️ ReportEnrichmentService: TTS generation skipped or failed: {result}")
+                logger.warning(f"⚠️ ReportEnrichmentService: TTS generation skipped or failed: {result!r}")
         except Exception as e:
             logger.error(f"❌ ReportEnrichmentService: Failed to generate TTS Podcast: {e}")
         return task_desc

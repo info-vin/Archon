@@ -272,7 +272,7 @@ class DocumentStorageFacade(BaseRepository):
         request: dict[str, Any],
         source_url: str | None = None,
         source_display_name: str | None = None,
-    ):
+    ) -> None:
         """Internal helper to create source records via Repositories and external services."""
         unique_source_ids = set()
         source_id_contents: dict[str, list[str]] = {}

@@ -9,9 +9,10 @@ import time
 from collections.abc import Callable
 from typing import cast
 
-from fastapi import Request, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.routing import APIRoute
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import ASGIApp
 
 from ..config.logfire_config import LOGFIRE_AVAILABLE, get_logger, is_logfire_enabled
 
@@ -25,7 +26,7 @@ class LoggingMiddleware(BaseHTTPMiddleware):
 
     SKIP_PATHS = {"/health", "/api/health", "/", "/docs", "/redoc", "/openapi.json"}
 
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp) -> None:
         super().__init__(app)
         self.logger = get_logger("middleware")
 
@@ -64,7 +65,7 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             raise
 
 
-def instrument_fastapi(app):
+def instrument_fastapi(app: FastAPI) -> None:
     """
     Instrument a FastAPI app with automatic logging.
 

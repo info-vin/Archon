@@ -29,7 +29,7 @@ class CheckpointDTO:
 class AgentCheckpointManager(BaseRepository):
     """Manages saving, reading, and restoring Agent state checkpoints in Supabase."""
 
-    def __init__(self, supabase_client=None) -> None:
+    def __init__(self, supabase_client: Any = None) -> None:
         super().__init__(supabase_client=supabase_client)
 
     async def save_checkpoint(self, dto: CheckpointDTO) -> str:

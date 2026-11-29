@@ -56,14 +56,14 @@ class RagAgent(BaseAgent[RagDependencies, str]):
     - Explain concepts found in documentation
     """
 
-    def __init__(self, model: str | None = None, **kwargs):
+    def __init__(self, model: str | None = None, **kwargs: Any) -> None:
         # Use provided model or fall back to default
         if model is None:
             model = os.getenv("RAG_AGENT_MODEL")
 
         super().__init__(model=model, name="RagAgent", retries=3, enable_rate_limiting=True, **kwargs)
 
-    def _create_agent(self, **kwargs) -> Agent[RagDependencies, str]:
+    def _create_agent(self, **kwargs: Any) -> Agent[RagDependencies, str]:
         """Create the PydanticAI agent with tools and prompts."""
         system_prompt = self.get_system_prompt()
 

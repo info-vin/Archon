@@ -373,7 +373,7 @@ def test_incomplete_groups_without_uv_warns_when_count_differs(
     total = report["total"]
     assert isinstance(total, dict)
     assert total["errors"] == 1
-    assert total["status"] == "decreased"
+    assert total["status"] == ("increased" if total["baseline_errors"] == 0 else "decreased")
     assert "make phase-audit" in capsys.readouterr().err
 
 

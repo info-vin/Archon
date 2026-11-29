@@ -5,8 +5,8 @@ Provides exponential backoff and jitter for resilient API calls using tenacity.
 """
 
 import functools
-from collections.abc import Callable
-from typing import Any, TypeVar
+from collections.abc import Callable, Coroutine
+from typing import Any, ParamSpec, TypeVar
 
 from tenacity import (
     retry,
@@ -19,6 +19,7 @@ from ..config.logfire_config import get_logger
 
 logger = get_logger("retry_utils")
 
+P = ParamSpec("P")
 T = TypeVar("T")
 
 
@@ -46,7 +47,7 @@ def retry_with_backoff(
     _backoff_factor: float = 2.0,  # Not directly used in tenacity's wait_exponential_jitter default kwargs easily without custom classes, but wait_exponential_jitter has its own defaults
     jitter: bool = True,
     retryable_exceptions: tuple[type[Exception], ...] = (Exception,),
-):
+) -> Callable[[Callable[P, Coroutine[Any, Any, T]]], Callable[P, Coroutine[Any, Any, T]]]:
     """
     Decorator for retrying async functions with exponential backoff using tenacity.
 
@@ -79,9 +80,9 @@ def retry_with_backoff(
         reraise=True,  # Re-raise the last exception instead of RetryError
     )
 
-    def decorator(func: Callable[..., Any]):
+    def decorator(func: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, Coroutine[Any, Any, T]]:
         @functools.wraps(func)
-        async def wrapper(*args, **kwargs):
+        async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
             # Apply the synchronous/asynchronous tenacity decorator transparently
             wrapped_func = tenacity_decorator(func)
             return await wrapped_func(*args, **kwargs)

@@ -142,7 +142,7 @@ class CrawlingService(BaseRepository):
             Async callback function with signature (status: str, progress: int, message: str, **kwargs) -> None
         """
 
-        async def callback(status: str, progress: int, message: str, **kwargs):
+        async def callback(status: str, progress: int, message: str, **kwargs: Any) -> None:
             if self.progress_tracker:
                 # Debug log what we're receiving
                 safe_logfire_info(

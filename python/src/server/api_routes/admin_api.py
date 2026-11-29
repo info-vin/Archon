@@ -102,7 +102,7 @@ async def admin_upload_file(
     knowledge_type: str = Form("technical"),
     tags: str = Form("[]"),
     current_user: UserProfileDTO = Depends(get_current_user),
-):
+) -> dict[str, Any]:
     """
     Compatibility endpoint for enduser-ui-fe upload feature.
     Delegates to the standard document upload logic.

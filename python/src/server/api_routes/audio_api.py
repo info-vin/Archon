@@ -24,7 +24,9 @@ class TTSRequest(BaseModel):
 
 
 @router.post("/generate")
-async def generate_audio_stream(request: TTSRequest, current_user: UserProfileDTO = Depends(get_current_user)):
+async def generate_audio_stream(
+    request: TTSRequest, current_user: UserProfileDTO = Depends(get_current_user)
+) -> StreamingResponse:
     """
     Generates TTS audio and returns it as a streaming WAV response.
     If agent_data is provided, it uses an LLM to dynamically generate the script
@@ -87,7 +89,7 @@ async def generate_audio_stream(request: TTSRequest, current_user: UserProfileDT
     # 5. Call TTS Service
     success, result = await text_to_speech_service.generate_audio(final_text, voice_name=voice)
 
-    if not success:
+    if not success or not isinstance(result, bytes):
         raise HTTPException(status_code=500, detail=str(result))
 
     # 6. Return as In-Memory Streaming Response

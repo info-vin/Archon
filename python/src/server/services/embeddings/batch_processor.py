@@ -129,7 +129,7 @@ async def create_embeddings_batch(
                             rate_limit_callback = None
                             if progress_callback:
 
-                                async def rate_limit_callback(data: dict, res=result):
+                                async def rate_limit_callback(data: dict[str, Any], res: Any = result) -> None:
                                     processed = res.success_count + res.failure_count
                                     message = f"Rate limited: {data.get('message', 'Waiting...')}"
                                     await progress_callback(message, (processed / len(texts)) * 100)

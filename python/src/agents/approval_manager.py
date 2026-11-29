@@ -31,7 +31,7 @@ class ApprovalRequestDTO:
 class AgentApprovalManager(BaseRepository):
     """Manages Human-in-the-Loop (HITL) tool approval requests and statuses."""
 
-    def __init__(self, supabase_client=None) -> None:
+    def __init__(self, supabase_client: Any = None) -> None:
         super().__init__(supabase_client=supabase_client)
 
     async def create_approval_request(self, dto: ApprovalRequestDTO) -> str:

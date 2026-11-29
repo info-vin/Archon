@@ -17,6 +17,7 @@ Usage:
 
 import logging
 import os
+from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -156,7 +157,7 @@ def get_logger(name: str) -> logging.Logger:
 
 
 @contextmanager
-def safe_span(name: str, **kwargs):
+def safe_span(name: str, **kwargs: Any) -> Iterator[Any]:
     """
     Safe span context manager that works with or without Logfire.
 
@@ -191,10 +192,10 @@ class NoOpSpan:
         """No-op record_exception method."""
         pass
 
-    def __enter__(self):
+    def __enter__(self) -> "NoOpSpan":
         return self
 
-    def __exit__(self, _exc_type, _exc_val, _exc_tb):
+    def __exit__(self, _exc_type: Any, _exc_val: Any, _exc_tb: Any) -> None:
         pass
 
 
@@ -229,7 +230,7 @@ def safe_record_exception(span: Any, exception: Exception) -> None:
             pass
 
 
-def safe_logfire_info(message: str, **kwargs) -> None:
+def safe_logfire_info(message: str, **kwargs: Any) -> None:
     """
     Safely call logfire.info if available.
 
@@ -244,7 +245,7 @@ def safe_logfire_info(message: str, **kwargs) -> None:
             pass
 
 
-def safe_logfire_error(message: str, **kwargs) -> None:
+def safe_logfire_error(message: str, **kwargs: Any) -> None:
     """
     Safely call logfire.error if available.
 
@@ -259,7 +260,7 @@ def safe_logfire_error(message: str, **kwargs) -> None:
             pass
 
 
-def safe_logfire_warning(message: str, **kwargs) -> None:
+def safe_logfire_warning(message: str, **kwargs: Any) -> None:
     """
     Safely call logfire.warning if available.
 
@@ -274,7 +275,7 @@ def safe_logfire_warning(message: str, **kwargs) -> None:
             pass
 
 
-def safe_logfire_debug(message: str, **kwargs) -> None:
+def safe_logfire_debug(message: str, **kwargs: Any) -> None:
     """
     Safely call logfire.debug if available.
 

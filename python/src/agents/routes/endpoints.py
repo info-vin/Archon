@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/agents", tags=["agents"])
 
 @router.post("/run", response_model=AgentResponse)
-async def run_agent(request: AgentRequest, req: Request):
+async def run_agent(request: AgentRequest, req: Request) -> AgentResponse:
     try:
         if request.agent_type not in req.app.state.agents:
             raise HTTPException(status_code=400, detail=f"Unknown agent type: {request.agent_type}")

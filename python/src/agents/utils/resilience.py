@@ -18,7 +18,7 @@ def get_pydantic_ai_output(result: Any) -> Any:
     return getattr(result, "output", getattr(result, "data", None))
 
 
-async def run_agent_with_global_resilience(agent: Agent[Any, Any], prompt: str, **run_kwargs) -> Any:
+async def run_agent_with_global_resilience(agent: Agent[Any, Any], prompt: str, **run_kwargs: Any) -> Any:
     """
     Executes a PydanticAI agent run with exponential backoff for 503/429 errors.
     Supports Google API Key rotation (GEMINI_API_KEY -> GOOGLE_API_KEY).
@@ -26,7 +26,7 @@ async def run_agent_with_global_resilience(agent: Agent[Any, Any], prompt: str, 
     """
 
     @retry_with_backoff(max_retries=5, initial_delay=2.0)
-    async def _execute(override_key: str | None = None):
+    async def _execute(override_key: str | None = None) -> Any:
         # Phase 5.1.8 Centralized LLM Gateway Routing
         gateway_url = os.getenv("API_GATEWAY_URL")
 

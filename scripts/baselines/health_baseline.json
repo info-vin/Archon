@@ -2,35 +2,35 @@
   "schema_version": 1,
   "metric": "mypy_disallow_untyped_defs_errors",
   "command": "mypy src --disallow-untyped-defs",
-  "source_commit": "d16397590d93ff33256f3dd48e87024e4b9b2194",
+  "source_commit": "f6b6da97",
   "measured_at": "2026-11-29",
-  "generated_by": "uv run mypy src --disallow-untyped-defs from python/ after merging origin/dev/twins 87ad04e509f6e16f4b76c0d6b506d066a3e484e3 into devbot/backend-health-mypy. The 85 errors include the return annotations from 56465d34.",
-  "files_checked": 403,
-  "error_files": 47,
-  "total_errors": 85,
+  "generated_by": "python/.venv/bin/mypy src --disallow-untyped-defs after clearing all 85 untyped-def errors and moving python/src/check_vercel.py to scripts/check_vercel.py.",
+  "files_checked": 401,
+  "error_files": 0,
+  "total_errors": 0,
   "partition_files": {
-    "mcp": 32,
+    "mcp": 31,
     "agents": 36,
     "services": 223,
     "api_routes": 50,
     "other_server": 60,
-    "other_src": 2
+    "other_src": 1
   },
   "partition_lines": {
-    "mcp": 3489,
+    "mcp": 3188,
     "agents": 3965,
-    "services": 32028,
-    "api_routes": 6340,
-    "other_server": 6074,
-    "other_src": 57
+    "services": 32043,
+    "api_routes": 6343,
+    "other_server": 6082,
+    "other_src": 1
   },
   "partitions": {
-    "mcp": 1,
-    "agents": 17,
-    "services": 17,
-    "api_routes": 10,
-    "other_server": 39,
-    "other_src": 1
+    "mcp": 0,
+    "agents": 0,
+    "services": 0,
+    "api_routes": 0,
+    "other_server": 0,
+    "other_src": 0
   },
   "coverage": {
     "backend": {

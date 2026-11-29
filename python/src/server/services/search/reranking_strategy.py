@@ -171,7 +171,7 @@ class RerankingStrategy:
             return results[:top_k] if top_k else results
 
     async def rerank_results(
-        self, query: str, results: list[dict[str, Any]], top_k: int | None = None, **kwargs
+        self, query: str, results: list[dict[str, Any]], top_k: int | None = None, **kwargs: Any
     ) -> list[dict[str, Any]]:
         """Async interface for reranking strategy."""
         loop = asyncio.get_running_loop()

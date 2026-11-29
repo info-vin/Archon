@@ -1,5 +1,6 @@
 import inspect
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -21,7 +22,7 @@ async def get_llm_client(
     user_id: str | None = None,
     request_id: str | None = None,
     api_key: str | None = None,
-):
+) -> AsyncIterator[Any]:
     """Create an async OpenAI-compatible client based on the configured provider."""
     # LATE IMPORT to ensure physical identity with test patches in Facade
     from ..credentials.provider_configs import _get_provider_api_key, _get_provider_base_url, get_active_provider

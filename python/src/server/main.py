@@ -14,8 +14,12 @@ Modules:
 
 import os
 import warnings
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from dotenv import find_dotenv, load_dotenv
+from fastapi import Request, Response
+from fastapi.responses import FileResponse
 
 load_dotenv(find_dotenv(), override=True)
 
@@ -140,7 +144,7 @@ app.include_router(internal_llm_router)
 
 # Add middleware to skip logging for health checks
 @app.middleware("http")
-async def skip_health_check_logs(request, call_next):
+async def skip_health_check_logs(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     # Skip logging for health check endpoints
     if request.url.path in ["/health", "/api/health"]:
         # Temporarily suppress the log
@@ -192,11 +196,10 @@ app.include_router(internal_router)  # Already defines /internal
 
 app.include_router(test_api_router)
 
-@app.get("/api/mcp-logs")
-async def get_mcp_logs(current_user: UserProfileDTO = Depends(get_current_admin)):
+@app.get("/api/mcp-logs", response_model=None)
+async def get_mcp_logs(current_user: UserProfileDTO = Depends(get_current_admin)) -> FileResponse | dict[str, str]:
     import os
 
-    from fastapi.responses import FileResponse
     log_path = os.getenv("ARCHON_MCP_LOG_PATH", "/tmp/mcp_server.log")
     if os.path.exists(log_path):
         return FileResponse(log_path)
@@ -206,7 +209,7 @@ async def get_mcp_logs(current_user: UserProfileDTO = Depends(get_current_admin)
 # Root endpoint
 @app.get("/")
 @app.head("/")
-async def root():
+async def root() -> dict[str, Any]:
     """Root endpoint returning API information."""
     return {
         "name": "Archon Knowledge Engine API",
@@ -220,14 +223,14 @@ async def root():
 # Health check endpoint
 @app.get("/health")
 @app.head("/health")
-async def health_check_route():
+async def health_check_route() -> dict[str, Any]:
     """Health check endpoint that indicates true readiness including credential loading."""
     return await check_system_health()
 
 
 # API health check endpoint (alias for /health at /api/health)
 @app.get("/api/health")
-async def api_health_check_route():
+async def api_health_check_route() -> dict[str, Any]:
     """API health check endpoint - alias for /health."""
     return await check_system_health()
 

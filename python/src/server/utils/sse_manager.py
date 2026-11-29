@@ -5,6 +5,7 @@ Handles Server-Sent Events broadcasting for real-time task updates.
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 from src.server.config.logfire_config import get_logger
@@ -37,7 +38,7 @@ class SSEManager:
             del self.subscribers[subscriber_id]
             logger.info(f"📡 SSE Client unsubscribed: {subscriber_id} (Total: {len(self.subscribers)})")
 
-    async def broadcast(self, event_type: str, data: Any):
+    async def broadcast(self, event_type: str, data: Any) -> None:
         """Broadcast an event to all subscribers"""
         if not self.subscribers:
             return
@@ -52,7 +53,7 @@ class SSEManager:
             except Exception as e:
                 logger.error(f"Failed to push SSE message to {sub_id}: {e}")
 
-    async def event_generator(self, subscriber_id: str, queue: asyncio.Queue[str]):
+    async def event_generator(self, subscriber_id: str, queue: asyncio.Queue[str]) -> AsyncIterator[str]:
         """Generator for StreamingResponse"""
         try:
             # Initial keep-alive or welcome message

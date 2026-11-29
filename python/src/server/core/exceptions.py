@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from src.server.config.logfire_config import api_logger
 
 
-async def global_exception_handler(request: Request, exc: Exception):
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """
     Global exception handler to capture all unhandled exceptions
     and return a standardized JSON response.

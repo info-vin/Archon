@@ -13,7 +13,7 @@ router = APIRouter(prefix="/agents/workflow", tags=["workflow"])
 
 
 @router.post("/run", response_model=AgentResponse)
-async def run_workflow(request: WorkflowRequest):
+async def run_workflow(request: WorkflowRequest) -> AgentResponse:
     try:
         ctx = request.context or {}
         task_type = ctx.get("task_type", TaskFeatureEnum.GENERAL.value)
