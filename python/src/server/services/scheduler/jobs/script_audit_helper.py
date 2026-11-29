@@ -1,5 +1,6 @@
 """Git-log-verified stale and unreferenced script discovery for Tech Debt Patrol."""
 
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -12,6 +13,7 @@ _REF_ROOT_GLOBS: tuple[str, ...] = (
     "GEMINI.md",
     "CONTRIBUTING*.md",
     ".github/workflows/*.yml",
+    ".agents/**/*.md",
 )
 
 
@@ -56,10 +58,18 @@ def _collect_reference_corpus(project_root: Path) -> list[tuple[Path, str]]:
 
 
 def _is_referenced(candidate: Path, corpus: list[tuple[Path, str]]) -> bool:
-    """Return True if candidate's filename appears in any other tracked reference file."""
+    """Return True if candidate filename or Python module stem appears in any other tracked reference file."""
     resolved = candidate.resolve()
     name = candidate.name
-    return any(name in text for ref_path, text in corpus if ref_path != resolved)
+    stem_pattern = re.compile(rf"\b{re.escape(candidate.stem)}\b") if candidate.suffix == ".py" else None
+    for ref_path, text in corpus:
+        if ref_path == resolved:
+            continue
+        if name in text:
+            return True
+        if stem_pattern is not None and stem_pattern.search(text):
+            return True
+    return False
 
 
 def find_unreferenced_scripts(
