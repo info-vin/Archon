@@ -1,26 +1,16 @@
 {
-  "1. MCP 協議擴充 (mcp_server)": {
-    "baseline_health": 95,
-    "baseline_files": 28,
-    "baseline_lines": 3211,
-    "baseline_coverage": 84.2
-  },
-  "2. 自主 Agent 引擎 (agents)": {
-    "baseline_health": 90,
-    "baseline_files": 27,
-    "baseline_lines": 3214,
-    "baseline_coverage": 93.8
-  },
-  "3. 核心業務服務 (services)": {
-    "baseline_health": 85,
-    "baseline_files": 205,
-    "baseline_lines": 26314,
-    "baseline_coverage": 61.1
-  },
-  "4. API 門戶與路由 (api_routes)": {
-    "baseline_health": 78,
-    "baseline_files": 49,
-    "baseline_lines": 5323,
-    "baseline_coverage": 38.1
+  "schema_version": 1,
+  "metric": "mypy_disallow_untyped_defs_errors",
+  "command": "mypy src --disallow-untyped-defs",
+  "base_commit": "be4ecf220f69ebed86ddb03dfef49f042bea7144",
+  "note": "Error counts measured after the return-annotation fixes on this branch. dev/twins be4ecf22 was 107 errors before those fixes.",
+  "total_errors": 85,
+  "partitions": {
+    "mcp": 1,
+    "agents": 17,
+    "services": 17,
+    "api_routes": 10,
+    "other_server": 39,
+    "other_src": 1
   }
 }

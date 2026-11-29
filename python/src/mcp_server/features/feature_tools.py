@@ -18,7 +18,7 @@ from src.server.config.service_discovery import get_api_url
 logger = logging.getLogger(__name__)
 
 
-def register_feature_tools(mcp: FastMCP):
+def register_feature_tools(mcp: FastMCP) -> None:
     """Register feature management tools with the MCP server."""
 
     @mcp.tool()

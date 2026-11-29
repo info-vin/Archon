@@ -79,7 +79,7 @@ async def add_code_examples_to_supabase(
     url_to_full_document: dict[str, str] | None = None,
     progress_callback: Callable | None = None,
     provider: str | None = None,
-):
+) -> None:
     """
     Add code examples to the Supabase code_examples table in batches.
     """

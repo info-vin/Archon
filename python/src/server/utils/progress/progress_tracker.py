@@ -266,7 +266,7 @@ class ProgressTracker:
             current_file=current_file,
         )
 
-    def _update_state(self):
+    def _update_state(self) -> None:
         """Update progress state in memory storage."""
         # Update the class-level dictionary
         ProgressTracker._progress_states[self.progress_id] = self.state

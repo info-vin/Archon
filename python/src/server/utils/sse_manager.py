@@ -17,7 +17,7 @@ class SSEManager:
     Manages client subscriptions and broadcasts events via SSE.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         # Queues for active subscribers: {queue_id: asyncio.Queue}
         self.subscribers: dict[str, asyncio.Queue] = {}
 
@@ -31,7 +31,7 @@ class SSEManager:
         logger.info(f"📡 SSE Client subscribed: {subscriber_id} (Total: {len(self.subscribers)})")
         return subscriber_id, queue
 
-    def unsubscribe(self, subscriber_id: str):
+    def unsubscribe(self, subscriber_id: str) -> None:
         """Remove a subscriber"""
         if subscriber_id in self.subscribers:
             del self.subscribers[subscriber_id]

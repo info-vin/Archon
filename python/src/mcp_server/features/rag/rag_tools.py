@@ -32,7 +32,7 @@ def get_bool_setting(key: str, default: bool = False) -> bool:
     return value.lower() in ("true", "1", "yes", "on")
 
 
-def register_rag_tools(mcp: FastMCP):
+def register_rag_tools(mcp: FastMCP) -> None:
     """Register all RAG tools with the MCP server."""
 
     @mcp.tool()

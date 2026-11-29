@@ -3,7 +3,7 @@ from mcp.server.fastmcp import FastMCP
 from .logo_tool import GenerateBrandAssetTool
 
 
-def register_design_tools(mcp: FastMCP):
+def register_design_tools(mcp: FastMCP) -> None:
     """Register design-related tools with the MCP server."""
 
     @mcp.tool()

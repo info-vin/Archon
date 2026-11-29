@@ -33,7 +33,7 @@ def optimize_document_response(doc: dict) -> dict:
     return doc
 
 
-def register_document_tools(mcp: FastMCP):
+def register_document_tools(mcp: FastMCP) -> None:
     """Register consolidated document management tools with the MCP server."""
 
     @mcp.tool()

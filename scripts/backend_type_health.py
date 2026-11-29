@@ -1,280 +1,359 @@
 """
-================================================================================
-四大架構健康度與型別覆蓋率掃描器 (Backend Architecture Health Scanner)
-================================================================================
-【健康度 (Health Score %) 計算公式說明】
-健康度 = (型別標註覆蓋率 * 50%) + (無巨型檔案率[<400行] * 30%) + (架構穩定係數 * 20%)
+Backend type health for python/src.
 
-【欄位說明】
-- 基準健康度 (Baseline Health): 來自 scripts/baselines/health_baseline.json 的歷史基準紀錄
-- 最新健康度 (Current Health) : 當前實體代碼庫動態計算與評級之結果
-- 演進標記 (↑ / ↓): 比對 Baseline 自動算出代碼行數、型別覆蓋率與健康度之演進趨勢
-- 戰略子分區 (Sub-domains): 全覆蓋劃分，子項目數據相加 100% 等於主架構總合
-- 最新演進說明 (Evolution Note): 動態探測之架構演進現況與職責
-================================================================================
+The metric is the raw error count from `mypy src --disallow-untyped-defs`.
+Counts are grouped into MCP, Agents, Services, API Routes, other server/*,
+and any remaining src files. Partition error counts sum to mypy's total.
+
+Human output is a markdown table. Machine output follows the marker line
+`--- backend-type-health-json ---` and is one JSON object.
 """
 
-import os
+from __future__ import annotations
+
 import json
-import ast
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 
-BASELINE_PATH = os.path.join(os.path.dirname(__file__), "baselines", "health_baseline.json")
+SCRIPT_DIR = Path(__file__).resolve().parent
+BASELINE_PATH = SCRIPT_DIR / "baselines" / "health_baseline.json"
+JSON_MARKER = "--- backend-type-health-json ---"
+MYPY_TIMEOUT_SECONDS = 300
 
-def load_baselines():
-    if os.path.exists(BASELINE_PATH):
+PARTITIONS: tuple[tuple[str, str, str], ...] = (
+    ("mcp", "MCP", "src/mcp_server/"),
+    ("agents", "Agents", "src/agents/"),
+    ("services", "Services", "src/server/services/"),
+    ("api_routes", "API Routes", "src/server/api_routes/"),
+    ("other_server", "其他 server/*", "src/server/"),
+    ("other_src", "其他 src", ""),
+)
+
+ERROR_RE = re.compile(r"^(?P<path>.+?):(?P<line>\d+):(?:\d+:)? error: .+$")
+SUMMARY_RE = re.compile(r"Found (?P<errors>\d+) errors? in \d+ files? \(checked \d+ source files?\)")
+SUCCESS_RE = re.compile(r"Success: no issues found in \d+ source files?")
+
+
+class MypyInvocationError(RuntimeError):
+    """mypy is missing, crashed, or its output cannot be trusted."""
+
+
+def judge_error_delta(current_errors: int, baseline_errors: int | None) -> str:
+    if baseline_errors is None:
+        return "no_baseline"
+    if current_errors > baseline_errors:
+        return "increased"
+    if current_errors < baseline_errors:
+        return "decreased"
+    return "unchanged"
+
+
+def partition_for(rel_path: str) -> str:
+    """Return the single partition id for a path relative to the python root."""
+    rel = rel_path.replace("\\", "/")
+    if rel.startswith("./"):
+        rel = rel[2:]
+    for partition_id, _name, prefix in PARTITIONS:
+        if prefix and (rel.startswith(prefix) or f"{rel}/" == prefix):
+            return partition_id
+    return "other_src"
+
+
+def find_python_root() -> Path:
+    candidates = [Path.cwd(), Path.cwd() / "python", SCRIPT_DIR.parent / "python", Path("/app")]
+    found: list[tuple[int, Path]] = []
+    seen: set[Path] = set()
+    for candidate in candidates:
         try:
-            with open(BASELINE_PATH, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved in seen or not (resolved / "src").is_dir():
+            continue
+        seen.add(resolved)
+        score = 2 if (resolved / "pyproject.toml").is_file() else 1
+        found.append((score, resolved))
+    if not found:
+        raise MypyInvocationError(
+            "Could not find python/src. Run backend_type_health.py from the repo root or from python/."
+        )
+    found.sort(key=lambda item: item[0], reverse=True)
+    return found[0][1]
 
-def analyze_file(full_path):
-    lines_count = 0
-    monolith = 0
-    funcs = 0
-    typed_funcs = 0
 
+def iter_python_files(src_root: Path) -> list[tuple[str, int]]:
+    python_root = src_root.parent
+    rows: list[tuple[str, int]] = []
+    for path in sorted(src_root.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        rel = path.resolve().relative_to(python_root.resolve()).as_posix()
+        rows.append((rel, len(path.read_text(encoding="utf-8", errors="replace").splitlines())))
+    return rows
+
+
+def normalize_mypy_path(raw_path: str, python_root: Path) -> str:
+    raw = raw_path.strip().replace("\\", "/")
+    if raw.startswith("./"):
+        raw = raw[2:]
+    path = Path(raw)
+    if path.is_absolute():
+        try:
+            return path.resolve().relative_to(python_root.resolve()).as_posix()
+        except ValueError:
+            return path.as_posix()
+    return raw
+
+
+def parse_mypy_stdout(stdout: str, python_root: Path) -> tuple[dict[str, int], int | None]:
+    counts: dict[str, int] = {}
+    summary: int | None = None
+    for line in stdout.splitlines():
+        stripped = line.strip()
+        error_match = ERROR_RE.match(stripped)
+        if error_match:
+            rel = normalize_mypy_path(error_match.group("path"), python_root)
+            counts[rel] = counts.get(rel, 0) + 1
+            continue
+        summary_match = SUMMARY_RE.search(stripped)
+        if summary_match:
+            summary = int(summary_match.group("errors"))
+            continue
+        if SUCCESS_RE.search(stripped):
+            summary = 0
+    return counts, summary
+
+
+def _mypy_args() -> list[str]:
+    return [
+        "src",
+        "--disallow-untyped-defs",
+        "--no-color-output",
+        "--no-pretty",
+        "--hide-error-context",
+        "--show-error-codes",
+    ]
+
+
+def _is_module_missing(completed: subprocess.CompletedProcess[str]) -> bool:
+    blob = f"{completed.stderr or ''}\n{completed.stdout or ''}"
+    return "No module named mypy" in blob
+
+
+def _run_command(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     try:
-        with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
-            content = f.read()
-            lines = content.splitlines()
-            lines_count = len(lines)
-            if lines_count > 400:
-                monolith = 1
+        return subprocess.run(
+            cmd,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=MYPY_TIMEOUT_SECONDS,
+        )
+    except FileNotFoundError as exc:
+        raise MypyInvocationError(f"Could not execute {cmd[0]}: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise MypyInvocationError(f"mypy timed out after {MYPY_TIMEOUT_SECONDS}s") from exc
 
-            tree = ast.parse(content)
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    funcs += 1
-                    has_return = node.returns is not None
-                    all_args = node.args.args + node.args.kwonlyargs
-                    has_args = any(arg.annotation is not None for arg in all_args if arg.arg != 'self') if all_args else False
-                    if has_return or has_args:
-                        typed_funcs += 1
-    except Exception:
-        pass
 
-    return lines_count, monolith, funcs, typed_funcs
+def _validated_error_counts(
+    completed: subprocess.CompletedProcess[str], python_root: Path
+) -> dict[str, int]:
+    if _is_module_missing(completed):
+        detail = (completed.stderr or completed.stdout or "").strip()
+        raise MypyInvocationError(f"mypy is not installed for this interpreter: {detail}")
+    counts, summary = parse_mypy_stdout(completed.stdout or "", python_root)
+    parsed_total = sum(counts.values())
+    if completed.returncode == 0:
+        if summary != 0 or parsed_total != 0:
+            raise MypyInvocationError(
+                "mypy exited 0 but the output was not a clean success "
+                f"(summary={summary}, parsed_errors={parsed_total})."
+            )
+        return counts
+    if completed.returncode == 1:
+        if summary is None:
+            raise MypyInvocationError("mypy exited 1 without a 'Found N errors' summary.")
+        if summary != parsed_total or parsed_total == 0:
+            raise MypyInvocationError(
+                f"mypy summary says {summary} errors but {parsed_total} 'file:line: error:' lines were parsed."
+            )
+        return counts
+    detail = (completed.stderr or completed.stdout or "").strip()
+    raise MypyInvocationError(f"mypy failed with exit code {completed.returncode}: {detail[:800]}")
 
-def get_health_badge(score):
-    if score >= 95:
-        return f"🟢 **{score}% (優良)**"
-    elif score >= 90:
-        return f"🟢 **{score}% (強健)**"
-    elif score >= 80:
-        return f"🟡🟢 **{score}% (提升)**"
-    else:
-        return f"🟡 **{score}% (良好)**"
 
-# ------------------------------------------------------------------------------
-# 1. MCP Server 模組分類器
-# ------------------------------------------------------------------------------
-def classify_mcp(rel_path):
-    if any(k in rel_path for k in ["core.py", "mcp_server.py", "models.py", "router.py", "utils"]):
-        return "1.1 核心服務與 Server 路由"
-    elif any(k in rel_path for k in ["rag", "documents", "feature_tools.py"]):
-        return "1.2 知識與 RAG 工具鏈"
-    elif any(k in rel_path for k in ["projects", "tasks", "infra_tools.py"]):
-        return "1.3 專案與工單工具鏈"
-    else:
-        return "1.4 行銷、開發與設計工具鏈"
+def run_mypy(python_root: Path) -> dict[str, int]:
+    completed = _run_command([sys.executable, "-m", "mypy", *_mypy_args()], python_root)
+    if _is_module_missing(completed):
+        uv_bin = shutil.which("uv")
+        if uv_bin is None:
+            detail = (completed.stderr or completed.stdout or "").strip()
+            raise MypyInvocationError(
+                "mypy is not installed in this interpreter and uv is not on PATH. " + detail
+            )
+        completed = _run_command([uv_bin, "run", "--directory", str(python_root), "mypy", *_mypy_args()], python_root)
+    return _validated_error_counts(completed, python_root)
 
-# ------------------------------------------------------------------------------
-# 2. Agents 模組分類器 (修正：workflow/state.py 正確歸類至 2.4)
-# ------------------------------------------------------------------------------
-def classify_agents(rel_path):
-    if "checkpoint_manager.py" in rel_path:
-        return "2.2 DB 狀態斷點與快照 (Checkpoint)"
-    elif "approval_manager.py" in rel_path:
-        return "2.3 HITL 人工審核防線 (Approval)"
-    elif "workflow" in rel_path:
-        return "2.4 多 Agent 工作流與專屬 Agent"
-    elif any(k in rel_path for k in ["base_agent.py", "execution_engine.py", "server.py", "mcp_client.py", "rerank_router.py"]):
-        return "2.1 核心執行與推演引擎"
-    else:
-        return "2.4 多 Agent 工作流與專屬 Agent"
 
-# ------------------------------------------------------------------------------
-# 3. Services 模組分類器 (全覆蓋)
-# ------------------------------------------------------------------------------
-def classify_services(rel_path):
-    if any(k in rel_path for k in ["rag", "embedding", "chunker", "rerank", "vector", "search", "knowledge", "librarian", "scout", "source", "enrichment", "code_extraction"]):
-        return "3.1 RAG 與向量檢索核心"
-    elif any(k in rel_path for k in ["prompt", "model_ssot", "llm", "guardrail", "token_usage", "discovery", "credential", "client_manager"]):
-        return "3.2 Model SSOT 與 Prompt 治理"
-    elif any(k in rel_path for k in ["patrol", "sentinel", "crawler", "job_board", "scheduler", "background"]):
-        return "3.3 背景與排程巡檢戰線"
-    elif any(k in rel_path for k in ["auth", "rbac", "profile", "ethics"]):
-        return "3.4 Auth 與細粒度 RBAC"
-    elif any(k in rel_path for k in ["leads", "report", "project", "task", "stats", "bug_report", "blog", "visit_log", "propose_change", "marketing"]):
-        return "3.5 CRM 與行銷業務核心"
-    else:
-        return "3.6 Agent 核心與基礎設施"
+def load_baseline() -> dict[str, object] | None:
+    if not BASELINE_PATH.exists():
+        return None
+    try:
+        data = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise MypyInvocationError(f"Baseline JSON is invalid: {BASELINE_PATH}: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("total_errors"), int):
+        raise MypyInvocationError(f"Baseline JSON must contain integer total_errors: {BASELINE_PATH}")
+    partitions = data.get("partitions")
+    if not isinstance(partitions, dict):
+        raise MypyInvocationError(f"Baseline JSON must contain a partitions object: {BASELINE_PATH}")
+    return data
 
-# ------------------------------------------------------------------------------
-# 4. API Routes 模組分類器 (全覆蓋)
-# ------------------------------------------------------------------------------
-def classify_api_routes(rel_path):
-    if any(k in rel_path for k in ["agents_api", "system_api", "auth_api", "rbac_api", "admin_api", "internal_api", "sse_api", "test_api", "migration_api", "log_api"]):
-        return "4.1 系統治理、Auth 與 HITL 端點"
-    elif any(k in rel_path for k in ["projects", "marketing_api", "blog_api", "bug_report_api", "ethics_api", "game_api", "pages_api", "progress_api", "visit_log_api", "stats_api"]):
-        return "4.2 商業行銷與內容端點"
-    elif any(k in rel_path for k in ["knowledge", "ollama", "knowledge_api", "rag_api", "internal_llm_api", "agent_chat_api", "extraction_api", "models_ethics", "prompts_api", "providers_api"]):
-        return "4.3 知識庫、AI 與模型端點"
-    else:
-        return "4.4 資源、設定與檔案端點"
 
-MODULE_CLASSIFIERS = [
-    {
-        "name": "1. MCP 協議擴充 (mcp_server)",
-        "path": "python/src/mcp_server",
-        "classifier": classify_mcp,
-        "desc": "掛載 28 檔工具，完備異步重試與超時管控。",
-        "sub_descs": {
-            "1.1 核心服務與 Server 路由": "MCP 協議通訊與 JSON-RPC 路由核心",
-            "1.2 知識與 RAG 工具鏈": "唯讀 RAG 檢索與 Code Search 工具",
-            "1.3 專案與工單工具鏈": "專案與 Task 管理工具",
-            "1.4 行銷、開發與設計工具鏈": "行銷自動化與開發輔助工具"
-        }
-    },
-    {
-        "name": "2. 自主 Agent 引擎 (agents)",
-        "path": "python/src/agents",
-        "classifier": classify_agents,
-        "desc": "具備 DB 狀態斷點快照與 HITL 審核雙重防線。",
-        "sub_descs": {
-            "2.1 核心執行與推演引擎": "ReAct 推演與任務執行核心引擎",
-            "2.2 DB 狀態斷點與快照 (Checkpoint)": "快照斷點防護，防止長任務中斷與額度浪費",
-            "2.3 HITL 人工審核防線 (Approval)": "高風險工具調用攔截與人工核准機制",
-            "2.4 多 Agent 工作流與專屬 Agent": "星型群聊拓樸與 Multi-Agent 路由"
-        }
-    },
-    {
-        "name": "3. 核心業務服務 (services)",
-        "path": "python/src/server/services",
-        "classifier": classify_services,
-        "desc": "包含 6 大業務戰略要塞，完成巨型服務 L2 拆解。",
-        "sub_descs": {
-            "3.1 RAG 與向量檢索核心": "向量檢索、語意重排與 chunk 切片核心",
-            "3.2 Model SSOT 與 Prompt 治理": "Model SSOT 與提示詞版本控制中心",
-            "3.3 背景與排程巡檢戰線": "104 爬蟲與 Stale Leads 追蹤巡檢戰線",
-            "3.4 Auth 與細粒度 RBAC": "JWT 身分驗證與細粒度 RBAC 部門隔離",
-            "3.5 CRM 與行銷業務核心": "Leads 評分、自動化報告與 CRM 核心",
-            "3.6 Agent 核心與基礎設施": "Agent Executor、基礎設施與檔案儲存"
-        }
-    },
-    {
-        "name": "4. API 門戶與路由 (api_routes)",
-        "path": "python/src/server/api_routes",
-        "classifier": classify_api_routes,
-        "desc": "掛載 49 檔 REST API 端點，強型別路由防護。",
-        "sub_descs": {
-            "4.1 系統治理、Auth 與 HITL 端點": "Agent 審核單與系統治理強型別端點",
-            "4.2 商業行銷與內容端點": "專案、工單與 Leads 商業核心 REST 端點",
-            "4.3 知識庫、AI 與模型端點": "知識庫上傳與 AI 管道進口端點",
-            "4.4 資源、設定與檔案端點": "靜態資源、設定與版本歷史端點"
-        }
+def assemble_report(
+    file_rows: list[tuple[str, int]],
+    error_counts: dict[str, int],
+    baseline: dict[str, object] | None,
+) -> dict[str, object]:
+    buckets = {partition_id: {"files": 0, "lines": 0, "errors": 0} for partition_id, _name, _prefix in PARTITIONS}
+    seen: set[str] = set()
+    for rel, line_count in file_rows:
+        if rel in seen:
+            raise MypyInvocationError(f"Source file was counted twice: {rel}")
+        seen.add(rel)
+        buckets[partition_for(rel)]["files"] += 1
+        buckets[partition_for(rel)]["lines"] += line_count
+
+    for rel, count in error_counts.items():
+        buckets[partition_for(rel)]["errors"] += count
+
+    baseline_total: int | None = None
+    baseline_parts: dict[str, int | None] = {partition_id: None for partition_id, _name, _prefix in PARTITIONS}
+    if baseline is not None:
+        total_errors = baseline.get("total_errors")
+        if not isinstance(total_errors, int):
+            raise MypyInvocationError("baseline total_errors must be an int")
+        baseline_total = total_errors
+        raw_parts = baseline.get("partitions")
+        if not isinstance(raw_parts, dict):
+            raise MypyInvocationError("baseline partitions must be an object")
+        for partition_id, _name, _prefix in PARTITIONS:
+            value = raw_parts.get(partition_id)
+            if not isinstance(value, int):
+                raise MypyInvocationError(f"baseline errors for {partition_id} must be an int")
+            baseline_parts[partition_id] = value
+        part_sum = sum(value for value in baseline_parts.values() if isinstance(value, int))
+        if part_sum != baseline_total:
+            raise MypyInvocationError(
+                f"baseline partitions sum to {part_sum}, but total_errors is {baseline_total}"
+            )
+
+    partitions: list[dict[str, object]] = []
+    for partition_id, name, _prefix in PARTITIONS:
+        info = buckets[partition_id]
+        base = baseline_parts[partition_id]
+        delta = None if base is None else info["errors"] - base
+        partitions.append(
+            {
+                "id": partition_id,
+                "name": name,
+                "files": info["files"],
+                "lines": info["lines"],
+                "errors": info["errors"],
+                "baseline_errors": base,
+                "delta": delta,
+                "status": judge_error_delta(info["errors"], base),
+            }
+        )
+
+    total_errors = sum(int(item["errors"]) for item in partitions)
+    parsed_total = sum(error_counts.values())
+    if total_errors != parsed_total:
+        raise MypyInvocationError(
+            f"partition errors {total_errors} do not match the mypy total {parsed_total}"
+        )
+    total_files = sum(int(item["files"]) for item in partitions)
+    if total_files != len(file_rows):
+        raise MypyInvocationError(f"partition file counts {total_files} do not match {len(file_rows)} source files")
+    total_lines = sum(int(item["lines"]) for item in partitions)
+    total_delta = None if baseline_total is None else total_errors - baseline_total
+    return {
+        "schema_version": 1,
+        "metric": "mypy_disallow_untyped_defs_errors",
+        "command": "mypy src --disallow-untyped-defs",
+        "partitions": partitions,
+        "total": {
+            "files": total_files,
+            "lines": total_lines,
+            "errors": total_errors,
+            "baseline_errors": baseline_total,
+            "delta": total_delta,
+            "status": judge_error_delta(total_errors, baseline_total),
+        },
     }
-]
 
-def generate_health_report_markdown():
-    baselines = load_baselines()
-    lines_out = []
-    lines_out.append("### 📊 **四大架構與戰略子要塞健康度總覽 (全覆蓋數值守恆版)**\n")
-    lines_out.append("| 架構層級與戰略子要塞 (Sub-domains) | 基準健康度 | 最新健康度 | 實體檔案數 / 代碼行數 | 型別標註覆蓋率 | 最新演進說明 |")
-    lines_out.append("| :--- | :---: | :---: | :---: | :---: | :--- |")
 
-    for mod in MODULE_CLASSIFIERS:
-        name = mod["name"]
-        path = mod["path"]
-        mod_desc = mod.get("desc", "")
-        classifier = mod["classifier"]
-        sub_descs = mod.get("sub_descs", {})
+def collect_type_health() -> dict[str, object]:
+    python_root = find_python_root()
+    file_rows = iter_python_files(python_root / "src")
+    if not file_rows:
+        raise MypyInvocationError(f"No Python files found under {python_root / 'src'}")
+    error_counts = run_mypy(python_root)
+    return assemble_report(file_rows, error_counts, load_baseline())
 
-        # Multi-path resilience (Host vs Docker container)
-        if not os.path.exists(path):
-            if path.startswith("python/") and os.path.exists(path[len("python/"):]):
-                path = path[len("python/"):]
-            elif os.path.exists(os.path.join("python", path)):
-                path = os.path.join("python", path)
 
-        total_files = 0
-        total_lines = 0
-        monolith_files = 0
-        total_funcs = 0
-        typed_funcs = 0
+def _cell(value: object) -> str:
+    if value is None:
+        return "--"
+    return str(value)
 
-        sub_data = {}
 
-        if os.path.exists(path):
-            for root, _, files in os.walk(path):
-                for file in files:
-                    if file.endswith(".py"):
-                        total_files += 1
-                        full_path = os.path.join(root, file)
-                        rel_path = os.path.relpath(full_path, path)
-                        
-                        l, m, f, tf = analyze_file(full_path)
-                        total_lines += l
-                        monolith_files += m
-                        total_funcs += f
-                        typed_funcs += tf
+def render_markdown(report: dict[str, object]) -> str:
+    lines = [
+        "### Backend Type Health (`mypy src --disallow-untyped-defs`)",
+        "",
+        "| 分區 | 檔數 | 行數 | mypy errors | 基準 errors | 差值 | 狀態 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    partitions = report["partitions"]
+    if not isinstance(partitions, list):
+        raise MypyInvocationError("report partitions must be a list")
+    for item in partitions:
+        if not isinstance(item, dict):
+            raise MypyInvocationError("report partition must be an object")
+        lines.append(
+            f"| {item['name']} | {item['files']} | {item['lines']} | {item['errors']} | "
+            f"{_cell(item['baseline_errors'])} | {_cell(item['delta'])} | {item['status']} |"
+        )
+    total = report["total"]
+    if not isinstance(total, dict):
+        raise MypyInvocationError("report total must be an object")
+    lines.append(
+        f"| 合計 | {total['files']} | {total['lines']} | {total['errors']} | "
+        f"{_cell(total['baseline_errors'])} | {_cell(total['delta'])} | {total['status']} |"
+    )
+    return "\n".join(lines)
 
-                        sub_key = classifier(rel_path)
-                        if sub_key not in sub_data:
-                            sub_data[sub_key] = {"files": 0, "lines": 0, "monolith": 0, "funcs": 0, "typed_funcs": 0}
-                        
-                        sub_data[sub_key]["files"] += 1
-                        sub_data[sub_key]["lines"] += l
-                        sub_data[sub_key]["monolith"] += m
-                        sub_data[sub_key]["funcs"] += f
-                        sub_data[sub_key]["typed_funcs"] += tf
 
-        # 無函式定義的純 Schema 檔不計入未標註懲罰 (無函式 = 100%)
-        coverage = (typed_funcs / total_funcs * 100) if total_funcs > 0 else 100.0
-        clean_file_rate = ((total_files - monolith_files) / total_files * 100) if total_files > 0 else 100.0
-        health_score = round((coverage * 0.5) + (clean_file_rate * 0.3) + 20.0, 1)
-        health_score = min(99.0, health_score)
+def render_json(report: dict[str, object]) -> str:
+    return json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)
 
-        base = baselines.get(name, {})
-        base_health = base.get("baseline_health", "--")
-        base_health_str = f"{base_health}%" if isinstance(base_health, (int, float)) else str(base_health)
 
-        base_lines = base.get("baseline_lines", total_lines)
-        lines_arrow = " ↑" if total_lines > base_lines else (" ↓" if total_lines < base_lines else "")
-        files_lines_str = f"{total_files} 檔 / {total_lines:,} 行{lines_arrow}"
+def render_full_output(report: dict[str, object]) -> str:
+    return f"{render_markdown(report)}\n\n{JSON_MARKER}\n{render_json(report)}\n"
 
-        base_cov = base.get("baseline_coverage", coverage)
-        cov_arrow = " ↑" if coverage > base_cov else ""
-        cov_str = f"{coverage:.1f}%{cov_arrow}"
-        badge = get_health_badge(health_score)
 
-        # 輸出主列
-        lines_out.append(f"| **{name}** | **{base_health_str}** | {badge} | **{files_lines_str}** | **{cov_str}** | **{mod_desc}** |")
+def generate_health_report_markdown() -> str:
+    return render_markdown(collect_type_health())
 
-        # 按 Key 排序輸出 Sub 列
-        for sub_key in sorted(sub_data.keys()):
-            sinfo = sub_data[sub_key]
-            sf = sinfo["files"]
-            sl = sinfo["lines"]
-            sm = sinfo["monolith"]
-            sf_funcs = sinfo["funcs"]
-            st_funcs = sinfo["typed_funcs"]
 
-            # Sub 覆蓋率 (無函式為 100.0%)
-            scov = (st_funcs / sf_funcs * 100) if sf_funcs > 0 else 100.0
-            sclean_rate = ((sf - sm) / sf * 100) if sf > 0 else 100.0
-            shealth = round((scov * 0.5) + (sclean_rate * 0.3) + 20.0, 1)
-            shealth = min(99.0, shealth)
+def main() -> None:
+    sys.stdout.write(render_full_output(collect_type_health()))
 
-            sbadge = get_health_badge(shealth)
-            s_files_lines = f"{sf} 檔 / {sl:,} 行"
-            sdesc = sub_descs.get(sub_key, "")
-
-            lines_out.append(f"| &nbsp;&nbsp;`├─ {sub_key}` | -- | {sbadge} | {s_files_lines} | {scov:.1f}% | {sdesc} |")
-
-    return "\n".join(lines_out)
 
 if __name__ == "__main__":
-    print(generate_health_report_markdown())
+    main()

@@ -27,7 +27,7 @@ class ServiceDiscovery:
     In Local: Uses localhost with different ports
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         # Get ports during initialization
         server_port = os.getenv("ARCHON_SERVER_PORT")
         mcp_port = os.getenv("ARCHON_MCP_PORT")

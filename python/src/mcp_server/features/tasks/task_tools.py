@@ -49,7 +49,7 @@ def optimize_task_response(task: dict) -> dict:
     return task
 
 
-def register_task_tools(mcp: FastMCP):
+def register_task_tools(mcp: FastMCP) -> None:
     """Register consolidated task management tools with the MCP server."""
 
     @mcp.tool()

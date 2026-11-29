@@ -42,7 +42,7 @@ class CodeModifier:
         self._run_git(["checkout", "-b", branch_name])
         return branch_name
 
-    def apply_modification(self, file_path: str, new_content: str):
+    def apply_modification(self, file_path: str, new_content: str) -> None:
         """
         Overwrites the file at file_path with new_content.
         """
@@ -55,7 +55,7 @@ class CodeModifier:
         with open(full_path, "w", encoding="utf-8") as f:
             f.write(new_content)
 
-    def revert_sandbox(self, original_branch: str):
+    def revert_sandbox(self, original_branch: str) -> None:
         """
         Discards the current sandbox (if checked out) and returns to original_branch.
         WARNING: This does a hard reset/delete of the sandbox.

@@ -75,6 +75,7 @@ COPY AGENTS.md /app/AGENTS.md
 COPY GEMINI.md /app/GEMINI.md
 COPY .agents/rules/ /app/.agents/rules/
 COPY scripts/backend_type_health.py scripts/
+COPY scripts/baselines/health_baseline.json scripts/baselines/health_baseline.json
 
 # Set environment variables
 ENV PYTHONPATH="/app/src:/app:$PYTHONPATH"

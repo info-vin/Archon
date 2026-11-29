@@ -18,13 +18,13 @@ class EmbeddingBatchResult:
     failure_count: int = 0
     texts_processed: list[str] = field(default_factory=list)  # Successfully processed texts
 
-    def add_success(self, embedding: list[float], text: str):
+    def add_success(self, embedding: list[float], text: str) -> None:
         """Add a successful embedding."""
         self.embeddings.append(embedding)
         self.texts_processed.append(text)
         self.success_count += 1
 
-    def add_failure(self, text: str, error: Exception, batch_index: int | None = None):
+    def add_failure(self, text: str, error: Exception, batch_index: int | None = None) -> None:
         """Add a failed item with error details."""
         error_dict = {
             "text": text[:200] if text else None,
