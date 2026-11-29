@@ -85,6 +85,11 @@ def build_architecture_audit_text(rendered: str) -> tuple[str, dict[str, Any]]:
     return text, verdict
 
 
+def format_type_health_failure(exc: BaseException) -> str:
+    """Describe a Friday patrol failure without hiding the exception."""
+    return "後端型別巡檢失敗，正式環境沒有執行 mypy。\n" f"錯誤原因：{type(exc).__name__}: {exc}"
+
+
 def _load_backend_type_health() -> Any:
     from src.server.services.scheduler.utils import resolve_project_root
 
@@ -129,9 +134,9 @@ async def _file_type_health_task(task_desc: str) -> None:
 async def run_architecture_health_audit() -> dict[str, Any]:
     """File the weekly type-health task from the shipped baseline. Does not run mypy."""
     logger.info("🏛️ Clockwork: Starting Architecture Type Health Audit...")
-    health = _load_backend_type_health()
     verdict: dict[str, Any]
     try:
+        health = _load_backend_type_health()
         described = health.describe_production_baseline(health.load_production_baseline())
         task_desc = str(described[0])
         raw_verdict = described[1]
@@ -145,8 +150,13 @@ async def run_architecture_health_audit() -> dict[str, Any]:
             "measured_at": raw_verdict.get("measured_at"),
         }
     except Exception as exc:
-        logger.error("Architecture type health baseline could not be read: %s", exc, exc_info=True)
-        task_desc = health.format_baseline_error(exc)
-        verdict = {"status": "error", "errors": None, "baseline_errors": None, "error": str(exc)}
+        logger.error("Architecture type health audit could not read its baseline: %s", exc, exc_info=True)
+        task_desc = format_type_health_failure(exc)
+        verdict = {
+            "status": "error",
+            "errors": None,
+            "baseline_errors": None,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
     await _file_type_health_task(task_desc)
     return verdict

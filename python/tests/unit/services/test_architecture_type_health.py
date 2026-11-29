@@ -258,3 +258,19 @@ async def test_friday_patrol_files_task_when_baseline_cannot_be_read(
     assert verdict["status"] == "error"
     assert "錯誤原因" in description
     assert needle in description
+
+
+@pytest.mark.asyncio
+async def test_friday_patrol_files_task_when_health_module_import_fails(monkeypatch: pytest.MonkeyPatch):
+    def raise_import_error() -> None:
+        raise ImportError("backend_type_health is not installed")
+
+    monkeypatch.setattr(architecture_patrol, "_load_backend_type_health", raise_import_error)
+    captured = await _run_patrol_with_task_capture(monkeypatch)
+    description = str(captured["description"])
+    verdict = captured["verdict"]
+    assert isinstance(verdict, dict)
+    assert verdict["status"] == "error"
+    assert "ImportError" in description
+    assert "backend_type_health is not installed" in description
+    assert "錯誤原因" in description
