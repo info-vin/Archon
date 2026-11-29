@@ -57,10 +57,6 @@ install-ui:
 db-init:
 	@echo "Initializing database inside archon-server container..."
 	@docker exec -i archon-server /venv/bin/python scripts/init_db.py $(ARGS)
-# Inject historical trend data (GAP-027, 030, 032, 033, 034)
-db-fuel:
-	@echo "Fueling Nexus with 180-day strategic data..."
-	@docker exec -i archon-server /venv/bin/python scripts/fuel_nexus.py
 
 # Database Migration Only
 db-migrate:
@@ -239,12 +235,6 @@ test-be-fast:
 	fi
 	@touch .env.test
 	@cd python && $(UV) sync --group dev --group mcp --group agents --group server && $(UV) run --env-file ../.env.test pytest -m "not integration"
-
-
-# Run performance diagnostic
-test-perf:
-	@echo "Running Token Usage Performance Diagnostic..."
-	@cd python && $(UV) run python ../scripts/reproduce_blocking_token_usage.py
 
 # Run all linters
 lint: lint-fe lint-be test-lean
