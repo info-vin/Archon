@@ -51,6 +51,12 @@ description: 階段目標完整性稽核 (Phase Audit)。當啟動新階段、�
   - *驗證指標*: 檢查背景排程器（如 `apscheduler`, `Clockwork`）是否成功啟動，且無 Python 未捕獲 Exception 或 RAG 斷層。
 - **排程合理性對帳 (Cron Alignment)**: 比對當前 UTC 時間與 `.github/workflows/hf-scheduler.yml` 中定義的 `cron` 設定，確保目前 Space 狀態（如 PAUSED 或 RUNNING）與時間軸完全吻合。
 
+### Step 6: 後端型別健康度 (Backend Type Health)
+指標、分區與比較規則的單一事實來源是 `scripts/backend_type_health.py` 與 `scripts/baselines/health_baseline.json`。
+- 指標是 `mypy src --disallow-untyped-defs` 的原始 error 數。
+- 分區是 MCP、Agents、Services、API Routes、其他 server/*、其他 src。
+- 數字以 CI 為準：`.github/workflows/dev-twins-pr-checks.yml` 的 backend type health 步驟若跑到高於 baseline 的 error 數就失敗。正式環境的週五巡檢不跑 mypy，只讀 `health_baseline.json`，並標明數字來自哪個 commit 和日期。本地 `make phase-audit` 的 Step 6 直接跑 mypy，出錯就中止。
+
 ## 稽核鐵律 (Golden Rules)
 
 1. **證據至上**: 嚴禁在未執行 `grep_search` 或 `read_file` 的情況下，宣稱「一切已對齊」。

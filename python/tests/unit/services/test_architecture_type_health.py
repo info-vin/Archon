@@ -1,12 +1,14 @@
 """Patrol parsing for mypy --disallow-untyped-defs counts. Does not run mypy."""
 
 import importlib.util
+import json
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import ModuleType
 
 import pytest
 
+from src.server.services.scheduler.jobs import architecture_patrol
 from src.server.services.scheduler.jobs.architecture_patrol import (
     build_architecture_audit_text,
     format_type_health_headline,
@@ -138,3 +140,121 @@ def test_summary_mismatch_does_not_report_parsed_subset(monkeypatch: pytest.Monk
     monkeypatch.setattr(module.subprocess, "run", fake_run)
     with pytest.raises(module.MypyInvocationError, match="summary says 2"):
         module.collect_type_health()
+
+
+def test_gate_fails_on_increase_and_warns_on_decrease():
+    module = _load_health()
+    increased = module.assemble_report(
+        _sample_files(),
+        {"src/mcp_server/a.py": 2},
+        _baseline(module, 1, mcp=1),
+    )
+    code, messages = module.gate_messages(increased)
+    assert code == 1
+    assert "increased" in messages[0]
+
+    decreased = module.assemble_report(_sample_files(), {}, _baseline(module, 1, mcp=1))
+    code, messages = module.gate_messages(decreased)
+    assert code == 0
+    assert messages[0].startswith("::warning::")
+
+
+def _shipped_baseline() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "metric": "mypy_disallow_untyped_defs_errors",
+        "command": "mypy src --disallow-untyped-defs",
+        "source_commit": "87ad04e509f6e16f4b76c0d6b506d066a3e484e3",
+        "measured_at": "2026-11-29",
+        "generated_by": "uv run python ../scripts/backend_type_health.py",
+        "total_errors": 85,
+        "partitions": {
+            "mcp": 1,
+            "agents": 17,
+            "services": 17,
+            "api_routes": 10,
+            "other_server": 39,
+            "other_src": 1,
+        },
+    }
+
+
+def _block_mypy(monkeypatch: pytest.MonkeyPatch, health: ModuleType) -> None:
+    def refuse_run(*_args: object, **_kwargs: object) -> CompletedProcess[str]:
+        raise AssertionError("production patrol must not execute mypy")
+
+    monkeypatch.setattr(health.subprocess, "run", refuse_run)
+    monkeypatch.setattr(health.shutil, "which", lambda _name: None)
+    monkeypatch.setenv("PATH", "/nonexistent")
+
+
+async def _run_patrol_with_task_capture(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    captured: dict[str, object] = {}
+
+    async def create_task(**kwargs: object) -> tuple[bool, dict[str, object]]:
+        captured.update(kwargs)
+        return True, {"task": {"id": "task-1", "assignee_id": "dev"}}
+
+    async def run_agent_task(**_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr("src.server.services.projects.task_service.task_service.create_task", create_task)
+    monkeypatch.setattr("src.server.services.agent_service.agent_service.run_agent_task", run_agent_task)
+    monkeypatch.setattr(
+        "src.server.services.scheduler.utils.get_default_project_id",
+        lambda *_args, **_kwargs: "project-1",
+    )
+    monkeypatch.setattr("src.server.utils.get_supabase_client", lambda: object())
+    verdict = await architecture_patrol.run_architecture_health_audit()
+    captured["verdict"] = verdict
+    return captured
+
+
+@pytest.mark.asyncio
+async def test_friday_patrol_reads_baseline_without_mypy_or_uv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    health = architecture_patrol._load_backend_type_health()
+    baseline_path = tmp_path / "health_baseline.json"
+    baseline_path.write_text(json.dumps(_shipped_baseline()), encoding="utf-8")
+    monkeypatch.setattr(health, "BASELINE_PATH", baseline_path)
+    _block_mypy(monkeypatch, health)
+
+    captured = await _run_patrol_with_task_capture(monkeypatch)
+    description = str(captured["description"])
+    verdict = captured["verdict"]
+    assert isinstance(verdict, dict)
+    assert verdict["status"] == "baseline"
+    assert verdict["errors"] == 85
+    assert "87ad04e509f6e16f4b76c0d6b506d066a3e484e3" in description
+    assert "2026-11-29" in description
+    assert "沒有執行 mypy" in description
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("contents", "needle"),
+    [
+        (None, "missing"),
+        ("{not json", "invalid"),
+        ('{"total_errors": 1}', "missing fields"),
+    ],
+)
+async def test_friday_patrol_files_task_when_baseline_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    contents: str | None,
+    needle: str,
+):
+    health = architecture_patrol._load_backend_type_health()
+    baseline_path = tmp_path / "health_baseline.json"
+    if contents is not None:
+        baseline_path.write_text(contents, encoding="utf-8")
+    monkeypatch.setattr(health, "BASELINE_PATH", baseline_path)
+    _block_mypy(monkeypatch, health)
+
+    captured = await _run_patrol_with_task_capture(monkeypatch)
+    description = str(captured["description"])
+    verdict = captured["verdict"]
+    assert isinstance(verdict, dict)
+    assert verdict["status"] == "error"
+    assert "錯誤原因" in description
+    assert needle in description

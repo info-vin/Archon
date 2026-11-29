@@ -2,9 +2,28 @@
   "schema_version": 1,
   "metric": "mypy_disallow_untyped_defs_errors",
   "command": "mypy src --disallow-untyped-defs",
-  "base_commit": "be4ecf220f69ebed86ddb03dfef49f042bea7144",
-  "note": "Error counts measured after the return-annotation fixes on this branch. dev/twins be4ecf22 was 107 errors before those fixes.",
+  "source_commit": "d16397590d93ff33256f3dd48e87024e4b9b2194",
+  "measured_at": "2026-11-29",
+  "generated_by": "uv run mypy src --disallow-untyped-defs from python/ after merging origin/dev/twins 87ad04e509f6e16f4b76c0d6b506d066a3e484e3 into devbot/backend-health-mypy. The 85 errors include the return annotations from 56465d34.",
+  "files_checked": 403,
+  "error_files": 47,
   "total_errors": 85,
+  "partition_files": {
+    "mcp": 32,
+    "agents": 36,
+    "services": 223,
+    "api_routes": 50,
+    "other_server": 60,
+    "other_src": 2
+  },
+  "partition_lines": {
+    "mcp": 3489,
+    "agents": 3965,
+    "services": 32028,
+    "api_routes": 6340,
+    "other_server": 6074,
+    "other_src": 57
+  },
   "partitions": {
     "mcp": 1,
     "agents": 17,

@@ -293,8 +293,6 @@ class SchedulerService:
     async def _run_task_dispatcher(self) -> None: await task_dispatcher.run_task_dispatcher()
     async def _run_architecture_health_audit(self) -> None:
         verdict = await architecture_patrol.run_architecture_health_audit()
-        if verdict is None:
-            return
         logger.info(
             "architecture_health_audit status=%s errors=%s baseline_errors=%s",
             verdict.get("status"),

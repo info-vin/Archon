@@ -1,9 +1,8 @@
 """
 Weekly architecture patrol.
 
-Reads the mypy `--disallow-untyped-defs` error counts from
-`scripts/backend_type_health.py` and opens a task when the scan succeeds.
-A mypy failure is logged and does not become a zero-error report.
+The Friday job reads scripts/baselines/health_baseline.json. It does not run
+mypy. A missing or unreadable baseline still becomes a task that states why.
 """
 
 import json
@@ -98,49 +97,56 @@ def _load_backend_type_health() -> Any:
     return backend_type_health
 
 
-async def run_architecture_health_audit() -> dict[str, Any] | None:
-    """Scan python/src with mypy and file the weekly type-health task."""
+async def _file_type_health_task(task_desc: str) -> None:
+    from src.server.services.agent_service import agent_service
+    from src.server.services.projects.task_service import task_service
+    from src.server.services.scheduler.utils import get_default_project_id
+    from src.server.services.shared_constants import AI_AGENT_ROLES
+    from src.server.utils import get_supabase_client
+
+    cst = ZoneInfo("Asia/Taipei")
+    task_title = f"[Weekly] Architecture Type Health ({datetime.now(cst).strftime('%Y-%m-%d')})"
+    supabase = get_supabase_client()
+    project_id = get_default_project_id(supabase, "Failed to find project for architecture health task")
+    if not project_id:
+        logger.error("Clockwork: No projects found. Type health report was not filed. %s", task_desc)
+        raise RuntimeError("No project found for the architecture type health task")
+
+    success, task_result = await task_service.create_task(
+        project_id=project_id,
+        title=task_title,
+        description=task_desc,
+        assignee_id=AI_AGENT_ROLES.get("DevBot (Engineering)") or "ai-dev-bot",
+    )
+    if not success:
+        logger.error("Clockwork: create_task failed. Report: %s", task_desc)
+        raise RuntimeError(f"Failed to create the architecture type health task: {task_result}")
+
+    logger.info("🏛️ Clockwork: Created Architecture Type Health task %s.", task_result["task"]["id"])
+    await agent_service.run_agent_task(task_id=task_result["task"]["id"], agent_id=task_result["task"]["assignee_id"])
+
+
+async def run_architecture_health_audit() -> dict[str, Any]:
+    """File the weekly type-health task from the shipped baseline. Does not run mypy."""
     logger.info("🏛️ Clockwork: Starting Architecture Type Health Audit...")
+    health = _load_backend_type_health()
+    verdict: dict[str, Any]
     try:
-        from src.server.services.agent_service import agent_service
-        from src.server.services.projects.task_service import task_service
-        from src.server.services.scheduler.utils import get_default_project_id
-        from src.server.services.shared_constants import AI_AGENT_ROLES
-        from src.server.utils import get_supabase_client
-
-        health = _load_backend_type_health()
-        try:
-            report = health.collect_type_health()
-        except health.MypyInvocationError as exc:
-            logger.error(f"Architecture type health audit could not run mypy: {exc}", exc_info=True)
-            return None
-
-        rendered = health.render_full_output(report)
-        task_desc, verdict = build_architecture_audit_text(rendered)
-
-        cst = ZoneInfo("Asia/Taipei")
-        task_title = f"[Weekly] Architecture Type Health ({datetime.now(cst).strftime('%Y-%m-%d')})"
-
-        supabase = get_supabase_client()
-        project_id = get_default_project_id(supabase, "Failed to find project for architecture health task")
-        if not project_id:
-            logger.warning("Clockwork: No projects found to attach architecture type health task.")
-            return verdict
-
-        success, task_result = await task_service.create_task(
-            project_id=project_id,
-            title=task_title,
-            description=task_desc,
-            assignee_id=AI_AGENT_ROLES.get("DevBot (Engineering)") or "ai-dev-bot",
-        )
-
-        if success:
-            logger.info(f"🏛️ Clockwork: Created Architecture Type Health task {task_result['task']['id']}.")
-            await agent_service.run_agent_task(
-                task_id=task_result["task"]["id"], agent_id=task_result["task"]["assignee_id"]
-            )
-        return verdict
-
-    except Exception as e:
-        logger.error(f"💥 Clockwork: Architecture Type Health Audit Failed: {e}", exc_info=True)
-        return None
+        described = health.describe_production_baseline(health.load_production_baseline())
+        task_desc = str(described[0])
+        raw_verdict = described[1]
+        if not isinstance(raw_verdict, dict):
+            raise TypeError("baseline verdict must be a dict")
+        verdict = {
+            "status": raw_verdict.get("status"),
+            "errors": raw_verdict.get("errors"),
+            "baseline_errors": raw_verdict.get("baseline_errors"),
+            "source_commit": raw_verdict.get("source_commit"),
+            "measured_at": raw_verdict.get("measured_at"),
+        }
+    except Exception as exc:
+        logger.error("Architecture type health baseline could not be read: %s", exc, exc_info=True)
+        task_desc = health.format_baseline_error(exc)
+        verdict = {"status": "error", "errors": None, "baseline_errors": None, "error": str(exc)}
+    await _file_type_health_task(task_desc)
+    return verdict

@@ -199,19 +199,113 @@ def run_mypy(python_root: Path) -> dict[str, int]:
     return _validated_error_counts(completed, python_root)
 
 
-def load_baseline() -> dict[str, object] | None:
-    if not BASELINE_PATH.exists():
-        return None
+REQUIRED_BASELINE_FIELDS = ("source_commit", "measured_at", "generated_by", "total_errors", "partitions")
+
+
+def load_production_baseline() -> dict[str, object]:
+    """Read the shipped baseline. This does not invoke mypy."""
+    if not BASELINE_PATH.is_file():
+        raise MypyInvocationError(f"Baseline JSON is missing: {BASELINE_PATH}")
     try:
         data = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise MypyInvocationError(f"Baseline JSON is invalid: {BASELINE_PATH}: {exc}") from exc
-    if not isinstance(data, dict) or not isinstance(data.get("total_errors"), int):
-        raise MypyInvocationError(f"Baseline JSON must contain integer total_errors: {BASELINE_PATH}")
+    if not isinstance(data, dict):
+        raise MypyInvocationError(f"Baseline JSON must be an object: {BASELINE_PATH}")
+    missing = [key for key in REQUIRED_BASELINE_FIELDS if key not in data]
+    if missing:
+        raise MypyInvocationError("Baseline JSON is missing fields: " + ", ".join(missing))
+    for key in ("source_commit", "measured_at", "generated_by"):
+        value = data.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise MypyInvocationError(f"Baseline field {key} must be a non-empty string")
+    if not isinstance(data.get("total_errors"), int):
+        raise MypyInvocationError("Baseline JSON must contain integer total_errors")
     partitions = data.get("partitions")
     if not isinstance(partitions, dict):
-        raise MypyInvocationError(f"Baseline JSON must contain a partitions object: {BASELINE_PATH}")
+        raise MypyInvocationError("Baseline JSON must contain a partitions object")
+    for partition_id, _name, _prefix in PARTITIONS:
+        if not isinstance(partitions.get(partition_id), int):
+            raise MypyInvocationError(f"baseline errors for {partition_id} must be an int")
+    part_sum = sum(int(partitions[partition_id]) for partition_id, _name, _prefix in PARTITIONS)
+    if part_sum != data["total_errors"]:
+        raise MypyInvocationError(
+            f"baseline partitions sum to {part_sum}, but total_errors is {data['total_errors']}"
+        )
     return data
+
+
+def load_baseline() -> dict[str, object]:
+    return load_production_baseline()
+
+
+def describe_production_baseline(data: dict[str, object]) -> tuple[str, dict[str, object]]:
+    """Format the Friday task from the shipped baseline, without running mypy."""
+    partitions = data["partitions"]
+    if not isinstance(partitions, dict):
+        raise MypyInvocationError("Baseline JSON must contain a partitions object")
+    lines = [
+        "本週後端型別巡檢讀取映像內的 health_baseline.json，正式環境沒有執行 mypy。",
+        f"數字來源 commit：{data['source_commit']}",
+        f"測量日期：{data['measured_at']}",
+        f"產生方式：{data['generated_by']}",
+        f"合計 {data['total_errors']} errors（mypy src --disallow-untyped-defs）。",
+        "",
+    ]
+    for partition_id, name, _prefix in PARTITIONS:
+        lines.append(f"- {name}: {partitions[partition_id]} errors")
+    verdict = {
+        "status": "baseline",
+        "errors": data["total_errors"],
+        "baseline_errors": data["total_errors"],
+        "source_commit": data["source_commit"],
+        "measured_at": data["measured_at"],
+    }
+    return "\n".join(lines) + "\n", verdict
+
+
+def format_baseline_error(exc: BaseException) -> str:
+    return "後端型別巡檢無法讀取 health_baseline.json，正式環境沒有執行 mypy。\n" f"錯誤原因：{exc}"
+
+
+def gate_messages(report: dict[str, object]) -> tuple[int, list[str]]:
+    """Fail when any partition or the total has more errors than the baseline."""
+    total = report["total"]
+    partitions = report["partitions"]
+    if not isinstance(total, dict) or not isinstance(partitions, list):
+        return 1, ["type health report is missing total or partitions"]
+    baseline_total = total.get("baseline_errors")
+    if not isinstance(baseline_total, int):
+        return 1, ["baseline total_errors is missing; cannot gate error counts"]
+    increased: list[str] = []
+    decreased: list[str] = []
+    for item in partitions:
+        if not isinstance(item, dict):
+            return 1, ["type health partition is not an object"]
+        current = item.get("errors")
+        base = item.get("baseline_errors")
+        if not isinstance(current, int) or not isinstance(base, int):
+            return 1, [f"{item.get('id')} is missing an integer error count"]
+        label = f"{item.get('name')} {base} -> {current}"
+        if current > base:
+            increased.append(label)
+        elif current < base:
+            decreased.append(label)
+    current_total = total.get("errors")
+    if not isinstance(current_total, int):
+        return 1, ["type health total.errors is missing"]
+    total_label = f"合計 {baseline_total} -> {current_total}"
+    if current_total > baseline_total:
+        increased.append(total_label)
+    elif current_total < baseline_total:
+        decreased.append(total_label)
+    if increased:
+        return 1, ["mypy --disallow-untyped-defs errors increased: " + "; ".join(increased)]
+    if decreased:
+        return 0, [
+            "::warning::mypy errors decreased; update scripts/baselines/health_baseline.json: " + "; ".join(decreased)
+        ]
+    return 0, ["mypy error counts match scripts/baselines/health_baseline.json"]
 
 
 def assemble_report(
@@ -351,9 +445,34 @@ def generate_health_report_markdown() -> str:
     return render_markdown(collect_type_health())
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args == ["--check-metadata"]:
+        data = load_production_baseline()
+        print(
+            "baseline metadata ok: "
+            f"commit={data['source_commit']} measured_at={data['measured_at']} "
+            f"generated_by={data['generated_by']} total_errors={data['total_errors']}"
+        )
+        return 0
+    if args == ["--check"]:
+        load_production_baseline()
+        report = collect_type_health()
+        sys.stdout.write(render_full_output(report))
+        sys.stdout.flush()
+        code, messages = gate_messages(report)
+        for message in messages:
+            print(message, file=sys.stderr)
+        return code
+    if args:
+        raise MypyInvocationError("unknown arguments: " + " ".join(args))
     sys.stdout.write(render_full_output(collect_type_health()))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        raise SystemExit(main())
+    except MypyInvocationError as exc:
+        print(f"backend_type_health failed: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
