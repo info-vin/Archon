@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-11-28，PR #672 已合併為 `3cac7612` 並完成 HF 部署（見第三章「2026-11-28」第 1 點）。
-*   **今日目標 (Today's Goal)**: 觀察部署與 Decisions API。
+*   **當前狀態 (Current Context)**: 2026-11-29，已完成 [Phase_5.16](PRPs/Phase_5.16_Manager_Nexus_HUD_Consolidation_and_Data_Alignment.md)（`732804ac`）、[Phase_5.17](PRPs/Phase_5.17_Stats_SSOT_and_DRY_Consolidation.md)（`312d54bc`）與 `PRPs/` 目錄整理（方案 B，歷史檔案移至 `PRPs/archive/phase_4.6/`–`phase_5.12/`）。
+*   **今日目標 (Today's Goal)**: 提交 `PRPs/` 整理與 `GEMINI.md` 更新，並續追 `Phase_5.13` 外部平台金鑰輪換。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -115,8 +115,17 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
-### 2026-11-28：PR #672 合併與 HF 部署
+### 2026-11-29：Phase 5.17 `stats/` SSOT & DRY 全量收斂與 `PRPs/` 整理
+1.  **Phase 5.17 `stats/` SSOT & DRY 收斂（`312d54bc`）**：
+    *   新增 `python/src/server/services/stats/_helpers.py`（61 行）集中 `parse_iso_datetime`、`calc_duration_hours`（消除 4 檔 7 處重複時間解析）、`DAYS_PER_MONTH_TO_WEEKS`、`AI_SCORE_RULES` 與排程/可用性常數；於 `shared_constants.py` 補齊 `LeadStatusEnum`。
+    *   收斂 `__init__.py`、`consolidated_service.py`、`performance.py`（348 行 <360）及 `domains/` 4 檔；`agent_metrics.py` 復用 `AI_AGENT_ROLES.keys()`，`__init__.py` 補齊連字號相容比對（`dev-bot` / `devbot`）；補齊 5 支測試套件（21 passed）、`ruff`、`mypy` 與 `phase_audit.py`（0 monoliths, Step 7–11 全過）。
+2.  **`PRPs/` 目錄整理（方案 B）**：
+    *   將 `Phase_4.6`、`5.7`–`5.12`、`code_review_5_10_3.md`、`neon_tycoon_ui_mockup.jpg` 移入 `PRPs/archive/phase_4.6/`–`phase_5.12/`；根目錄僅保留 `Phase_5.13`–`5.17` 與 `ai_docs/`、`archive/`、`templates/`，通過 `phase_audit.py`。
+
+### 2026-11-28：PR #672 合併、Dashboard 效能調優與 Phase 5.16 Manager Nexus 去重對齊
 1.  **合併 `3cac7612`**: 2026-11-28 09:12（+0800）將 `fix/671-followups-auth-hardening` 併入 `dev/twins`。GitHub Actions `deploy-to-hf`（run `46091902391`）結論為 success。審查範圍見 2026-11-26 第 3 點；`77e4533a`、`31500615`、`f0a73e0d` 不另立條目。
+2.  **認證守門、Dashboard 效能與 `telegram_voice` 拆解（`d5094266`～`cd667c52`）**：補齊 `AdminAuthGate` 與 `404`、`dependencies.py` 30s Auth 快取、`consolidated_service.py` 120s TTL 快取 + 背景 Oracle 刷新 + DB fallback、拆分 `telegram_voice.py` 消除 monolith，並於 `enduser-ui-fe` 啟用 `exclude_large_fields=true` 與 `TaskModal` 延遲載入。
+3.  **Phase 5.16 Manager Nexus 10→6 卡片收斂與線上驗證（`bd59d3d7`, `5383535d`, `119a55ed`, `732804ac`）**：移除 `consolidated_service.py` `85/65` 與 `system_metrics.py` `100.0` 硬編碼（改接 `BudgetConfig` SSOT 與真實 token 數）；前端收斂為 6 張無重複卡片並修復 `EthicsAuditPanel` `pending_versions` 空值崩潰，通過線上無頭 Playwright 實測截圖（`charlie_nexus_v5.png`，0 個 `4xx/5xx`）。
 
 ### 2026-11-26：Decisions API 整合、Phase 5.14 校準收尾、Monolith 拆解與 PR #672 審查
 1.  **Decisions API 整合與 104 爬蟲修復（`a4d72e1c`～`9ebf8ccf`）**:
