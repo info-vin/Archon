@@ -55,7 +55,9 @@ description: 階段目標完整性稽核 (Phase Audit)。當啟動新階段、�
 指標、分區與比較規則的單一事實來源是 `scripts/backend_type_health.py` 與 `scripts/baselines/health_baseline.json`。
 - 指標是 `mypy src --disallow-untyped-defs` 的原始 error 數。
 - 分區是 MCP、Agents、Services、API Routes、其他 server/*、其他 src。
-- 數字以 CI 為準：`.github/workflows/dev-twins-pr-checks.yml` 的 backend type health 步驟若跑到高於 baseline 的 error 數就失敗。正式環境的週五巡檢不跑 mypy，只讀 `health_baseline.json`，並標明數字來自哪個 commit 和日期。本地 `make phase-audit` 的 Step 6 直接跑 mypy，出錯就中止。
+- 數字以 CI 為準：`.github/workflows/dev-twins-pr-checks.yml` 先 `uv sync --frozen` 安裝 `dev`、`mcp`、`agents`、`server`，backend type health 高於 baseline 就失敗。正式環境的週五巡檢不跑 mypy，只讀 `health_baseline.json`，並標明數字來自哪個 commit 和日期。
+- 本地與每週稽核都走 Makefile 的 `phase-audit`。`UV_BACKEND_GROUPS` 就是那四個 group，並加上 `--frozen`。只裝 dev group 時，Step 6 會把缺依賴算成 error（基準 85，dev-only 會變成 90）。
+- 目前的解釋器沒有 mypy，或沒有這組 groups 時，`scripts/backend_type_health.py` 會用同一組 groups 再跑一次 mypy。groups 補不上且數字和基準不同時，stderr 會說明可能是依賴缺漏。mypy 出錯就中止。
 
 ### Step 7: 覆蓋率基準 (Coverage Baseline)
 覆蓋率與型別健康度共用 `scripts/baselines/health_baseline.json`。覆蓋率寫在 `coverage` 鍵，不改動既有的 `total_errors` 與 `partitions`。`backend_type_health.py` 與週五 `architecture_patrol` 只讀型別欄位，忽略 `coverage`。

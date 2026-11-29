@@ -41,7 +41,7 @@ jobs:
           "
 
       - name: Run Phase Audit Gate
-        run: uv run --with requests python scripts/phase_audit.py
+        run: make phase-audit
 
       - name: Send Telegram Notification on Failure
         if: failure() && env.TELEGRAM_TOKEN != '' && env.TELEGRAM_TO != ''

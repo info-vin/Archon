@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import tomllib
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import ModuleType
@@ -303,3 +304,93 @@ async def test_friday_patrol_files_task_when_health_module_import_fails(monkeypa
     assert "ImportError" in description
     assert "backend_type_health is not installed" in description
     assert "錯誤原因" in description
+
+
+def _one_mypy_error_stdout() -> str:
+    return "\n".join(
+        [
+            "src/mcp_server/a.py:1: error: Function is missing a return type annotation  [no-untyped-def]",
+            "Found 1 error in 1 file (checked 403 source files)",
+        ]
+    )
+
+
+def test_uv_fallback_uses_pr_check_groups(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    module = _load_health()
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> CompletedProcess[str]:
+        calls.append(list(cmd))
+        if "-m" in cmd:
+            return CompletedProcess(cmd, 1, stdout="", stderr="No module named mypy")
+        return CompletedProcess(cmd, 1, stdout=_one_mypy_error_stdout(), stderr="")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    monkeypatch.setattr(module.shutil, "which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    counts, incomplete = module.run_mypy(tmp_path)
+    assert incomplete is False
+    assert counts == {"src/mcp_server/a.py": 1}
+    fallback = calls[-1]
+    assert fallback[:4] == ["/usr/bin/uv", "run", "--directory", str(tmp_path)]
+    assert "--frozen" in fallback
+    groups = [fallback[index + 1] for index, arg in enumerate(fallback) if arg == "--group"]
+    assert groups == ["dev", "mcp", "agents", "server"]
+    assert fallback[fallback.index("mypy") + 1] == "src"
+
+
+def test_direct_mypy_skips_uv_when_groups_are_present(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    module = _load_health()
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> CompletedProcess[str]:
+        calls.append(list(cmd))
+        if "-c" in cmd:
+            return CompletedProcess(cmd, 0, stdout="", stderr="")
+        return CompletedProcess(cmd, 0, stdout="Success: no issues found in 403 source files", stderr="")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    monkeypatch.setattr(module.shutil, "which", lambda _name: "/usr/bin/uv")
+    counts, incomplete = module.run_mypy(tmp_path)
+    assert counts == {}
+    assert incomplete is False
+    assert len(calls) == 2
+    assert all(cmd[0] != "/usr/bin/uv" for cmd in calls)
+
+
+def test_incomplete_groups_without_uv_warns_when_count_differs(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    module = _load_health()
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> CompletedProcess[str]:
+        if "-c" in cmd:
+            return CompletedProcess(cmd, 1, stdout="", stderr="ModuleNotFoundError: No module named 'fastapi'")
+        return CompletedProcess(cmd, 1, stdout=_one_mypy_error_stdout(), stderr="")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    monkeypatch.setattr(module.shutil, "which", lambda _name: None)
+    report = module.collect_type_health()
+    total = report["total"]
+    assert isinstance(total, dict)
+    assert total["errors"] == 1
+    assert total["status"] == "decreased"
+    assert "make phase-audit" in capsys.readouterr().err
+
+
+def test_pr_check_groups_match_workflow_and_makefile():
+    repo = Path(__file__).resolve().parents[4]
+    module = _load_health()
+    flags = " ".join(f"--group {name}" for name in module.PR_CHECK_GROUPS)
+    workflow = (repo / ".github/workflows/dev-twins-pr-checks.yml").read_text(encoding="utf-8")
+    weekly = (repo / ".github/workflows/weekly-tech-debt-audit.yml").read_text(encoding="utf-8")
+    makefile = (repo / "Makefile").read_text(encoding="utf-8")
+    assert f"uv sync --frozen {flags}" in workflow
+    assert f"UV_BACKEND_GROUPS := {flags}" in makefile
+    assert "--frozen $(UV_BACKEND_GROUPS)" in makefile
+    assert "make phase-audit" in weekly
+    assert "uv run --with requests python scripts/phase_audit.py" not in weekly
+    pyproject = tomllib.loads((repo / "python" / "pyproject.toml").read_text(encoding="utf-8"))
+    assert all("fastapi" not in item for item in pyproject["project"]["dependencies"])
+    assert all("fastapi" not in item for item in pyproject["dependency-groups"]["dev"])
+    for group in ("server", "mcp", "agents"):
+        assert any(item.startswith("fastapi") for item in pyproject["dependency-groups"][group])
