@@ -3,6 +3,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ....repositories.base_repository import BaseRepository
+from ...shared_constants import LeadStatusEnum
+from .._helpers import LEAD_JOB_CATEGORIES, calc_duration_hours
 
 logger = logging.getLogger(__name__)
 
@@ -26,20 +28,14 @@ class MarketingMetrics(BaseRepository):
             leads = res.get("data", []) if success else []
 
             # 1. Conversion Funnel (Physical Data)
-            funnel = {"new": 0, "qualified": 0, "contacted": 0, "shortlisted": 0, "converted": 0, "archived": 0}
+            funnel: dict[str, int] = {status.value: 0 for status in LeadStatusEnum}
             for lead in leads:
-                s = lead.get("status", "new")
+                s = lead.get("status", LeadStatusEnum.NEW.value)
                 if s in funnel:
                     funnel[s] += 1
 
             # 2. Industry/Job Distribution (Keyword Proxy)
-            categories = {
-                "AI/ML": ["AI", "Machine Learning", "ML", "Deep Learning"],
-                "Data/Analytics": ["Data", "Analyst", "Statistics"], # 合法
-                "Engineering": ["Engineer", "Developer", "Backend", "Frontend", "Python"], # 合法
-                "Marketing/Sales": ["Marketing", "Sales", "Business", "Brand"], # 合法
-                "Management": ["Manager", "Director", "VP", "Lead"], # 合法
-            }
+            categories = LEAD_JOB_CATEGORIES
 
             distribution: dict[str, int] = dict.fromkeys(categories, 0)
             distribution["Other"] = 0
@@ -63,11 +59,10 @@ class MarketingMetrics(BaseRepository):
             velocity_sum = 0.0
             converted_count = 0
             for lead in leads:
-                if lead.get("status") == "converted" and lead.get("updated_at") and lead.get("created_at"):
-                    start = datetime.fromisoformat(lead["created_at"].replace("Z", "+00:00"))
-                    end = datetime.fromisoformat(lead["updated_at"].replace("Z", "+00:00"))
-                    velocity_sum += (end - start).total_seconds() / 3600
-                    converted_count += 1
+                if lead.get("status") == LeadStatusEnum.CONVERTED.value:
+                    if (hours := calc_duration_hours(lead.get("created_at"), lead.get("updated_at"))) is not None:
+                        velocity_sum += hours
+                        converted_count += 1
 
             avg_velocity = round(velocity_sum / converted_count, 1) if converted_count > 0 else 0.0
 

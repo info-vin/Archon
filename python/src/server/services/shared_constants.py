@@ -37,6 +37,15 @@ class TaskStatusEnum(StrEnum):
     COMPLETE = "complete"
 
 
+class LeadStatusEnum(StrEnum):
+    NEW = "new"
+    QUALIFIED = "qualified"
+    CONTACTED = "contacted"
+    SHORTLISTED = "shortlisted"
+    CONVERTED = "converted"
+    ARCHIVED = "archived"
+
+
 class TaskFeatureEnum(StrEnum):
     GENERAL = "general"
     DAILY_EXECUTIVE_SUMMARY = "daily_executive_summary"

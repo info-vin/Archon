@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ...repositories.base_repository import BaseRepository
+from ._helpers import BIWEEKLY_JOBS, DEFAULT_ERROR_THRESHOLD, STATELESS_PATROL_JOBS
 from .domains.agent_metrics import CommanderTrendDTO, ForceReadinessDTO
 from .metrics import MetricsManager
 from .performance import AgentXPStatDTO, PerformanceManager
@@ -121,12 +122,18 @@ class StatsService(BaseRepository):
             # PERFORMANCE: Extract string conversion outside loop and unroll nested generator
             active_sources_lower = [s.lower() for s in active_sources]
 
-            agents_manifest: list[dict[str, Any]] = [
-                {"id": "clockwork", "name": "Clockwork", "role": "Scheduler"},
-                {"id": "sentinel", "name": "Sentinel", "role": "Guard"},
-                {"id": "librarian", "name": "Librarian", "role": "RAG Service"},
-                {"id": "devbot", "name": "DevBot", "role": "System Engineer"},
-            ]
+            from ..agent_registry import FALLBACK_AGENT_CONFIG, get_agent_config
+
+            agents_manifest: list[dict[str, Any]] = []
+            for key, fallback_cfg in FALLBACK_AGENT_CONFIG.items():
+                cfg = get_agent_config(key) or fallback_cfg
+                agents_manifest.append(
+                    {
+                        "id": key,
+                        "name": str(cfg.get("name", fallback_cfg["name"])).split(" (")[0],
+                        "role": str(cfg.get("model_tier", fallback_cfg.get("model_tier", "agent"))),
+                    }
+                )
 
             # 4. Phase 5.1.15: Clockwork Jobs Snapshot
             clockwork_jobs: list[dict[str, Any]] = []
@@ -149,9 +156,9 @@ class StatsService(BaseRepository):
 
                         # Determine Category based on phase 5.1.14 design
                         job_type = "stateful_daily"
-                        if display_id in ["system_probe", "log_patrol", "task_dispatcher", "model_verification"]: # 合法
+                        if display_id in STATELESS_PATROL_JOBS:
                             job_type = "stateless_patrol"
-                        elif display_id in ["tech_debt_audit", "api_deprecation_scan"]: # 合法
+                        elif display_id in BIWEEKLY_JOBS:
                             job_type = "stateful_biweekly"
 
                         # Deduplicate (preferring the active loop over the initial delay if both exist)
@@ -189,7 +196,7 @@ class StatsService(BaseRepository):
                         clockwork_jobs.append({
                             "id": job_id,
                             "name": job_id.replace("_", " ").title(),
-                            "type": "stateful_daily" if job_id not in ["tech_debt_audit", "api_deprecation_scan"] else "stateful_biweekly", # 合法
+                            "type": "stateful_daily" if job_id not in BIWEEKLY_JOBS else "stateful_biweekly",
                             "last_run": row["value"],
                             "next_run": None,
                             "status": "completed"
@@ -201,10 +208,11 @@ class StatsService(BaseRepository):
             active_agents = []
             for agent in agents_manifest:
                 agent_id = agent["id"]
-                is_active = agent_id in active_sources
+                agent_id_compact = agent_id.replace("-", "")
+                is_active = agent_id in active_sources or agent_id_compact in active_sources
                 if not is_active:
                     for s_lower in active_sources_lower:
-                        if agent_id in s_lower:
+                        if agent_id in s_lower or agent_id_compact in s_lower:
                             is_active = True
                             break
 
@@ -217,7 +225,7 @@ class StatsService(BaseRepository):
                 active_agents.append(agent_data)
 
             return {
-                "status": "healthy" if rag_health.get("status") == "healthy" and error_count < 10 else "degraded",
+                "status": "healthy" if rag_health.get("status") == "healthy" and error_count < DEFAULT_ERROR_THRESHOLD else "degraded",
                 "rag": rag_health,
                 "errors_24h": error_count,
                 "active_agents": active_agents,

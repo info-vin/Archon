@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from ...config.logfire_config import get_logger
+from ..shared_constants import StatusEnum
 from . import StatsService
 
 logger = get_logger(__name__)
@@ -13,7 +14,7 @@ logger = get_logger(__name__)
 _CACHE_TTL_SECONDS = 120.0
 _AGENT_TIMEOUT_SECONDS = 12.0
 _ORACLE_REFRESH_YIELD_SECONDS = 3.0
-_PENDING_BLOG_STATUSES: list[str] = ["draft", "changes_requested", "pending"]  # 合法
+_PENDING_BLOG_STATUSES: list[str] = [StatusEnum.DRAFT.value, StatusEnum.CHANGES_REQUESTED.value, "pending"]  # 合法
 _ALERT_LOG_LEVELS: list[str] = ["ERROR", "WARNING"]  # 合法
 _cache: tuple[float, dict[str, Any]] | None = None
 _refresh_task: asyncio.Task[None] | None = None

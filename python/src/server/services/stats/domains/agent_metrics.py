@@ -3,7 +3,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, NotRequired, TypedDict
 
 from ....repositories.base_repository import BaseRepository
-from ...shared_constants import AgentNames, StatusEnum
+from ...shared_constants import AI_AGENT_ROLES, LeadStatusEnum, RoleEnum, StatusEnum, TaskStatusEnum
+from .._helpers import MAX_VELOCITY_HOURS, MIN_VELOCITY_HOURS, calc_duration_hours
 
 
 class CommanderTrendDTO(TypedDict):
@@ -41,7 +42,7 @@ class AgentMetrics(BaseRepository):
         thirty_days_ago = (datetime.now(UTC) - timedelta(days=30)).isoformat()
 
         # 1. Token Analytics (Bob/Alice Usage)
-        success_m, marketing_res = await self.execute_query_async(self.supabase.table("profiles").select("id").eq("role", "marketing"), "Get marketing profiles") # 合法
+        success_m, marketing_res = await self.execute_query_async(self.supabase.table("profiles").select("id").eq("role", RoleEnum.MARKETING.value), "Get marketing profiles") # 合法
         m_ids = [r["id"] for r in (marketing_res.get("data", []) if success_m else [])]
         token_map: dict[str, int] = {}
         if m_ids:
@@ -59,11 +60,16 @@ class AgentMetrics(BaseRepository):
         # 2. Velocity Aggregation (GAP-034)
         velocity_raw: dict[str, list[float]] = {}
 
-        def add_velocity(date_str: str, duration_hours: float):
+        def add_velocity(date_str: str, duration_hours: float) -> None:
             d = date_str[:10]
             if d not in velocity_raw:
                 velocity_raw[d] = []
-            velocity_raw[d].append(max(0.1, min(168.0, duration_hours)))
+            velocity_raw[d].append(max(MIN_VELOCITY_HOURS, min(MAX_VELOCITY_HOURS, duration_hours)))
+
+        def record_rows(rows: list[dict[str, Any]], end_key: str) -> None:
+            for row in rows:
+                if (hours := calc_duration_hours(row.get("created_at"), row.get(end_key))) is not None:
+                    add_velocity(row[end_key], hours)
 
         # A. Blog Velocity
         success_b, blog_res = await self.execute_query_async(
@@ -73,36 +79,27 @@ class AgentMetrics(BaseRepository):
             .gt("updated_at", thirty_days_ago),
             "Get blog posts"
         )
-        for row in (blog_res.get("data", []) if success_b else []):
-            start = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
-            end = datetime.fromisoformat(row["updated_at"].replace("Z", "+00:00"))
-            add_velocity(row["updated_at"], (end - start).total_seconds() / 3600)
+        record_rows(blog_res.get("data", []) if success_b else [], "updated_at")
 
         # B. Task Velocity (SLA Tracking)
         success_ta, task_res = await self.execute_query_async(
             self.supabase.table("archon_tasks") # 合法
             .select("created_at, completed_at")
-            .eq("status", "done")
+            .eq("status", TaskStatusEnum.DONE.value)
             .gt("completed_at", thirty_days_ago),
             "Get tasks SLA"
         )
-        for row in (task_res.get("data", []) if success_ta else []):
-            start = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
-            end = datetime.fromisoformat(row["completed_at"].replace("Z", "+00:00"))
-            add_velocity(row["completed_at"], (end - start).total_seconds() / 3600)
+        record_rows(task_res.get("data", []) if success_ta else [], "completed_at")
 
         # C. Lead Conversion Velocity
         success_l, lead_res = await self.execute_query_async(
             self.supabase.table("leads") # 合法
             .select("created_at, updated_at")
-            .eq("status", "converted")
+            .eq("status", LeadStatusEnum.CONVERTED.value)
             .gt("updated_at", thirty_days_ago),
             "Get lead conversion"
         )
-        for row in (lead_res.get("data", []) if success_l else []):
-            start = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
-            end = datetime.fromisoformat(row["updated_at"].replace("Z", "+00:00"))
-            add_velocity(row["updated_at"], (end - start).total_seconds() / 3600)
+        record_rows(lead_res.get("data", []) if success_l else [], "updated_at")
 
         all_dates = sorted(set(list(token_map.keys()) + list(velocity_raw.keys())))
         return [
@@ -124,7 +121,7 @@ class AgentMetrics(BaseRepository):
             success_r, res = await self.execute_query_async(
                 self.supabase.table("archon_tasks") # 合法
                 .select("id, completed_at, assignee")
-                .eq("status", "done")
+                .eq("status", TaskStatusEnum.DONE.value)
                 .gt("completed_at", ninety_days_ago),
                 "Get readiness tasks"
             )
@@ -145,13 +142,7 @@ class AgentMetrics(BaseRepository):
                     {"date": date_str[5:], "actual": daily_actual.get(date_str, 0), "baseline": float(baseline_daily)}
                 )
 
-            ai_names = [
-                AgentNames.DEV_BOT,
-                AgentNames.MARKET_BOT,
-                AgentNames.LIBRARIAN,
-                AgentNames.PO_BOT,
-                AgentNames.CLOCKWORK,
-            ]
+            ai_names = list(AI_AGENT_ROLES.keys())
             ai_done = 0
             for t in all_done_tasks:
                 assignee_str = str(t.get("assignee", ""))

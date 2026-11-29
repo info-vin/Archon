@@ -4,6 +4,8 @@ from typing import Any, TypedDict, cast
 
 from ...repositories.base_repository import BaseRepository
 from ...utils import get_supabase_client
+from ..shared_constants import StatusEnum, TaskStatusEnum
+from ._helpers import AI_SCORE_RULES, DAYS_PER_MONTH_TO_WEEKS, DEFAULT_ACTION_LOG_VERSION
 
 
 class AgentXPStatDTO(TypedDict):
@@ -39,27 +41,28 @@ class PerformanceManager(BaseRepository):
         """Physical Business Integrity Scoring (Phase 4.6.15)."""
         if not content:
             return 0
-        score = 100
-        words = content.split()
+        rules = AI_SCORE_RULES
+        score = rules["base_score"]
+        word_count = len(content.split())
 
-        word_count = len(words)
-        if word_count < 50:
-            score -= 50
-        elif word_count < 200:
-            score -= 20
+        if word_count < rules["short_word_threshold"]:
+            score -= rules["short_word_penalty"]
+        elif word_count < rules["medium_word_threshold"]:
+            score -= rules["medium_word_penalty"]
 
         if metadata:
             if metadata.get("returncode") is not None and metadata.get("returncode") != 0:
-                score -= 40
+                score -= rules["returncode_penalty"]
             if metadata.get("lint_passed") is False:
-                score -= 15
+                score -= rules["lint_failed_penalty"]
             if metadata.get("required_terms"):
+                content_upper = content.upper()
                 for term in metadata["required_terms"]:
-                    if term.upper() not in content.upper():
-                        score -= 10
+                    if term.upper() not in content_upper:
+                        score -= rules["missing_term_penalty"]
 
         if "CONFIDENTIAL" in content.upper():
-            score -= 50
+            score -= rules["confidential_penalty"]
         return max(0, score)
 
     async def add_agent_action_log(
@@ -87,7 +90,7 @@ class PerformanceManager(BaseRepository):
                     "agent_name": agent_name,
                     "agent_id": agent_id,
                     "xp_change": final_xp,
-                    "timestamp_v": "v4.6.23",  # Updated for identity alignment
+                    "timestamp_v": DEFAULT_ACTION_LOG_VERSION,  # Updated for identity alignment
                 },
             }
             await self.execute_query_async(self.supabase.table("archon_logs").insert(payload), "Insert action log") # 合法
@@ -152,9 +155,9 @@ class PerformanceManager(BaseRepository):
             author = str(b.get("author_name") or "bob").lower()
             if b.get("lead_id"):
                 add_interact("alice", author, b["created_at"])
-            if b.get("status") == "changes_requested":
+            if b.get("status") == StatusEnum.CHANGES_REQUESTED.value:
                 add_interact("charlie", author, b["created_at"])
-            elif b.get("status") == "published":
+            elif b.get("status") == StatusEnum.PUBLISHED.value:
                 add_interact(author, "charlie", b["created_at"])
 
         for log_entry in (logs_res.get("data", []) if success_l else []):
@@ -184,13 +187,13 @@ class PerformanceManager(BaseRepository):
                     hot_bridge_val = stats["seven"]
                     hot_bridge_name = f"{fr_node['name']} -> {to_node['name']}"
 
-                actual_avg_30d = round(stats["thirty"] / 4.28, 1)
+                actual_avg_30d = round(stats["thirty"] / DAYS_PER_MONTH_TO_WEEKS, 1)
                 row["interactions"].append(
                     {"to": to_node["name"], "actual_7d": stats["seven"], "avg_30d": actual_avg_30d}
                 )
             formatted_matrix.append(row)
 
-        avg_weekly_30d = total_30d / 4.28
+        avg_weekly_30d = total_30d / DAYS_PER_MONTH_TO_WEEKS
         momentum = round(((total_7d / avg_weekly_30d) - 1) * 100, 1) if avg_weekly_30d > 0 else 0.0
 
         # PERFORMANCE: Replaced nested list comprehension with a standard for loop to avoid memory allocation overhead
@@ -247,12 +250,16 @@ class PerformanceManager(BaseRepository):
             from ..agent_registry import FALLBACK_AGENT_CONFIG, get_agent_config, get_agent_uuid
 
             agent_id_to_name: dict[str, str] = {}
-            for config_key in FALLBACK_AGENT_CONFIG:
-                u_id = get_agent_uuid(config_key)
+            agent_entries: list[tuple[str, str, str | None]] = []
+            for key in FALLBACK_AGENT_CONFIG:
+                config = get_agent_config(key)
+                if not config:
+                    continue
+                name = str(config.get("name", "Unknown"))
+                u_id = get_agent_uuid(key)
                 if u_id:
-                    config = get_agent_config(config_key)
-                    if config:
-                        agent_id_to_name[u_id] = str(config.get("name", "Unknown"))
+                    agent_id_to_name[u_id] = name
+                agent_entries.append((key, name, u_id))
 
             cost_map: dict[str, float] = {}
             for row in (cost_res.get("data", []) if success_c else []):
@@ -262,13 +269,8 @@ class PerformanceManager(BaseRepository):
                     cost_map[target_name] = cost_map.get(target_name, 0.0) + float(row.get("cost_usd", 0))
 
             result: list[AgentXPStatDTO] = []
-            for key in FALLBACK_AGENT_CONFIG:
-                config = get_agent_config(key)
-                if not config:
-                    continue
-                name = str(config.get("name", "Unknown"))
+            for key, name, u_id in agent_entries:
                 slug = f"ai-{key}"
-                u_id = get_agent_uuid(key)
 
                 total_xp = xp_map.get(name, 0) or xp_map.get(slug, 0)
                 success_count = success_map.get(name, 0) or success_map.get(slug, 0)
@@ -298,7 +300,7 @@ class PerformanceManager(BaseRepository):
     async def get_member_performance(self) -> list[dict[str, Any]]:
         """Calculates performance for human members."""
         try:
-            success, res = await self.execute_query_async(self.supabase.table("archon_tasks").select("assignee").eq("status", "done"), "Get done tasks assignee") # 合法
+            success, res = await self.execute_query_async(self.supabase.table("archon_tasks").select("assignee").eq("status", TaskStatusEnum.DONE.value), "Get done tasks assignee") # 合法
             counts: dict[str, int] = {}
             for row in (res.get("data", []) if success else []):
                 a = row.get("assignee", "Unassigned")

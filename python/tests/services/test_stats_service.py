@@ -29,3 +29,79 @@ def test_calculate_ai_score_grounded_logic():
 
     # 4. Test Safety
     assert stats.calculate_ai_score("This contains CONFIDENTIAL information." + " Word" * 200) == 50
+
+
+def test_parse_iso_datetime_and_duration():
+    from src.server.services.stats._helpers import calc_duration_hours, parse_iso_datetime
+
+    dt = parse_iso_datetime("2026-11-29T00:00:00Z")
+    assert dt is not None and dt.year == 2026
+    assert parse_iso_datetime("not-a-date") is None
+    assert parse_iso_datetime(None) is None
+    assert calc_duration_hours("2026-11-29T00:00:00Z", "2026-11-29T02:30:00Z") == 2.5
+
+
+async def test_stats_domains_contracts_with_mocked_queries():
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock, MagicMock
+
+    now_iso = datetime.now(UTC).isoformat()
+    stats = StatsService(supabase_client=MagicMock())
+
+    # 1. Knowledge ROI
+    stats.metrics.knowledge_metrics.execute_query_async = AsyncMock(
+        side_effect=[
+            (True, {"data": [{"source_id": "s1", "source_url": "https://a.test", "created_at": now_iso}]}),
+            (True, {"data": [{"source_id": "s1", "created_at": now_iso}]}),
+        ]
+    )
+    roi = await stats.get_knowledge_roi()
+    assert roi["overall_conversion"] == 100.0
+    assert "trend" in roi
+
+    # 2. Marketing Intelligence
+    stats.metrics.marketing_metrics.execute_query_async = AsyncMock(
+        return_value=(
+            True,
+            {
+                "data": [
+                    {
+                        "status": "converted",
+                        "job_title": "Senior AI Engineer",
+                        "created_at": "2026-11-28T00:00:00Z",
+                        "updated_at": "2026-11-28T03:00:00Z",
+                    }
+                ]
+            },
+        )
+    )
+    intel = await stats.get_marketing_intelligence()
+    assert intel["total_leads"] == 1
+    assert intel["funnel"]["converted"] == 1
+    assert intel["distribution"]["AI/ML"] == 1
+    assert intel["metrics"]["avg_conversion_hours"] == 3.0
+
+    # 3. Collab Synergy
+    stats.performance.execute_query_async = AsyncMock(
+        side_effect=[
+            (True, {"data": [{"id": "u1", "name": "Alice", "email": "alice@archon.com"}]}),
+            (True, {"data": []}),
+            (True, {"data": [{"author_name": "bob", "lead_id": "l1", "created_at": now_iso, "status": "published"}]}),
+            (True, {"data": []}),
+        ]
+    )
+    synergy = await stats.get_collab_synergy()
+    assert synergy["snapshot"]["total_7d"] == 2
+    assert synergy["snapshot"]["hot_bridge"] != "None"
+
+    # 4. Agent XP Stats
+    stats.performance.execute_query_async = AsyncMock(
+        side_effect=[
+            (True, {"data": [{"details": {"agent_name": "Archon MarketBot", "xp_change": 10}}]}),
+            (True, {"data": []}),
+            (True, {"data": []}),
+        ]
+    )
+    xp_stats = await stats.get_agent_xp_stats()
+    assert len(xp_stats) > 0
+    assert any(item["name"] == "Archon MarketBot" and item["total_xp"] == 10 for item in xp_stats)

@@ -3,6 +3,15 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ....repositories.base_repository import BaseRepository
+from ...shared_constants import TaskStatusEnum
+from .._helpers import (
+    DEFAULT_AVAILABILITY_HOURS,
+    DEFAULT_FALLBACK_DATE,
+    DEFAULT_TAIPEI_OFFSET,
+    WORK_END_HOUR,
+    WORK_START_HOUR,
+    parse_iso_datetime,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -24,19 +33,16 @@ class SystemMetrics(BaseRepository):
             success, res = await self.execute_query_async(
                 self.supabase.table("archon_tasks") # 合法
                 .select("id, completed_at, due_date")
-                .eq("status", "done")
+                .eq("status", TaskStatusEnum.DONE.value)
                 .gt("completed_at", cutoff),
                 "Get SLA tasks"
             )
             all_tasks = res.get("data", []) if success else []
-            parsed_tasks = []
-            for t in all_tasks:
-                if raw_comp := t.get("completed_at"):
-                    try:
-                        comp_dt = datetime.fromisoformat(str(raw_comp).replace("Z", "+00:00"))
-                        parsed_tasks.append((t, comp_dt))
-                    except Exception:
-                        pass
+            parsed_tasks = [
+                (t, comp_dt)
+                for t in all_tasks
+                if (comp_dt := parse_iso_datetime(t.get("completed_at"))) is not None
+            ]
 
             trend = []
             for i in range(180, 0, -14):
@@ -49,13 +55,8 @@ class SystemMetrics(BaseRepository):
                 for t, comp_dt in window_tasks:
                     if not t.get("due_date"):
                         met += 1
-                    else:
-                        try:
-                            d_dt = datetime.fromisoformat(str(t["due_date"]).replace("Z", "+00:00"))
-                            if comp_dt <= d_dt:
-                                met += 1
-                        except Exception:
-                            pass
+                    elif (d_dt := parse_iso_datetime(t.get("due_date"))) is not None and comp_dt <= d_dt:
+                        met += 1
                 trend.append(
                     {
                         "date": w_start.strftime("%m-%d"),
@@ -147,14 +148,14 @@ class SystemMetrics(BaseRepository):
             clean_date = date_match.group(1)
 
             # 1. Query tasks in local business timezone offset (+08:00)
-            start_iso = f"{clean_date}T00:00:00+08:00"
-            end_iso = f"{clean_date}T23:59:59+08:00"
+            start_iso = f"{clean_date}T00:00:00{DEFAULT_TAIPEI_OFFSET}"
+            end_iso = f"{clean_date}T23:59:59{DEFAULT_TAIPEI_OFFSET}"
 
             success, res = await self.execute_query_async(
                 self.supabase.table("archon_tasks") # 合法
                 .select("assignee_id, due_date, estimated_hours")
                 .in_("assignee_id", user_ids)
-                .neq("status", "done")
+                .neq("status", TaskStatusEnum.DONE.value)
                 .or_("archived.is.null,archived.is.false")
                 .gte("due_date", start_iso)
                 .lte("due_date", end_iso),
@@ -166,13 +167,8 @@ class SystemMetrics(BaseRepository):
             # 2. Establish busy intervals in timezone-aware datetimes
             busy_intervals = []
             for task in tasks:
-                raw_due = task.get("due_date")
-                if not raw_due:
-                    continue
-                try:
-                    # Convert Zulu time Z to +00:00 for python fromisoformat compatibility
-                    due_dt = datetime.fromisoformat(str(raw_due).replace("Z", "+00:00"))
-                except Exception:
+                due_dt = parse_iso_datetime(task.get("due_date"))
+                if due_dt is None:
                     continue
 
                 est_hours = float(task.get("estimated_hours") or 1.0)
@@ -197,8 +193,8 @@ class SystemMetrics(BaseRepository):
                         merged_busy.append((start, end))
 
             # 3. Working hours start/end in GMT+8 (09:00 - 18:00 Taipei business hours)
-            work_start = datetime.fromisoformat(f"{clean_date}T09:00:00+08:00")
-            work_end = datetime.fromisoformat(f"{clean_date}T18:00:00+08:00")
+            work_start = datetime.fromisoformat(f"{clean_date}T{WORK_START_HOUR:02d}:00:00{DEFAULT_TAIPEI_OFFSET}")
+            work_end = datetime.fromisoformat(f"{clean_date}T{WORK_END_HOUR:02d}:00:00{DEFAULT_TAIPEI_OFFSET}")
 
             # Find free intervals in [work_start, work_end]
             free_slots = []
@@ -236,9 +232,8 @@ class SystemMetrics(BaseRepository):
 
             # Fallback if no recommendation generated (e.g. fully busy day)
             if not recommendations:
-                default_hours = [9, 13, 16]
-                for dh in default_hours:
-                    ds = datetime.fromisoformat(f"{clean_date}T{dh:02d}:00:00+08:00")
+                for dh in DEFAULT_AVAILABILITY_HOURS:
+                    ds = datetime.fromisoformat(f"{clean_date}T{dh:02d}:00:00{DEFAULT_TAIPEI_OFFSET}")
                     recommendations.append({
                         "start_time": ds.isoformat(),
                         "end_time": (ds + timedelta(hours=1.0)).isoformat()
@@ -250,24 +245,17 @@ class SystemMetrics(BaseRepository):
             # Extract clean date safely for fallback default slots
             try:
                 date_match = re.search(r"(\d{4}-\d{2}-\d{2})", target_date)
-                fallback_date = date_match.group(1) if date_match else "2026-06-01"
+                fallback_date = date_match.group(1) if date_match else DEFAULT_FALLBACK_DATE
             except Exception:
-                fallback_date = "2026-06-01"
+                fallback_date = DEFAULT_FALLBACK_DATE
 
             # Safe local fallback (GMT+8)
             return [
                 {
-                    "start_time": f"{fallback_date}T09:00:00+08:00",
-                    "end_time": f"{fallback_date}T10:00:00+08:00"
-                },
-                {
-                    "start_time": f"{fallback_date}T13:00:00+08:00",
-                    "end_time": f"{fallback_date}T14:00:00+08:00"
-                },
-                {
-                    "start_time": f"{fallback_date}T16:00:00+08:00",
-                    "end_time": f"{fallback_date}T17:00:00+08:00"
+                    "start_time": f"{fallback_date}T{dh:02d}:00:00{DEFAULT_TAIPEI_OFFSET}",
+                    "end_time": f"{fallback_date}T{dh + 1:02d}:00:00{DEFAULT_TAIPEI_OFFSET}",
                 }
+                for dh in DEFAULT_AVAILABILITY_HOURS
             ]
 
 

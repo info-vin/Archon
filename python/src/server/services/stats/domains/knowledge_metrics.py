@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ....repositories.base_repository import BaseRepository
+from .._helpers import parse_iso_datetime
 
 logger = logging.getLogger(__name__)
 
@@ -37,21 +38,8 @@ class KnowledgeMetrics(BaseRepository):
             sources = sources_res.get("data", []) if success_s else []
             pages = pages_res.get("data", []) if success_p else []
 
-            parsed_sources = []
-            for s in sources:
-                if raw := s.get("created_at"):
-                    try:
-                        parsed_sources.append((s, datetime.fromisoformat(str(raw).replace("Z", "+00:00"))))
-                    except Exception:
-                        pass
-
-            parsed_pages = []
-            for p in pages:
-                if raw := p.get("created_at"):
-                    try:
-                        parsed_pages.append((p, datetime.fromisoformat(str(raw).replace("Z", "+00:00"))))
-                    except Exception:
-                        pass
+            parsed_sources = [(s, dt) for s in sources if (dt := parse_iso_datetime(s.get("created_at"))) is not None]
+            parsed_pages = [(p, dt) for p in pages if (dt := parse_iso_datetime(p.get("created_at"))) is not None]
 
             trend_data = []
             for i in range(60, 0, -14):
