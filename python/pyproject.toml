@@ -191,3 +191,13 @@ warn_unused_ignores = true
 warn_no_return = true
 check_untyped_defs = true
 ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+relative_files = true
+
+[tool.coverage.report]
+skip_empty = false
+show_missing = false
+include_namespace_packages = true

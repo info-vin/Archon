@@ -1,6 +1,7 @@
 import openai
 
-from ...config.logfire_config import get_logger
+from src.server.config.logfire_config import get_logger
+
 from ..models import ModelSpec
 
 logger = get_logger(__name__)

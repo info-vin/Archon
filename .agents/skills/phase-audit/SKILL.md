@@ -57,6 +57,37 @@ description: 階段目標完整性稽核 (Phase Audit)。當啟動新階段、�
 - 分區是 MCP、Agents、Services、API Routes、其他 server/*、其他 src。
 - 數字以 CI 為準：`.github/workflows/dev-twins-pr-checks.yml` 的 backend type health 步驟若跑到高於 baseline 的 error 數就失敗。正式環境的週五巡檢不跑 mypy，只讀 `health_baseline.json`，並標明數字來自哪個 commit 和日期。本地 `make phase-audit` 的 Step 6 直接跑 mypy，出錯就中止。
 
+### Step 7: 覆蓋率基準 (Coverage Baseline)
+覆蓋率與型別健康度共用 `scripts/baselines/health_baseline.json`。覆蓋率寫在 `coverage` 鍵，不改動既有的 `total_errors` 與 `partitions`。`backend_type_health.py` 與週五 `architecture_patrol` 只讀型別欄位，忽略 `coverage`。
+
+六個分區與 Step 6 相同，規則只存在 `scripts/backend_type_health.py` 的 `partition_for`：
+
+| 分區 id | 名稱 | 路徑 |
+| --- | --- | --- |
+| `mcp` | MCP | `src/mcp_server/` |
+| `agents` | Agents | `src/agents/` |
+| `services` | Services | `src/server/services/` |
+| `api_routes` | API Routes | `src/server/api_routes/` |
+| `other_server` | 其他 server/* | `src/server/` 其餘檔案 |
+| `other_src` | 其他 src | `python/src` 其餘檔案 |
+
+**後端怎麼量**
+
+1. 在 `python/` 執行 `uv run pytest --cov=src --cov-branch --cov-report=json:coverage.json`。
+2. 分母是 `python/pyproject.toml` 的 `[tool.coverage.run] source = ["src"]`，並在 `[tool.coverage.report]` 開啟 `include_namespace_packages`，讓父目錄沒有 `__init__.py`、也沒被 import 的模組仍計入。測量檔數應等於 `python/src` 下的 Python 檔數。
+3. `uv run python ../scripts/backend_coverage_report.py coverage.json` 印出總行覆蓋、總分支覆蓋，以及上面六區。腳本只呼叫 `partition_for`，不複製分區規則。
+4. CI（`.github/workflows/dev-twins-pr-checks.yml` 的 Pytest `run`）做同樣的事。只顯示，不設 fail-under，覆蓋率數字本身不會讓該步驟失敗。
+
+**enduser-ui-fe 怎麼量**
+
+- 在 `enduser-ui-fe/` 執行 `pnpm exec vitest run --coverage`。
+- `vite.config.ts` 的 `test.coverage.exclude` 含 `public/**`，`public/`（含 `public/games/card-battler/index.js`）不進分母。
+- 既有 thresholds（statements 21、branches 60、functions 48、lines 21）維持。低於這些門檻時 vitest 失敗。
+
+**基準裡有什麼**
+
+`coverage.backend` 記錄總行、總分支、六區與測量檔數。`coverage.enduser_ui_fe` 記錄行覆蓋。後端合計、每一區、以及 enduser 各帶 `source_commit`、`measured_at`、`generated_by`。更新基準前記下測量當下的 commit，不要把 fail-under 寫進 CI。
+
 ## 稽核鐵律 (Golden Rules)
 
 1. **證據至上**: 嚴禁在未執行 `grep_search` 或 `read_file` 的情況下，宣稱「一切已對齊」。

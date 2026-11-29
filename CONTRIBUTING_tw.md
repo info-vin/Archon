@@ -202,6 +202,47 @@
 | **Token 效能與用量診斷** | `make test-perf` | **時機**: 發生 LLM Rate Limit (429) 或效能瓶頸時。<br>**說明**: 重現多併發下的 Token blocking 行為進行偵錯。 |
 | **驗證種子資料寫入** | `make verify-data` | **時機**: 初始化資料庫 (`make db-init`) 之後。<br>**說明**: 驗證 Mock 資料是否正確寫入。 |
 
+#### 3.1.3 覆蓋率測量 (Coverage)
+
+覆蓋率只做顯示與基準紀錄。後端 CI **不設** fail-under。數字與型別健康度放在同一個 `scripts/baselines/health_baseline.json`：型別欄位維持原樣，覆蓋率寫在新的 `coverage` 鍵。`scripts/backend_type_health.py` 與週五 `architecture_patrol` 不讀這個鍵。
+
+六個分區與型別健康度相同，唯一規則是 `scripts/backend_type_health.py` 的 `partition_for`：
+
+| 分區 | 路徑 |
+| :--- | :--- |
+| MCP | `src/mcp_server/` |
+| Agents | `src/agents/` |
+| Services | `src/server/services/` |
+| API Routes | `src/server/api_routes/` |
+| 其他 server/* | `src/server/` 其餘檔案 |
+| 其他 src | `python/src` 其餘檔案 |
+
+**後端**
+
+```bash
+cd python
+uv run pytest --cov=src --cov-branch --cov-report=json:coverage.json
+uv run python ../scripts/backend_coverage_report.py coverage.json
+```
+
+- `python/pyproject.toml` 的 `[tool.coverage.run] source = ["src"]` 把 `python/src` 整棵樹放進分母。`[tool.coverage.report] include_namespace_packages = true` 讓父目錄沒有 `__init__.py`、測試也沒 import 的檔案仍然計入。測量檔數應等於 `python/src` 的 Python 檔數。
+- 報表腳本只重用 `partition_for`，印出總行覆蓋、總分支覆蓋與六區。`.github/workflows/dev-twins-pr-checks.yml` 的 Pytest 步驟跑同一組指令。覆蓋率偏低不會讓 CI 失敗。
+- 測試禁止連真實網路、資料庫或 LLM，也不要寫入真實金鑰。沿用 `python/tests` 既有的 mock。
+
+**enduser-ui-fe**
+
+```bash
+cd enduser-ui-fe
+pnpm exec vitest run --coverage
+```
+
+- `vite.config.ts` 的 `coverage.exclude` 含 `public/**`。`public/games/card-battler/index.js` 不進分母，行覆蓋率以 `src` 為準。
+- 既有 thresholds 維持：statements 21、branches 60、functions 48、lines 21。低於門檻時 vitest 失敗。
+
+**基準**
+
+`coverage.backend` 記錄總行、總分支、六區與測量檔數。`coverage.enduser_ui_fe` 記錄行覆蓋。後端合計、每一區、以及 enduser 都要有 `source_commit`、`measured_at`、`generated_by`。先測完再把測到的數字寫進去，並在 PR 說明保留上一版基準當作對照。
+
 ### 3.2 後端 API 測試：模擬資料庫與服務
 
 #### 3.2.1 資料庫模擬 (Database Mocking)
