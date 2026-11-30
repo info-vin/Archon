@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.services.source_management.logic.ai_metadata import extract_source_summary
+from src.server.services.source_management_logic import extract_source_summary
 
 
 @pytest.mark.asyncio
@@ -23,7 +23,7 @@ async def test_extract_source_summary_logic():
         yield mock_client
 
     # 4. 執行測試
-    with patch("src.server.services.source_management.logic.ai_metadata.get_llm_client", side_effect=mock_llm_context):
+    with patch("src.server.services.source_management_logic.get_llm_client", side_effect=mock_llm_context):
         with patch(
             "src.server.services.credential_service.CredentialService.get_credentials_by_category",
             new_callable=AsyncMock,

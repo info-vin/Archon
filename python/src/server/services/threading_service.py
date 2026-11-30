@@ -13,8 +13,7 @@ from typing import Any
 from ..config.logfire_config import get_logger
 from ..utils.rate_limiter import RateLimitConfig, RateLimiter
 from .shared_constants import ProcessingMode
-from .threading.dispatcher import MemoryAdaptiveDispatcher
-from .threading.metrics import SystemMetrics, get_system_metrics
+from .threading_dispatcher import MemoryAdaptiveDispatcher, SystemMetrics, get_system_metrics
 
 logfire_logger = get_logger("threading")
 

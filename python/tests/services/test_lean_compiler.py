@@ -1,6 +1,6 @@
 # python/tests/services/test_lean_compiler.py
 
-from src.server.services.lean.compiler_service import LeanCompilerService
+from src.server.services.lean_compiler_service import LeanCompilerService
 
 
 def test_parse_lake_errors_single():

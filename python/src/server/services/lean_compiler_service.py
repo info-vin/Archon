@@ -5,7 +5,7 @@ import re
 import subprocess
 from typing import Any
 
-from ...config.logfire_config import get_logger
+from ..config.logfire_config import get_logger
 
 logger = get_logger(__name__)
 

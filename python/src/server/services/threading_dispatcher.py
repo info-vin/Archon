@@ -3,12 +3,42 @@ Memory Adaptive Dispatcher Submodule
 """
 
 import asyncio
+import threading
+import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
-from ...config.logfire_config import get_logger
-from ..shared_constants import ProcessingMode
-from .metrics import SystemMetrics, get_system_metrics
+import psutil
+
+from ..config.logfire_config import get_logger
+from .shared_constants import ProcessingMode
+
+
+@dataclass
+class SystemMetrics:
+    """Current system performance metrics"""
+
+    memory_percent: float
+    cpu_percent: float
+    available_memory_gb: float
+    active_threads: int
+    timestamp: float = field(default_factory=time.time)
+
+
+def get_system_metrics() -> SystemMetrics:
+    """Get current system performance metrics"""
+    memory = psutil.virtual_memory()
+    cpu_percent = psutil.cpu_percent(interval=None)
+    active_threads = threading.active_count()
+
+    return SystemMetrics(
+        memory_percent=memory.percent,
+        cpu_percent=cpu_percent,
+        available_memory_gb=memory.available / (1024**3),
+        active_threads=active_threads,
+    )
+
 
 logfire_logger = get_logger("threading")
 

@@ -12,12 +12,10 @@ from src.server.repositories.base_repository import BaseRepository
 from src.server.services.client_manager import get_supabase_client
 
 # Re-export logic functions for backward compatibility
-from src.server.services.source_management.logic.ai_metadata import (
+from src.server.services.source_management_logic import (
+    create_source_from_upload_logic,
     extract_source_summary,
     generate_source_title_and_metadata,
-)
-from src.server.services.source_management.logic.storage_ops import (
-    create_source_from_upload_logic,
     update_source_info,
 )
 
