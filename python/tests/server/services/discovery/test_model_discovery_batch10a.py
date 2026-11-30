@@ -10,8 +10,7 @@ from fastapi.testclient import TestClient
 from src.server.api_routes.ollama.discovery import router as ollama_discovery_router
 from src.server.auth.dependencies import get_current_user
 from src.server.models.auth_models import UserProfileDTO
-from src.server.services.discovery import ProviderDiscoveryService
-from src.server.services.discovery.models import ModelSpec
+from src.server.services.discovery import ModelSpec, ProviderDiscoveryService
 from src.server.services.ollama.discovery import capability_tester
 from src.server.services.ollama.discovery.models import ModelCapabilities, OllamaModel
 from src.server.services.ollama.embedding_router import EmbeddingRouter, RoutingDecision
@@ -48,7 +47,7 @@ class TestProviderDiscoveryServiceExtra:
         fake_session.close = AsyncMock()
         svc._session = fake_session
         monkeypatch.setattr(
-            "src.server.services.discovery.providers.ollama_handler.discover_ollama_models",
+            "src.server.services.discovery.providers.discover_ollama_models",
             AsyncMock(return_value=[]),
         )
         assert await svc.discover_ollama_models(["http://localhost:11434"]) == []

@@ -40,7 +40,7 @@ class AgenticRAGStrategy(BaseRepository):
 
     def is_enabled(self) -> bool:
         """Check if agentic RAG is enabled via configuration."""
-        from src.server.services.search.rag_config import get_bool_setting
+        from src.server.services.search.rag_helpers import get_bool_setting
 
         return get_bool_setting("USE_AGENTIC_RAG", False)
 
@@ -161,7 +161,7 @@ class AgenticRAGStrategy(BaseRepository):
 
                     # Add additional context if requested
                     if include_context:
-                        from src.server.services.search.result_formatters import extract_code_context
+                        from src.server.services.search.rag_helpers import extract_code_context
 
                         formatted_result["chunk_number"] = result.get("chunk_number")
                         formatted_result["context"] = extract_code_context(result)

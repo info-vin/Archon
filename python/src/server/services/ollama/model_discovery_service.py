@@ -10,15 +10,15 @@ import time
 
 from src.server.config.logfire_config import get_logger
 
-from .discovery.manifest_parser import OllamaManifestParser
 from .discovery.models import (
     DiscoveryResultDTO,
     InstanceHealthStatus,
     ModelCapabilities,
+    OllamaManifestParser,
     OllamaModel,
     OllamaModelDetailsDTO,
+    OllamaNetworkScanner,
 )
-from .discovery.network_scanner import OllamaNetworkScanner
 
 logger = get_logger(__name__)
 

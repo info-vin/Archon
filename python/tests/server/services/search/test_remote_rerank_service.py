@@ -4,7 +4,7 @@ import httpx
 import pytest
 import respx
 
-from src.server.services.search.remote_rerank_service import execute_remote_rerank
+from src.server.services.search.rag_helpers import execute_remote_rerank
 
 
 class _Fallback:

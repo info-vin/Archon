@@ -13,8 +13,7 @@ from src.server.services.embeddings.multi_dimensional_embedding_service import m
 
 from ...config.logfire_config import get_logger
 from .model_discovery_service import model_discovery_service
-from .routing.fallback_strategy import FallbackStrategy
-from .routing.vector_normalization import VectorNormalization
+from .routing import FallbackStrategy, VectorNormalization
 
 logger = get_logger(__name__)
 

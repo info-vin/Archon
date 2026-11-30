@@ -1,11 +1,11 @@
 import pytest
 
-from src.server.services.ollama.discovery.capability_patterns import (
+from src.server.services.ollama.discovery.capabilities import (
     _map_details_to_model,
     enrich_model_capabilities_logic,
 )
-from src.server.services.ollama.discovery.manifest_parser import OllamaManifestParser
 from src.server.services.ollama.discovery.models import (
+    OllamaManifestParser,
     OllamaModel,
     OllamaModelDetailsDTO,
 )

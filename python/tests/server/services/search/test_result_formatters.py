@@ -1,6 +1,6 @@
 """Context extraction from code-search rows."""
 
-from src.server.services.search.result_formatters import extract_code_context
+from src.server.services.search.rag_helpers import extract_code_context
 
 
 def test_extract_code_context_reads_metadata_and_content() -> None:

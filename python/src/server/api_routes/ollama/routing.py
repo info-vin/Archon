@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from ...config.logfire_config import get_logger
 from ...services.ollama.embedding_router import embedding_router
 from ...services.ollama.model_discovery_service import model_discovery_service
-from ...services.ollama.routing.vector_normalization import VectorNormalization
+from ...services.ollama.routing import VectorNormalization
 from .schemas import AvailableEmbeddingRoutesResponse, ClearCacheResponse, EmbeddingRouteRequest, EmbeddingRouteResponse
 
 logger = get_logger(__name__)

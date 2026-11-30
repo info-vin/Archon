@@ -392,10 +392,42 @@ def agent_rules_audit():
 
 jules_guidelines_audit = agent_rules_audit
 
+
+def fragmentation_check():
+    print_header("Step 4.5: Services Anti-Fragmentation Check (Empty __init__.py & <50L Shards)")
+    services_root = "python/src/server/services"
+    empty_inits = []
+    micro_files = []
+    for root, _, files in os.walk(services_root):
+        for fname in files:
+            if not fname.endswith(".py"):
+                continue
+            fpath = os.path.join(root, fname)
+            with open(fpath, encoding="utf-8", errors="ignore") as f:
+                lines = f.read().splitlines()
+            if fname == "__init__.py":
+                if not any(line.strip() for line in lines):
+                    empty_inits.append(fpath)
+            elif len(lines) < 50:
+                micro_files.append((len(lines), fpath))
+
+    if empty_inits:
+        print(f"❌ FOUND {len(empty_inits)} EMPTY __init__.py IN SERVICES!")
+        for p in sorted(empty_inits):
+            print(f"   - {p}")
+        sys.exit(1)
+    print("✅ 0 empty __init__.py files in services/.")
+    if micro_files:
+        print(f"⚠️  Found {len(micro_files)} micro-files (<50 lines) in services/ (consider consolidating):")
+        for cnt, p in sorted(micro_files)[:10]:
+            print(f"   - {p}: {cnt} lines")
+
+
 if __name__ == "__main__":
     scan_prps()
     git_sync_check()
     monolith_check()
+    fragmentation_check()
     cloud_audit()
     docker_deploy_sync_audit()
     architecture_health_audit()

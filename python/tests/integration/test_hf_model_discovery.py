@@ -4,7 +4,7 @@ import aiohttp
 import pytest
 
 from src.server.config.model_ssot import get_active_fallback
-from src.server.services.discovery.providers.google_handler import discover_google_models
+from src.server.services.discovery.providers import discover_google_models
 
 
 @pytest.mark.asyncio
@@ -39,7 +39,7 @@ async def test_cloud_native_ssot_validation():
         "mock-2-flash-lite": {"input": 0.0, "output": 0.0},
     }
 
-    with patch("src.server.services.discovery.providers.google_handler.get_config") as mock_get_config:
+    with patch("src.server.services.discovery.providers.get_config") as mock_get_config:
         mock_config_instance = MagicMock()
         mock_config_instance.token_pricing = mock_pricing_db
         mock_get_config.return_value = mock_config_instance

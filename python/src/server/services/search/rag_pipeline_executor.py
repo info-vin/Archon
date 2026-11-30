@@ -114,7 +114,7 @@ async def execute_rag_pipeline(
                 use_reranking = rag_service.get_bool_setting("USE_RERANKING", False)
                 if use_reranking:
                     if rag_service.agents_enabled:
-                        from src.server.services.search.remote_rerank_service import execute_remote_rerank
+                        from src.server.services.search.rag_helpers import execute_remote_rerank
 
                         formatted_results = await execute_remote_rerank(
                             agents_url=rag_service.agents_url,

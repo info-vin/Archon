@@ -25,7 +25,7 @@ async def execute_code_search_pipeline(
                     "query": query,
                 }
 
-            from src.server.services.search.rag_config import get_bool_setting
+            from src.server.services.search.rag_helpers import get_bool_setting
 
             use_hybrid_search = get_bool_setting("USE_HYBRID_SEARCH", False)
             use_reranking = get_bool_setting("USE_RERANKING", False)

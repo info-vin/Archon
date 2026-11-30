@@ -82,13 +82,13 @@ class RAGService(BaseRepository):
 
     def get_setting(self, key: str, default: str = "false") -> str:
         """Get a setting from credential service (deprecated, use rag_config)."""
-        from .rag_config import get_setting
+        from .rag_helpers import get_setting
 
         return get_setting(key, default)
 
     def get_bool_setting(self, key: str, default: bool = False) -> bool:
         """Get a boolean setting from credential service."""
-        from src.server.services.search.rag_config import get_bool_setting
+        from src.server.services.search.rag_helpers import get_bool_setting
 
         return get_bool_setting(key, default)
 

@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.server.services.discovery.providers.anthropic_grok_handler import (
+from src.server.services.discovery.providers import (
     discover_anthropic_models,
     discover_grok_models,
+    discover_ollama_models,
+    discover_openai_models,
 )
-from src.server.services.discovery.providers.ollama_handler import discover_ollama_models
-from src.server.services.discovery.providers.openai_handler import discover_openai_models
 
 
 class _Response:
@@ -86,16 +86,14 @@ async def test_ollama_discovery_classifies_models_and_skips_failures(caplog: pyt
 
 
 async def test_discover_openai_and_google_treat_empty_list_as_cache_hit(monkeypatch: pytest.MonkeyPatch) -> None:
-    from src.server.services.discovery import ProviderDiscoveryService
-    from src.server.services.discovery.engine import DiscoveryEngine
-    from src.server.services.discovery.providers import google_handler, openai_handler
+    from src.server.services.discovery import DiscoveryEngine, ProviderDiscoveryService, providers
 
     service = ProviderDiscoveryService()
     monkeypatch.setattr(DiscoveryEngine, "get_cached_result", lambda _key: [])
     openai_called = AsyncMock(side_effect=AssertionError("should not fetch openai on empty cache hit"))
     google_called = AsyncMock(side_effect=AssertionError("should not fetch google on empty cache hit"))
-    monkeypatch.setattr(openai_handler, "discover_openai_models", openai_called)
-    monkeypatch.setattr(google_handler, "discover_google_models", google_called)
+    monkeypatch.setattr(providers, "discover_openai_models", openai_called)
+    monkeypatch.setattr(providers, "discover_google_models", google_called)
 
     assert await service.discover_openai_models("sk-test") == []
     assert await service.discover_google_models("gk-test") == []
@@ -127,7 +125,7 @@ def _patch_openai(monkeypatch: pytest.MonkeyPatch, seen: dict[str, object], list
             seen.update(kwargs)
             super().__init__(**kwargs, list_result=list_result)
 
-    monkeypatch.setattr("src.server.services.discovery.providers.openai_handler.openai.AsyncOpenAI", Client)
+    monkeypatch.setattr("src.server.services.discovery.providers.openai.AsyncOpenAI", Client)
 
 
 async def test_openai_discovery_passes_timeout_and_maps_models(monkeypatch: pytest.MonkeyPatch) -> None:

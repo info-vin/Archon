@@ -18,28 +18,24 @@ from .llm.base import (
 )
 from .llm.clients import create_embedding_client, get_llm_client
 from .llm.models import (
+    _cache_access_log,
+    _settings_cache,
+    get_cache_security_report,
+    get_cached_settings,
     get_embedding_model,
     get_supported_embedding_models,
     is_google_embedding_model,
     is_openai_embedding_model,
     is_reasoning_model,
     is_valid_embedding_model_for_provider,
+    is_valid_provider,
     prepare_chat_completion_params,
     requires_max_completion_tokens,
-)
-from .llm.parsing import extract_json_from_reasoning, extract_message_text, synthesize_json_from_reasoning
-
-# Import SHARED STATE from utils first to maintain PEP8 compliance while enabling mocks
-from .llm.utils import (
-    _cache_access_log,
-    _settings_cache,
-    get_cache_security_report,
-    get_cached_settings,
-    is_valid_provider,
     sanitize_for_log,
     set_cached_settings,
+    validate_provider_instance,
 )
-from .llm.validation import validate_provider_instance
+from .llm.parsing import extract_json_from_reasoning, extract_message_text, synthesize_json_from_reasoning
 from .token_usage_service import TokenUsageService
 
 # PHYSICAL ALIASES for backward compatibility with legacy tests
