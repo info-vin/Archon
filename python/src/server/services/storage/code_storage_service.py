@@ -51,7 +51,7 @@ def extract_code_blocks(markdown_content: str, min_length: int | None = None) ->
     Extract code blocks from markdown content.
     Delegates to extraction submodule.
     """
-    from .code.extraction import extract_code_blocks_logic
+    from .code.extractors import extract_code_blocks_logic
 
     return extract_code_blocks_logic(markdown_content, min_length)
 

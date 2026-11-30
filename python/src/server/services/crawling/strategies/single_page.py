@@ -129,7 +129,7 @@ class SinglePageCrawlStrategy:
                     wait_selector = self._get_wait_selector_for_docs(url)
                     logger.info(f"Detected documentation site, using wait selector: {wait_selector}")
 
-                from src.server.services.crawling.helpers.config_factory import get_base_crawler_config_kwargs
+                from src.server.services.crawling.helpers.site_config import get_base_crawler_config_kwargs
                 config_kwargs = get_base_crawler_config_kwargs({})
                 config_kwargs["stream"] = True
                 config_kwargs["markdown_generator"] = self.markdown_generator

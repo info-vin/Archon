@@ -18,10 +18,7 @@ from src.server.repositories.base_repository import BaseRepository
 from ...config.logfire_config import get_logger, safe_logfire_info
 from ...utils import get_supabase_client
 from ...utils.progress.progress_tracker import ProgressTracker
-from .handlers.orchestrator import CrawlOrchestrator
-from .handlers.registry import (
-    register_orchestration,
-)
+from .handlers.orchestrator import CrawlOrchestrator, register_orchestration
 from .handlers.url_type_router import URLTypeRouter
 from .helpers.site_config import SiteConfig
 

@@ -21,7 +21,7 @@ from src.server.auth.internal_auth import INTERNAL_ACTOR_ID, INTERNAL_EXTRA_PERM
 from src.server.auth.permissions import TASK_CREATE, TASK_READ_ALL, get_role_permissions, has_permission
 from src.server.auth.utils import get_user_from_token
 from src.server.models.auth_models import UserProfileDTO
-from src.server.services.crawling.helpers.rbac_rules import get_role_based_max_depth
+from src.server.services.crawling.helpers.site_config import get_role_based_max_depth
 from src.server.services.rbac_service import RBACService
 
 

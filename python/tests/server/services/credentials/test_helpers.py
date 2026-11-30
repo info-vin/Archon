@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.server.services.credentials.helpers import check_credentials_exist
+from src.server.services.credentials.provider_configs import check_credentials_exist
 
 
 class _Manager:

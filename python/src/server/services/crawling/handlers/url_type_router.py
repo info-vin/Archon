@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Any
 
-from src.server.services.crawling.helpers.rbac_rules import get_role_based_max_depth
+from src.server.services.crawling.helpers.site_config import get_role_based_max_depth
 from src.server.services.credential_service import credential_service
 
 if TYPE_CHECKING:

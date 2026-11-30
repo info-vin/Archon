@@ -103,7 +103,7 @@ class RecursiveCrawlStrategy:
         # Check if start URLs include documentation sites
         has_doc_sites = any(is_documentation_site_func(url) for url in start_urls)
 
-        from src.server.services.crawling.helpers.config_factory import get_base_crawler_config_kwargs
+        from src.server.services.crawling.helpers.site_config import get_base_crawler_config_kwargs
         config_kwargs = get_base_crawler_config_kwargs(settings)
         config_kwargs["stream"] = True
         config_kwargs["markdown_generator"] = self.markdown_generator

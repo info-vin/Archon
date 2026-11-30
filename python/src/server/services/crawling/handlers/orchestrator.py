@@ -2,12 +2,29 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from ....config.logfire_config import get_logger, safe_logfire_error, safe_logfire_info
-from .registry import unregister_orchestration
 
 if TYPE_CHECKING:
     from ..crawling_service import CrawlingService
 
 logger = get_logger(__name__)
+
+_active_orchestrations: dict[str, "CrawlingService"] = {}
+
+
+def get_active_orchestration(progress_id: str) -> "CrawlingService | None":
+    """Get an active orchestration service by progress ID."""
+    return _active_orchestrations.get(progress_id)
+
+
+def register_orchestration(progress_id: str, orchestration: "CrawlingService") -> None:
+    """Register an active orchestration service."""
+    _active_orchestrations[progress_id] = orchestration
+
+
+def unregister_orchestration(progress_id: str) -> None:
+    """Unregister an orchestration service."""
+    if progress_id in _active_orchestrations:
+        del _active_orchestrations[progress_id]
 
 
 class CrawlOrchestrator:

@@ -368,5 +368,5 @@ class CredentialManager:
     # To satisfy tests and existing mocks without breaking physical mock integrity (Rule 12).
 
     async def check_credentials_exist(self, keys: list[str]) -> dict[str, CredentialStatusDict]:
-        from .helpers import check_credentials_exist
+        from .provider_configs import check_credentials_exist
         return await check_credentials_exist(self, keys)

@@ -1,10 +1,11 @@
+import os
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .manager import CredentialManager
 
 from ...config.logfire_config import get_logger
-from .models import ActiveProviderDTO, EmbeddingProviderConfigDTO
+from .models import ActiveProviderDTO, CredentialStatusDict, EmbeddingProviderConfigDTO
 
 logger = get_logger(__name__)
 
@@ -213,3 +214,33 @@ async def set_active_provider(manager: "CredentialManager", provider: str, servi
     except Exception as e:
         logger.error(f"Error setting active provider {provider} for {service_type}: {e}")
         return False
+
+
+async def check_credentials_exist(
+    manager: "CredentialManager", keys: list[str]
+) -> dict[str, CredentialStatusDict]:
+    """Check if a list of credentials exist and have a value."""
+    if not manager._cache_initialized:
+        await manager.load_all_credentials()
+
+    statuses: dict[str, CredentialStatusDict] = {}
+    for key in keys:
+        value = manager._cache.get(key)
+        has_value = False
+        if value:
+            if isinstance(value, dict) and value.get("is_encrypted"):
+                if value.get("encrypted_value"):
+                    has_value = True
+            elif isinstance(value, str) and value:
+                has_value = True
+
+        if not has_value:
+            env_value = os.getenv(key) or os.getenv(key.upper())
+            if not env_value and key == "GOOGLE_API_KEY":
+                env_value = os.getenv("GEMINI_API_KEY")
+            if env_value and env_value.strip():
+                has_value = True
+
+        statuses[key] = {"key": key, "has_value": has_value}
+
+    return statuses

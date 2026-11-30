@@ -4,8 +4,7 @@ Query analyzer for code search intent.
 
 from typing import TypedDict
 
-from .dictionaries.frameworks import FRAMEWORKS
-from .dictionaries.languages import PROGRAMMING_LANGUAGES
+from .dictionaries import FRAMEWORKS, PROGRAMMING_LANGUAGES
 
 
 class CodeQueryAnalysisResult(TypedDict):

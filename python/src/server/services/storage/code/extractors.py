@@ -81,7 +81,7 @@ _DIAGRAM_INDICATORS = [
 ]
 
 
-def extract_code_blocks_logic(markdown_content: str, min_length: int | None = None) -> list[dict[str, Any]]:
+def _extract_raw_code_blocks(markdown_content: str, min_length: int | None = None) -> list[dict[str, Any]]:
     """
     Core extraction engine logic.
     Restored with FULL Jules Performance Optimizations.
@@ -215,3 +215,13 @@ def extract_code_blocks_logic(markdown_content: str, min_length: int | None = No
         i += 2
 
     return code_blocks
+
+
+def extract_code_blocks_logic(markdown_content: str, min_length: int | None = None) -> list[dict[str, Any]]:
+    """Extracts and deduplicates code blocks from markdown content."""
+    from .deduplication import deduplicate_code_blocks
+
+    raw_blocks = _extract_raw_code_blocks(markdown_content, min_length)
+    if not raw_blocks:
+        return []
+    return deduplicate_code_blocks(raw_blocks)

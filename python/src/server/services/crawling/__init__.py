@@ -9,7 +9,7 @@ from .crawling_service import (
     CrawlingService,
     CrawlOrchestrationService,
 )
-from .handlers.registry import (
+from .handlers.orchestrator import (
     get_active_orchestration,
     register_orchestration,
     unregister_orchestration,
