@@ -40,8 +40,8 @@ class TestProviderDiscoveryServiceExtra:
         assert st_err.is_available is False
         assert "boom" in (st_err.error_message or "")
 
-        monkeypatch.setattr("src.server.services.discovery.credential_service.get_credential", AsyncMock(return_value=None))
-        assert await svc.get_all_available_models() == {}
+        with patch("src.server.services.credential_service.CredentialService.get_credential", AsyncMock(return_value=None)):
+            assert await svc.get_all_available_models() == {}
 
         fake_session = MagicMock()
         fake_session.closed = False
