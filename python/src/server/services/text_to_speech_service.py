@@ -7,9 +7,7 @@ from google.genai import types
 
 from ..config.logfire_config import get_logger
 from ..config.model_ssot import SYSTEM_MODELS
-from ..services.credential_service import credential_service
 from ..services.token_usage_service import TokenUsageService
-from ..utils.retry_utils import retry_with_backoff
 
 logger = get_logger(__name__)
 
@@ -21,7 +19,6 @@ class TextToSpeechService:
     """
 
     @staticmethod
-    @retry_with_backoff(max_retries=2, initial_delay=1.0)
     async def generate_audio(text: str, voice_name: str = "Puck") -> tuple[bool, bytes | str]:
         """
         Generates audio from text using Gemini TTS.
@@ -29,14 +26,12 @@ class TextToSpeechService:
         The audio bytes are packaged into a valid WAV format suitable for browser playback.
         """
         try:
-            api_key = await credential_service.get_credential(
-                "GEMINI_API_KEY"
-            ) or await credential_service.get_credential("GOOGLE_API_KEY")
-            if not api_key:
+            from .llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
+
+            candidate_keys = await get_gemini_api_keys()
+            if not candidate_keys:
                 logger.warning("TTS failed: No valid API key found.")
                 return False, "API Key missing."
-
-            client = genai.Client(api_key=api_key)
 
             # The dedicated TTS model from SSOT
             model_name = SYSTEM_MODELS["TTS_MODEL"].split("/")[-1]
@@ -52,7 +47,14 @@ class TextToSpeechService:
                 ),
             )
 
-            response = await client.aio.models.generate_content(model=model_name, contents=text, config=config)
+            response = await generate_content_with_fallback(
+                model=model_name,
+                contents=text,
+                config=config,
+                candidate_keys=candidate_keys,
+                client_cls=genai.Client,
+                context_label="TextToSpeech",
+            )
 
             if (
                 not response.candidates

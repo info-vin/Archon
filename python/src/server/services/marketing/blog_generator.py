@@ -8,7 +8,6 @@ from google.genai import types
 from ...config.model_ssot import SYSTEM_MODELS
 from ...repositories.base_repository import BaseRepository
 from ...utils.json_utils import safe_json_loads
-from ...utils.retry_utils import retry_with_backoff
 from ..guardrail_service import GuardrailService
 from ..librarian_service import LibrarianService
 from ..prompt_service import prompt_service
@@ -33,28 +32,25 @@ class BlogGenerator(BaseRepository):
 
         try:
             context_text = await self._get_expert_style_context(f"{topic} {industry}")
-            from ..credential_service import credential_service
-            api_key = await credential_service.get_credential(
-                "GEMINI_API_KEY"
-            ) or await credential_service.get_credential("GOOGLE_API_KEY")
-            if not api_key:
+            from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
+
+            candidate_keys = await get_gemini_api_keys()
+            if not candidate_keys:
                 return False, {"error_code": 401, "message": "API Key missing"}
 
-            client = genai.Client(api_key=api_key)
             sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
             google_search_tool = types.Tool(google_search=types.GoogleSearch())
 
-            @retry_with_backoff(max_retries=2)
-            async def _call_gemini() -> Any:
-                return await client.aio.models.generate_content(
-                    model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                    contents=f"Topic: {topic}\nContext: {context_text}",
-                    config=types.GenerateContentConfig(
-                        system_instruction=sys_prompt, response_mime_type="application/json", tools=[google_search_tool]
-                    ),
-                )
-
-            response = await _call_gemini()
+            response = await generate_content_with_fallback(
+                model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                contents=f"Topic: {topic}\nContext: {context_text}",
+                config=types.GenerateContentConfig(
+                    system_instruction=sys_prompt, response_mime_type="application/json", tools=[google_search_tool]
+                ),
+                candidate_keys=candidate_keys,
+                client_cls=genai.Client,
+                context_label="BlogGenerator.draft_blog",
+            )
 
             # Token Usage
             try:
@@ -152,28 +148,22 @@ class BlogGenerator(BaseRepository):
     async def draft_daily_market_report_physical(self, task_id: str, task_data: dict) -> str:
         """Physical execution of the daily market report blog drafting."""
         try:
-            from ..credential_service import credential_service
-            api_key = await credential_service.get_credential(
-                "GEMINI_API_KEY"
-            ) or await credential_service.get_credential("GOOGLE_API_KEY")
-            client = genai.Client(api_key=api_key)
+            from ..llm.gemini_client import generate_content_with_fallback
 
             # Use BLOG_DRAFT prompt to enforce JSON
             sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
 
             task_desc = task_data.get("description", "")
 
-            @retry_with_backoff(max_retries=2)
-            async def _call_gemini() -> Any:
-                return await client.aio.models.generate_content(
-                    model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                    contents=f"Generate the daily market report based on this instruction:\n\n{task_desc}",
-                    config=types.GenerateContentConfig(
-                        system_instruction=sys_prompt, response_mime_type="application/json"
-                    ),
-                )
-
-            response = await _call_gemini()
+            response = await generate_content_with_fallback(
+                model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                contents=f"Generate the daily market report based on this instruction:\n\n{task_desc}",
+                config=types.GenerateContentConfig(
+                    system_instruction=sys_prompt, response_mime_type="application/json"
+                ),
+                client_cls=genai.Client,
+                context_label="BlogGenerator.draft_daily_market_report",
+            )
             if not response.text:
                 return "Failed to generate market report."
 
@@ -201,28 +191,24 @@ class BlogGenerator(BaseRepository):
             if not leads:
                 return "No leads found for enrichment."
 
-            from ..credential_service import credential_service
-            api_key = await credential_service.get_credential(
-                "GEMINI_API_KEY"
-            ) or await credential_service.get_credential("GOOGLE_API_KEY")
-            client = genai.Client(api_key=api_key)
+            from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
+
+            candidate_keys = await get_gemini_api_keys()
             sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
 
             generated_count = 0
             new_posts = []
             for lead in leads:
-
-                @retry_with_backoff(max_retries=2)
-                async def _call_gemini(current_lead: dict[str, Any] = lead) -> Any:
-                    return await client.aio.models.generate_content(
-                        model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                        contents=f"Generate a blog post. Target Company: {current_lead.get('company_name')}. Identified Need: {current_lead.get('identified_need')}. Job Title: {current_lead.get('job_title')}",
-                        config=types.GenerateContentConfig(
-                            system_instruction=sys_prompt, response_mime_type="application/json"
-                        ),
-                    )
-
-                response = await _call_gemini()
+                response = await generate_content_with_fallback(
+                    model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                    contents=f"Generate a blog post. Target Company: {lead.get('company_name')}. Identified Need: {lead.get('identified_need')}. Job Title: {lead.get('job_title')}",
+                    config=types.GenerateContentConfig(
+                        system_instruction=sys_prompt, response_mime_type="application/json"
+                    ),
+                    candidate_keys=candidate_keys,
+                    client_cls=genai.Client,
+                    context_label="BlogGenerator.draft_from_leads",
+                )
                 if not response.text:
                     continue
 

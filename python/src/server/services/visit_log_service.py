@@ -100,8 +100,10 @@ class VisitLogService(BaseRepository):
         """
         try:
             # 1. Get Credentials
-            api_key = await credential_service.get_credential("GEMINI_API_KEY")
-            if not api_key:
+            from src.server.services.llm.gemini_client import get_gemini_api_keys
+
+            candidate_keys = await get_gemini_api_keys()
+            if not candidate_keys:
                 logger.error("VisitLogService: GEMINI_API_KEY missing.")
                 from src.server.schemas.agent_outputs import VoiceProcessResult
                 return "[Error: API Key Missing]", "AI processing failed.", [], VoiceProcessResult()
@@ -109,16 +111,12 @@ class VisitLogService(BaseRepository):
             rag_strategy = await credential_service.get_credentials_by_category("rag_strategy")
             model_name = (rag_strategy.get("AUDIO_MODEL") or SYSTEM_MODELS["DEFAULT_TEXT"]).split("/")[-1]
 
-            client = genai.Client(api_key=api_key)
-
             # 2. Upload to Files API (Restored Phase 4.6.46: 40c92ce)
             with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
                 tmp.write(audio_content)
                 tmp_path = tmp.name
 
             try:
-                uploaded_file = client.files.upload(file=tmp_path)
-
                 sys_prompt = prompt_service.get_prompt(
                     "VOICE_TRANSCRIPTION",
                     (
@@ -137,11 +135,24 @@ class VisitLogService(BaseRepository):
                     ),
                 )
 
-                response = await client.aio.models.generate_content(
-                    model=model_name,
-                    contents=cast(Any, [uploaded_file, sys_prompt]),
-                    config=types.GenerateContentConfig(response_mime_type="application/json"),
-                )
+                response = None
+                last_err: Exception | None = None
+                for idx, api_key in enumerate(candidate_keys):
+                    try:
+                        client = genai.Client(api_key=api_key)
+                        uploaded_file = client.files.upload(file=tmp_path)
+                        response = await client.aio.models.generate_content(
+                            model=model_name,
+                            contents=cast(Any, [uploaded_file, sys_prompt]),
+                            config=types.GenerateContentConfig(response_mime_type="application/json"),
+                        )
+                        break
+                    except Exception as exc:
+                        last_err = exc
+                        if idx + 1 < len(candidate_keys):
+                            logger.warning("VisitLogService: Gemini key #%d failed (%s), trying fallback key.", idx + 1, exc)
+                if response is None:
+                    raise last_err or RuntimeError("Gemini audio processing failed")
             finally:
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)

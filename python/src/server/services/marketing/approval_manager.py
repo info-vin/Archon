@@ -63,18 +63,23 @@ class ApprovalManager(BaseRepository):
         if not post:
             return {"notes": "Item not found."}
 
-        from ..credential_service import credential_service
-        api_key = await credential_service.get_credential("GEMINI_API_KEY")
-        if not api_key:
-            return {"notes": "Cannot generate AI reason: AI provider missing."}
+        from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
 
-        client = genai.Client(api_key=api_key)
+        candidate_keys = await get_gemini_api_keys()
+        if not candidate_keys:
+            return {"notes": "Cannot generate AI reason: AI provider missing."}
 
         prompt_template = prompt_service.get_prompt("REJECT_SUGGESTION")
         prompt = prompt_template.format(content=post.get("content", ""))
 
         try:
-            response = await client.aio.models.generate_content(model=SYSTEM_MODELS["DEFAULT_TEXT"], contents=prompt)
+            response = await generate_content_with_fallback(
+                model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                contents=prompt,
+                candidate_keys=candidate_keys,
+                client_cls=genai.Client,
+                context_label="ApprovalManager",
+            )
             return {"notes": response.text.strip() if response.text else "Failed to generate reason."}
         except Exception as e:
             return {"notes": f"AI Generation Failed: {str(e)}"}

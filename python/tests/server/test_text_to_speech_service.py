@@ -25,7 +25,7 @@ def mock_genai_client():
 
 @pytest.fixture
 def mock_credential_service():
-    with patch("src.server.services.text_to_speech_service.credential_service") as mock:
+    with patch("src.server.services.credential_service.credential_service") as mock:
         mock.get_credential = AsyncMock(return_value="fake-api-key")
         yield mock
 
@@ -41,7 +41,7 @@ async def test_generate_audio_success(mock_genai_client, mock_credential_service
 
 @pytest.mark.asyncio
 async def test_generate_audio_missing_key():
-    with patch("src.server.services.text_to_speech_service.credential_service.get_credential", new_callable=AsyncMock) as mock_creds:
+    with patch("src.server.services.credential_service.credential_service.get_credential", new_callable=AsyncMock) as mock_creds:
         mock_creds.return_value = None
         success, data = await text_to_speech_service.generate_audio("Hello world")
         assert success is False

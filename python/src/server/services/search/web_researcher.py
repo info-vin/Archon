@@ -1,12 +1,10 @@
 # python/src/server/services/search/web_researcher.py
-from typing import Any
 
 from google import genai
 from google.genai import types
 
 from ...config.logfire_config import get_logger
 from ...config.model_ssot import SYSTEM_MODELS
-from ...utils.retry_utils import retry_with_backoff
 
 logger = get_logger("web_researcher")
 
@@ -20,25 +18,22 @@ class WebResearcher:
     @staticmethod
     async def perform_web_research(query: str) -> tuple[str, str]:
         try:
-            from ..credential_service import credential_service
             from ..librarian_service import LibrarianService
+            from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
 
-            api_key = await credential_service.get_credential("GEMINI_API_KEY")
-            if not api_key:
+            candidate_keys = await get_gemini_api_keys()
+            if not candidate_keys:
                 return "", ""
 
-            client = genai.Client(api_key=api_key)
             google_search_tool = types.Tool(google_search=types.GoogleSearch())
-
-            @retry_with_backoff(max_retries=2)
-            async def _call_gemini() -> Any:
-                return await client.aio.models.generate_content(
-                    model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                    contents=f"Research: {query}",
-                    config=types.GenerateContentConfig(tools=[google_search_tool], response_modalities=["TEXT"]),
-                )
-
-            response = await _call_gemini()
+            response = await generate_content_with_fallback(
+                model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                contents=f"Research: {query}",
+                config=types.GenerateContentConfig(tools=[google_search_tool], response_modalities=["TEXT"]),
+                candidate_keys=candidate_keys,
+                client_cls=genai.Client,
+                context_label="WebResearcher",
+            )
 
             content = ""
             if response.candidates and response.candidates[0].content:

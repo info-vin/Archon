@@ -44,17 +44,13 @@ async def generate_audio_stream(
 
     # 2. Semantic Translation by Agent (if agent_data is present)
     if request.agent_data:
-        from ..services.credential_service import credential_service
+        from ..services.llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
 
-        api_key = await credential_service.get_credential("GEMINI_API_KEY") or await credential_service.get_credential(
-            "GOOGLE_API_KEY"
-        )
-        if not api_key:
+        candidate_keys = await get_gemini_api_keys()
+        if not candidate_keys:
             raise HTTPException(status_code=500, detail="No API key for semantic translation")
 
-        client = genai.Client(api_key=api_key)
-        model_name = SYSTEM_MODELS.get("DEFAULT_TEXT", "models/gemini-3.1-flash-lite").split("/")[-1]
-
+        model_name = SYSTEM_MODELS["DEFAULT_TEXT"].split("/")[-1]
         system_instruction = prompt_service.get_prompt("CHIEF_OF_STAFF_AUDIO_BRIEFING")
 
         prompt = (
@@ -65,8 +61,13 @@ async def generate_audio_stream(
         )
 
         try:
-            response = await client.aio.models.generate_content(
-                model=model_name, contents=prompt, config={"system_instruction": system_instruction}
+            response = await generate_content_with_fallback(
+                model=model_name,
+                contents=prompt,
+                config={"system_instruction": system_instruction},
+                candidate_keys=candidate_keys,
+                client_cls=genai.Client,
+                context_label="AudioAPI",
             )
             final_text = response.text if response.text else "Failed to generate briefing."
         except Exception as e:

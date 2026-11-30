@@ -17,24 +17,26 @@ class VisualAssetGenerator:
         self.supabase_client = supabase_client
 
     async def generate_visual_asset(self, style: str) -> dict:
-        from ..credential_service import credential_service
         from .logo_tool import generate_logo_svg
 
         # 1. Try native AI visual generation
         try:
-            api_key = await credential_service.get_credential(
-                "GEMINI_API_KEY"
-            ) or await credential_service.get_credential("GOOGLE_API_KEY")
+            from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
 
-            if api_key:
+            candidate_keys = await get_gemini_api_keys()
+
+            if candidate_keys:
                 from src.server.services.prompt_service import prompt_service
-                client = genai.Client(api_key=api_key)
+
                 prompt_template = prompt_service.get_prompt("VISUAL_GENERATOR_PROMPT", "Professional tech logo, {style}, high resolution")
                 prompt = prompt_template.format(style=style)
-                native_resp = await client.aio.models.generate_content(
+                native_resp = await generate_content_with_fallback(
                     model=SYSTEM_MODELS.get("IMAGE_GEN", "imagen-3.0-generate-002"),
                     contents=cast(Any, [prompt]),
                     config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
+                    candidate_keys=candidate_keys,
+                    client_cls=genai.Client,
+                    context_label="VisualGenerator",
                 )
                 for part in native_resp.parts or []:
                     if part.inline_data and part.inline_data.data:

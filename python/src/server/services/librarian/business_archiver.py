@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
     from supabase import Client
@@ -10,7 +10,6 @@ from ...repositories.knowledge_repository import KnowledgeRepository
 from ...services.embeddings.embedding_service import create_embedding
 from ...services.source_management_service import update_source_info
 from ...utils import get_supabase_client
-from ...utils.retry_utils import retry_with_backoff
 from ..shared_constants import AgentUUIDs
 
 logger = get_logger(__name__)
@@ -208,28 +207,21 @@ class BusinessArchiver:
             from google import genai
             from google.genai import types
 
-            from ...config.model_ssot import SYSTEM_MODELS
-            from ...services.credential_service import credential_service
-
-            api_key = await credential_service.get_credential(
-                "GEMINI_API_KEY"
-            ) or await credential_service.get_credential("GOOGLE_API_KEY")
-            client = genai.Client(api_key=api_key)
-
             from src.server.services.prompt_service import prompt_service
+
+            from ...config.model_ssot import SYSTEM_MODELS
+            from ..llm.gemini_client import generate_content_with_fallback
 
             prompt_template = prompt_service.get_prompt("AI_STYLE_AUDITOR")
             extraction_prompt = prompt_template.format(post_title=post_title, review_notes=review_notes)
 
-            @retry_with_backoff(max_retries=2)
-            async def _call_gemini() -> Any:
-                return await client.aio.models.generate_content(
-                    model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                    contents=extraction_prompt,
-                    config=types.GenerateContentConfig(temperature=0.1),
-                )
-
-            response = await _call_gemini()
+            response = await generate_content_with_fallback(
+                model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                contents=extraction_prompt,
+                config=types.GenerateContentConfig(temperature=0.1),
+                client_cls=genai.Client,
+                context_label="BusinessArchiver",
+            )
             extracted_rules = response.text
 
             unique_id = str(uuid.uuid4())[:8]

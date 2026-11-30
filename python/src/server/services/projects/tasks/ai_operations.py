@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 
 from src.server.config.logfire_config import get_logger
 from src.server.services.log_service import LogService
-from src.server.utils.retry_utils import retry_with_backoff
 
 logger = get_logger(__name__)
 
@@ -29,7 +28,6 @@ async def refine_task_description_logic(supabase_client: 'Client', title: str, d
         from google import genai
         from google.genai import types
 
-        from src.server.services.credential_service import credential_service
         from src.server.services.search.rag_service import RAGService
 
         # 1. Fetch relevant context using RAG
@@ -73,15 +71,12 @@ async def refine_task_description_logic(supabase_client: 'Client', title: str, d
 
         model_name = SYSTEM_MODELS["DEFAULT_TEXT"]
 
-        # Key Decoupling: Prefer GEMINI_API_KEY
-        charlie_api_key = await credential_service.get_credential(
-            "GEMINI_API_KEY"
-        ) or await credential_service.get_credential("GOOGLE_API_KEY")
+        from src.server.services.llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
 
-        if not charlie_api_key:
+        candidate_keys = await get_gemini_api_keys()
+        if not candidate_keys:
             raise ValueError("No AI API Key available for PO Workflows")
 
-        client = genai.Client(api_key=charlie_api_key)
         from src.server.services.system.rate_limiter import GlobalThrottler
 
         await GlobalThrottler.wait_for_capacity(tier="pro")
@@ -101,13 +96,16 @@ async def refine_task_description_logic(supabase_client: 'Client', title: str, d
 
         system_instruction = prompt_service.get_prompt("PROJECT_OWNER_ASSISTANT_PO")
 
-        response = await client.aio.models.generate_content(
+        response = await generate_content_with_fallback(
             model=model_name,
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=system_instruction,
                 temperature=llm_temp,
             ),
+            candidate_keys=candidate_keys,
+            client_cls=genai.Client,
+            context_label="AIOperations.refine_task_with_po_bot",
         )
 
         content = response.text or ""
@@ -142,7 +140,6 @@ async def generate_task_from_alert_logic(
     Enriches the task with business context from the lead and RAG.
     """
     try:
-        from src.server.services.credential_service import credential_service
         from src.server.services.search.rag_service import RAGService
 
         # 1. Fetch Alert
@@ -239,11 +236,10 @@ async def generate_task_from_alert_logic(
         from src.server.config.model_ssot import SYSTEM_MODELS
 
         model_name = SYSTEM_MODELS["DEFAULT_PRO"].split("/")[-1]
-        charlie_api_key = await credential_service.get_credential(
-            "GEMINI_API_KEY"
-        ) or await credential_service.get_credential("GOOGLE_API_KEY")
+        from src.server.services.llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
 
-        if not charlie_api_key:
+        candidate_keys = await get_gemini_api_keys()
+        if not candidate_keys:
             raise ValueError("No AI API Key available for Alert Dispatch")
 
         prompt = (
@@ -262,37 +258,35 @@ async def generate_task_from_alert_logic(
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=charlie_api_key)
         from src.server.services.system.rate_limiter import GlobalThrottler
 
         await GlobalThrottler.wait_for_capacity(tier="pro")
 
-        @retry_with_backoff(max_retries=2)
-        async def _call_gemini() -> Any:
-            from src.server.schemas.settings import SystemTaskConfig
-            from src.server.services.prompt_service import prompt_service
-            from src.server.services.settings_service import SettingsService
-            from src.server.utils import get_supabase_client
+        from src.server.schemas.settings import SystemTaskConfig
+        from src.server.services.prompt_service import prompt_service
+        from src.server.services.settings_service import SettingsService
+        from src.server.utils import get_supabase_client
 
-            try:
-                raw_settings = SettingsService(get_supabase_client()).get_all_settings()
-                sys_config = SystemTaskConfig.model_validate(raw_settings)
-                llm_temp = sys_config.default_llm_temperature
-            except Exception as e:
-                logger.warning(f"CharlieBot (ai_operations): Failed to load SystemTaskConfig, falling back to 0.7. Error: {repr(e)}")
-                llm_temp = 0.7
+        try:
+            raw_settings = SettingsService(get_supabase_client()).get_all_settings()
+            sys_config = SystemTaskConfig.model_validate(raw_settings)
+            llm_temp = sys_config.default_llm_temperature
+        except Exception as e:
+            logger.warning(f"CharlieBot (ai_operations): Failed to load SystemTaskConfig, falling back to 0.7. Error: {repr(e)}")
+            llm_temp = 0.7
 
-            system_instruction = prompt_service.get_prompt("CHARLIE_ASSISTANT_PM")
-            return await client.aio.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    temperature=llm_temp,
-                ),
-            )
-
-        response = await _call_gemini()
+        system_instruction = prompt_service.get_prompt("CHARLIE_ASSISTANT_PM")
+        response = await generate_content_with_fallback(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=llm_temp,
+            ),
+            candidate_keys=candidate_keys,
+            client_cls=genai.Client,
+            context_label="AIOperations.dispatch_alert_as_task",
+        )
         ai_output = response.text or ""
         if not ai_output:
             raise ValueError("LLM returned empty dispatch content")
