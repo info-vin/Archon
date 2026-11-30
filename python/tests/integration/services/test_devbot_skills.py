@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.server.prompts.dev_ops_prompts import DEVBOT_TOOLS
-from src.server.schemas.tool_schemas import SearchCodeArgs
+from src.server.schemas.api_common import SearchCodeArgs
 from src.server.services.agent_service import AgentService
 
 

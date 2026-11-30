@@ -15,15 +15,32 @@ The actual implementations have been moved to:
 # Import all functions from new services for backward compatibility
 
 # Keep some imports that are still needed
+import json
+import re
+from typing import Any, cast
+
 from ..services.client_manager import get_supabase_client
 
-# Note: storage and search imports removed to avoid circular dependency
-# Import these directly from their modules when needed:
-# from ..services.storage import add_documents_to_supabase, extract_code_blocks, etc.
-# from ..services.search import search_documents, search_code_examples
 
-# Export all imported functions for backward compatibility
+def safe_json_loads(text: str) -> dict[str, Any]:
+    """Safely parses JSON from LLM responses with markdown/control-char defenses."""
+    if not text:
+        return {}
+    cleaned = re.sub(r"```(?:json)?\s*(.*?)\s*```", r"\1", text, flags=re.DOTALL).strip()
+    cleaned = re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]", "", cleaned)
+    try:
+        return cast(dict[str, Any], json.loads(cleaned, strict=False))
+    except json.JSONDecodeError as e:
+        match = re.search(r"(\{.*\})", cleaned, re.DOTALL)
+        if match:
+            try:
+                return cast(dict[str, Any], json.loads(match.group(1), strict=False))
+            except json.JSONDecodeError:
+                pass
+        raise e
+
+
 __all__ = [
-    # Client functions
     "get_supabase_client",
+    "safe_json_loads",
 ]

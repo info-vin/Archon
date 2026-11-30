@@ -1,6 +1,6 @@
 # Phase 5.19: `其他 server/*`（P0）與 `Agents`（P1）碎片化收斂實作計畫
 
-> **狀態**: Wave 1 + Wave 2 已完成並通過全量 `ruff` / `make phase-audit` / `pytest` 驗證（Wave 3 待續）
+> **狀態**: 已完成（Waves 1–3 全數完成並通過全量 `ruff` / `make phase-audit` / `pytest` 驗證）
 > **依賴規範**: [.agents/skills/anti-fragmentation/SKILL.md](file:///Users/vincenta/GoogleKwok022/Archon/.agents/skills/anti-fragmentation/SKILL.md)
 > **目標**: 在嚴守單檔 `< 360` 行、全量 `pytest` / `mypy --disallow-untyped-defs` 零錯誤的前提下：
 > - **P0（`其他 server/*`）**: 從 **59 檔 / 5,993 行** 收斂至 **~44–46 檔**（`-13 ~ -15` 檔）
@@ -41,11 +41,22 @@
 
 ---
 
-### Wave 3（P0 `server/utils/`、`core/` 與 P1 `Agents` 小檔收斂，預估 `-4 ~ -6` 檔，風險：中低）
+### Wave 3（✅ 已完成，實減 `-6` 檔）
 
-1. **`server/core/app_state.py` (10L) + `server/core/exceptions.py` (22L)**：評估併入 `core/__init__.py` 或保留 `app_state` 單一匯出以維持 `test_health_and_lifespan.py` 相容性。
-2. **`server/utils/` `<50L` 碎檔（`api_utils.py` 29L、`etag_utils.py` 42L、`json_utils.py` 47L、`google_storage.py` 47L）**：先掃描 `tests/server/utils/` 後擇優內聚。
-3. **`Agents` 剩餘 `<50L` 小檔**：盤點 `agents/document/models.py` (28L)、`agents/models.py` (40L)、`agents/rerank_router.py` (35L) 的 caller 與測試後收斂。
+1. **`其他 server/*`（`49 -> 45` 檔，`-4` 檔）**：
+   - `server/core/exceptions.py` (22L) → `server/core/__init__.py`。
+   - `server/schemas/tool_schemas.py` (25L) → `server/schemas/api_common.py`（更新 `dev_ops_prompts.py` 與 `test_devbot_skills.py`）。
+   - `server/utils/api_utils.py` (29L) → `server/utils/etag_utils.py`（更新 `projects/{core,ops,versioning}.py`）。
+   - `server/utils/json_utils.py` (47L) → `server/utils/__init__.py`（更新 `extraction_service.py` 與 `blog_generator.py`）。
+   - 依測試 patch 邊界凍結：`server/auth/utils.py`、`server/core/app_state.py`、`server/models/auth_models.py`。
+2. **`Agents`（`30 -> 28` 檔，`-2` 檔）**：
+   - `agents/document/models.py` (28L) → `agents/document_agent.py`。
+   - `agents/workflow/tools.py` (49L) → `agents/workflow/utils.py`（更新 `agents/workflow/nodes.py`）。
+   - 依測試 patch 邊界凍結：`agents/workflow/state.py`、`agents/rerank_router.py`、`agents/librarian/tools.py`、`agents/routes/workflow.py`。
+3. **最終實測門禁（Waves 1–3 合計 `-22` 檔）**:
+   - `ruff check src/ tests/`：`0` errors。
+   - `make phase-audit` Exit 0：`Agents` `36 -> 28` 檔（`<50L`: `15 -> 5`）、`其他 server/*` `59 -> 45` 檔（`<50L`: `24 -> 5`）、全 `python/src/` `337 -> 315` 檔 / `0` 空 `__init__.py` / `0` monoliths / `mypy` `0` errors。
+   - 全量 `pytest --ignore=tests/external`：`1061 passed, 69 skipped, 4 xfailed`。
 
 ---
 

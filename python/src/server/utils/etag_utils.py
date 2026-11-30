@@ -4,6 +4,8 @@ import hashlib
 import json
 from typing import Any
 
+from fastapi import HTTPException
+
 
 def generate_etag(data: Any) -> str:
     """Generate an ETag hash from data.
@@ -40,3 +42,21 @@ def check_etag(request_etag: str | None, current_etag: str) -> bool:
     # Both ETags should have quotes, compare directly
     # The If-None-Match header and our generated ETag should both be quoted
     return request_etag == current_etag
+
+
+def handle_service_result(
+    success: bool, result: dict[str, Any] | list[Any] | str | None, not_found_msg: str = "not found"
+) -> dict[str, Any] | list[Any]:
+    """Standardizes error checking for service layer responses."""
+    if not success:
+        error_msg = ""
+        detail = result
+        if isinstance(result, dict) and "error" in result:
+            error_msg = str(result["error"]).lower()
+        elif isinstance(result, str):
+            error_msg = result.lower()
+            detail = {"error": result}
+        if not_found_msg.lower() in error_msg:
+            raise HTTPException(status_code=404, detail=detail)
+        raise HTTPException(status_code=500, detail=detail)
+    return result  # type: ignore

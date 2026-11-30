@@ -35,8 +35,7 @@ from ...services.projects.document_service import DocumentService
 from ...services.projects.project_service import ProjectCreationResultDTO, ProjectCreationService, ProjectService
 from ...services.projects.source_linking_service import SourceLinkingService
 from ...services.rbac_service import RBACService
-from ...utils.api_utils import handle_service_result
-from ...utils.etag_utils import check_etag, generate_etag
+from ...utils.etag_utils import check_etag, generate_etag, handle_service_result
 
 router = APIRouter()
 

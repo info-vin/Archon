@@ -2,7 +2,7 @@
 Prompts for DevBot and DevOps / Engineering Persona Prompts
 """
 
-from ..schemas.tool_schemas import GenerateLogoArgs, RagSearchArgs, SearchCodeArgs
+from ..schemas.api_common import GenerateLogoArgs, RagSearchArgs, SearchCodeArgs
 
 
 def get_devbot_analysis_prompt(command: str, stderr: str) -> str:

@@ -7,7 +7,7 @@ from google.genai import types
 
 from ...config.model_ssot import SYSTEM_MODELS
 from ...repositories.base_repository import BaseRepository
-from ...utils.json_utils import safe_json_loads
+from ...utils import safe_json_loads
 from ..guardrail_service import GuardrailService
 from ..librarian_service import LibrarianService
 from ..prompt_service import prompt_service

@@ -17,7 +17,7 @@ from src.server.schemas.projects import (
 )
 from src.server.services.projects.versioning_service import VersioningService
 from src.server.services.shared_constants import RoleEnum
-from src.server.utils.api_utils import handle_service_result
+from src.server.utils.etag_utils import handle_service_result
 
 from ...auth.dependencies import get_current_user
 

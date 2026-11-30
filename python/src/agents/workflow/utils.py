@@ -2,6 +2,7 @@ import logging
 import os
 from typing import Any
 
+import httpx
 import pydantic_ai
 from pydantic_ai import Agent
 
@@ -103,3 +104,36 @@ def _build_pruned_history(messages: list[dict[str, Any]], max_messages: int = 6)
         # Keep the user's initial prompt [0] + the last (max_messages - 1) messages
         pruned = [messages[0]] + messages[-(max_messages - 1) :]
     return "\n".join([f"{m['role']}: {m['content']}" for m in pruned])
+
+
+async def propose_code_fix(file_path: str, new_content: str, summary: str) -> str:
+    """Submits a code change proposal to the Archon Server for human approval."""
+    server_port = os.getenv("ARCHON_SERVER_PORT", "8181")
+    server_host = os.getenv("ARCHON_SERVER_HOST") or os.getenv("ARCHON_HOST") or "127.0.0.1"
+    url = f"http://{server_host}:{server_port}/internal/david/propose"
+    payload = {"file_path": file_path, "new_content": new_content, "summary": summary}
+
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.post(url, json=payload, timeout=10.0)
+            response.raise_for_status()
+            data = response.json()
+            return f"✅ Proposal created successfully! ID: {data.get('id')}. Waiting for human approval."
+    except Exception as e:
+        logger.error(f"Failed to submit proposal: {e}")
+        return f"❌ Failed to submit proposal: {str(e)}"
+
+
+async def read_code_file(file_path: str) -> str:
+    """Reads the content of a file from the codebase."""
+    server_port = os.getenv("ARCHON_SERVER_PORT", "8181")
+    server_host = os.getenv("ARCHON_SERVER_HOST") or os.getenv("ARCHON_HOST") or "127.0.0.1"
+    url = f"http://{server_host}:{server_port}/internal/david/read?path={file_path}"
+
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.get(url, timeout=5.0)
+            response.raise_for_status()
+            return response.text
+    except Exception as e:
+        return f"❌ Failed to read file: {str(e)}"

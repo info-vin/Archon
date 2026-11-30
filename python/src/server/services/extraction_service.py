@@ -4,8 +4,7 @@ from src.server.repositories.base_repository import BaseRepository
 
 from ..config.logfire_config import get_logger, safe_logfire_error, safe_logfire_info
 from ..config.model_ssot import SYSTEM_MODELS
-from ..utils import get_supabase_client
-from ..utils.json_utils import safe_json_loads
+from ..utils import get_supabase_client, safe_json_loads
 from .crawler_manager import get_crawler
 from .llm_provider_service import extract_message_text
 
