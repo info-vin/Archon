@@ -393,34 +393,68 @@ def agent_rules_audit():
 jules_guidelines_audit = agent_rules_audit
 
 
+def _classify_src_partition(rel_path: str) -> str:
+    if rel_path.startswith("mcp_server/"):
+        return "MCP"
+    if rel_path.startswith("agents/"):
+        return "Agents"
+    if rel_path.startswith("server/services/"):
+        return "Services"
+    if rel_path.startswith("server/api_routes/"):
+        return "API Routes"
+    if rel_path.startswith("server/"):
+        return "其他 server/*"
+    return "其他 src"
+
+
 def fragmentation_check():
-    print_header("Step 4.5: Services Anti-Fragmentation Check (Empty __init__.py & <50L Shards)")
-    services_root = "python/src/server/services"
-    empty_inits = []
-    micro_files = []
-    for root, _, files in os.walk(services_root):
+    print_header("Step 4.5: All-Partition Anti-Fragmentation Check (Empty __init__.py & <50L Shards)")
+    src_root = "python/src"
+    partition_stats: dict[str, dict[str, list]] = {
+        name: {"empty_inits": [], "micro_files": []}
+        for name in ("MCP", "Agents", "Services", "API Routes", "其他 server/*", "其他 src")
+    }
+
+    for root, _, files in os.walk(src_root):
         for fname in files:
             if not fname.endswith(".py"):
                 continue
             fpath = os.path.join(root, fname)
+            rel_path = os.path.relpath(fpath, src_root).replace("\\", "/")
+            part = _classify_src_partition(rel_path)
             with open(fpath, encoding="utf-8", errors="ignore") as f:
                 lines = f.read().splitlines()
             if fname == "__init__.py":
                 if not any(line.strip() for line in lines):
-                    empty_inits.append(fpath)
+                    partition_stats[part]["empty_inits"].append(fpath)
             elif len(lines) < 50:
-                micro_files.append((len(lines), fpath))
+                partition_stats[part]["micro_files"].append((len(lines), fpath))
 
-    if empty_inits:
-        print(f"❌ FOUND {len(empty_inits)} EMPTY __init__.py IN SERVICES!")
-        for p in sorted(empty_inits):
-            print(f"   - {p}")
+    all_empty = [
+        (part, p)
+        for part, stats in partition_stats.items()
+        for p in sorted(stats["empty_inits"])
+    ]
+    if all_empty:
+        print(f"❌ FOUND {len(all_empty)} EMPTY __init__.py IN python/src/!")
+        for part, p in all_empty:
+            print(f"   - [{part}] {p}")
         sys.exit(1)
-    print("✅ 0 empty __init__.py files in services/.")
-    if micro_files:
-        print(f"⚠️  Found {len(micro_files)} micro-files (<50 lines) in services/ (consider consolidating):")
-        for cnt, p in sorted(micro_files)[:10]:
-            print(f"   - {p}: {cnt} lines")
+
+    print("| 分區 | 空 `__init__.py` | `<50L` 碎檔 |")
+    print("| --- | ---: | ---: |")
+    for part, stats in partition_stats.items():
+        e_cnt = len(stats["empty_inits"])
+        m_cnt = len(stats["micro_files"])
+        if e_cnt or m_cnt or part != "其他 src":
+            print(f"| {part} | {e_cnt} | {m_cnt} |")
+
+    for part in ("Services", "其他 server/*", "Agents"):
+        micros = sorted(partition_stats[part]["micro_files"])
+        if micros:
+            print(f"\n⚠️  [{part}] {len(micros)} micro-files (<50 lines) — top candidates:")
+            for cnt, p in micros[:8]:
+                print(f"   - {p}: {cnt} lines")
 
 
 if __name__ == "__main__":

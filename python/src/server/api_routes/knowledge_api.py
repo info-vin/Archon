@@ -1,7 +1,7 @@
 
 from fastapi import APIRouter
 
-from ..schemas.knowledge import DatabaseMetricsResponse, KnowledgeItemsResponse
+from ..schemas.api_common import DatabaseMetricsResponse, KnowledgeItemsResponse
 
 # EXPORTS for test compatibility (GAP-012)
 from ..services.storage.storage_services import storage_service

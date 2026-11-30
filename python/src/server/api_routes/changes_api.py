@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 
 from src.server.models.auth_models import UserProfileDTO
-from src.server.schemas.changes import (
+from src.server.schemas.api_common import (
     CreateProposalRequest,
     ProposalActionResultResponse,
     ProposalResponse,

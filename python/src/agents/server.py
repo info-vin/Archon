@@ -17,8 +17,8 @@ from fastapi import FastAPI
 
 from .lifespan import lifespan
 from .rerank_router import router as rerank_router
+from .routes.endpoints import health_router
 from .routes.endpoints import router as endpoints_router
-from .routes.health import router as health_router
 from .routes.workflow import router as workflow_router
 
 # Configure logging

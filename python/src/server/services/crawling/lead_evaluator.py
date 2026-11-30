@@ -214,7 +214,7 @@ class LeadEvaluator:
         if not core_text:
             return None
 
-        from ...prompts.sales_prompts import ALICE_HYDE_BASELINE_DEFAULT
+        from ...prompts import ALICE_HYDE_BASELINE_DEFAULT
         llm_text = await self.generate_llm_response(
             prompt_name="ALICE_HYDE_BASELINE",
             default_prompt=ALICE_HYDE_BASELINE_DEFAULT,
@@ -237,7 +237,7 @@ class LeadEvaluator:
         if not core_text:
             return LeadJudgeResult(category="X", confidence=0.0, reason="Missing AGENTS.md core text")
 
-        from ...prompts.sales_prompts import ALICE_LEAD_ICP_CRITERIA, ALICE_LEAD_JUDGE_DEFAULT
+        from ...prompts import ALICE_LEAD_ICP_CRITERIA, ALICE_LEAD_JUDGE_DEFAULT
         from ..llm.decisions_client import DecisionsUnavailableError, decisions_client
 
         desc_snippet = (job.description_full or job.description or "")[:1000]
@@ -288,7 +288,7 @@ class LeadEvaluator:
         return result.is_qualified
 
     async def infer_need(self, job: JobData) -> str:
-        from ...prompts.sales_prompts import ALICE_INFER_NEED_DEFAULT
+        from ...prompts import ALICE_INFER_NEED_DEFAULT
 
         content = await self.generate_llm_response(
             prompt_name="ALICE_INFER_NEED",

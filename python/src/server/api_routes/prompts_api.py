@@ -9,7 +9,7 @@ from typing import Any, cast
 from fastapi import APIRouter, Depends, HTTPException
 
 from src.server.models.auth_models import UserProfileDTO
-from src.server.schemas.prompts import PromptResponse, PromptUpdateRequest, PromptUpdateResponse
+from src.server.schemas.api_common import PromptResponse, PromptUpdateRequest, PromptUpdateResponse
 from src.server.services.prompt_service import prompt_service
 
 from ..auth.dependencies import get_current_user, requires_permission

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from src.server.auth.dependencies import get_current_user
 from src.server.models.auth_models import UserProfileDTO
-from src.server.schemas.rag import (
+from src.server.schemas.api_common import (
     GraphPathResponse,
     GraphSearchRequest,
     GraphSearchResponse,

@@ -8,7 +8,7 @@ from typing import cast
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from src.server.models.auth_models import UserProfileDTO
-from src.server.schemas.visit_logs import AttendanceStatusResponse, VisitLogResponse
+from src.server.schemas.api_common import AttendanceStatusResponse, VisitLogResponse
 from src.server.services.visit_log_service import visit_log_service
 
 from ..auth.dependencies import get_current_user, requires_permission

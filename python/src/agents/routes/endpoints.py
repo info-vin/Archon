@@ -7,10 +7,31 @@ from typing import cast
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from ..models import AgentInfo, AgentListResponse, AgentRequest, AgentResponse
+from ..lifespan import AVAILABLE_AGENTS
+from ..models import AgentInfo, AgentListResponse, AgentRequest, AgentResponse, HealthResponse, RootResponse
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/agents", tags=["agents"])
+health_router = APIRouter(tags=["health"])
+
+
+@health_router.get("/", response_model=RootResponse)
+@health_router.head("/", response_model=RootResponse)
+async def root() -> RootResponse:
+    """Root endpoint for the agents service"""
+    return RootResponse(status="healthy", service="agents")
+
+
+@health_router.get("/health", response_model=HealthResponse)
+@health_router.head("/health", response_model=HealthResponse)
+async def health_check() -> HealthResponse:
+    """Health check endpoint"""
+    return HealthResponse(
+        status="healthy",
+        service="agents",
+        agents_available=list(AVAILABLE_AGENTS.keys()),
+        note="This service only hosts PydanticAI agents",
+    )
 
 @router.post("/run", response_model=AgentResponse)
 async def run_agent(request: AgentRequest, req: Request) -> AgentResponse:
