@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 # EXPORTS for testing and facade compatibility (Explicit re-export for Ruff)
 from src.server.services.projects.document_service import DocumentService as DocumentService
-from src.server.services.projects.project_creation_service import ProjectCreationService as ProjectCreationService
+from src.server.services.projects.project_service import ProjectCreationService as ProjectCreationService
 from src.server.services.projects.project_service import ProjectService as ProjectService
 from src.server.services.projects.source_linking_service import SourceLinkingService as SourceLinkingService
 from src.server.services.projects.task_service import TaskService as TaskService

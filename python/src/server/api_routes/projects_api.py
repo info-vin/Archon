@@ -8,10 +8,9 @@ from fastapi import APIRouter
 
 from ..services.profile_service import ProfileService
 from ..services.projects.document_service import DocumentService
-from ..services.projects.project_creation_service import ProjectCreationService
 
 # EXPORTS for service & test compatibility (Maintaining facade pattern)
-from ..services.projects.project_service import ProjectService
+from ..services.projects.project_service import ProjectCreationService, ProjectService
 from ..services.projects.source_linking_service import SourceLinkingService
 from ..services.projects.task_service import TaskService
 from ..services.projects.versioning_service import VersioningService

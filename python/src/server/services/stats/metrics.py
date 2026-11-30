@@ -5,8 +5,7 @@ from supabase import Client
 
 from ...utils import get_supabase_client
 from .domains.agent_metrics import AgentMetrics, CommanderTrendDTO, ForceReadinessDTO
-from .domains.knowledge_metrics import KnowledgeMetrics
-from .domains.marketing_metrics import MarketingMetrics
+from .domains.domain_metrics import KnowledgeMetrics, MarketingMetrics
 from .domains.system_metrics import SystemMetrics
 
 logger = logging.getLogger(__name__)

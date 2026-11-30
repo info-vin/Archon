@@ -1,23 +1,23 @@
 # Phase 5.18: `services/` 過度碎片化收斂與雙向門禁實作計畫
 
-> **狀態**: 待審核（僅完成物理盤點與計畫撰寫，尚未修改任何程式碼）
-> **目標**: 在不觸發 `400` 行 Monolith 紅線（嚴守 `< 360` 行）且維持全量 `pytest` / `mypy --disallow-untyped-defs` 零錯誤的前提下，將 `python/src/server/services/` 從 **221 檔 / 32,276 行（平均 146 行/檔）** 分批收斂至 **~150–160 檔**，優先消滅 `< 60` 行碎檔與空 `__init__.py`。
+> **狀態**: 已完成（Waves 1–4 全數完成並通過全量 `ruff` / `make phase-audit` / `pytest` 驗證）
+> **目標**: 在不觸發 `400` 行 Monolith 紅線（嚴守 `< 360` 行）且維持全量 `pytest` / `mypy --disallow-untyped-defs` 零錯誤的前提下，將 `python/src/server/services/` 從 **221 檔 / 32,276 行（平均 146 行/檔）** 分批收斂至 **~160 檔**，優先消滅 `< 60` 行碎檔與無 caller 的薄 `__init__.py`。
 
 ---
 
-## 一、物理基線盤點（2026-11-30 實測）
+## 一、物理基線盤點與實作結果（2026-11-30 實測）
 
-- **總規模**: `221` 檔、`32,276` 行（平均 `146` 行/檔），其中 `__init__.py` 共 `24` 個（`9` 個完全空白）。
-- **行數分布**: `<50` 行 `42` 檔（19.0%）、`50–99` 行 `43` 檔（19.5%）、`100–199` 行 `74` 檔（33.5%）、`200–299` 行 `42` 檔（19.0%）、`300+` 行 `20` 檔（9.0%）。
+- **初始基線**: `221` 檔、`32,276` 行（平均 `146` 行/檔），其中 `__init__.py` 共 `24` 個（`9` 個完全空白）。
+- **最終實測（Waves 1–4 完成）**: `160` 檔、`31,359` 行（累計 **`-61` 檔 / `-27.6%`**，`-917` 行；`0` monoliths、`0` empty `__init__.py`、`<50L` 碎檔僅餘 `2` 檔）。
 - **保留不動區（ROI 過低或測試 patch 密集）**:
   - `services/agents/`（`__init__.py` 7L + `dispatcher.py` 326L）：被 `test_agent_timeout.py`、`test_phase46_19_neural_wiring.py`、`test_phase47_agent_loop.py`、`test_agent_awakening.py`、`test_mock_client_hardening.py`、`test_daily_market_report_strategy.py`、`test_scheduler_service.py` 密集 patch，且 `dispatcher.py` 已 326L 接近上限，**本計畫不搬動**。
-  - `services/stats/`（9 檔 / 1,475L）：剛於 `Phase 5.17`（`312d54bc`）完成 SSOT/DRY 收斂，暫不動。
+  - `services/stats/`（核心指標已於 `Phase 5.17` `312d54bc` 收斂；Wave 4 僅評估 `domains/` 內兩個 `< 90L` 小檔合併）。
 
 ---
 
-## 二、分波實作計畫（Waves 1–3）
+## 二、分波實作計畫與狀態（Waves 1–4）
 
-### Wave 1：同套件 `< 60` 行碎檔內聚（預估 `-22` 檔，風險：極低）
+### Wave 1：同套件 `< 60` 行碎檔內聚（✅ 已完成：`956080d0`, `dd7902e7`，實減 `-23` 檔，`221 -> 198`）
 
 所有合併均發生在**同一個子套件內**，並於原入口保留必要符號匯出，避免跨模組大規模改 import。
 
@@ -47,37 +47,46 @@
    - 盤點剩餘空白 `__init__.py`（共 9 個，含 `storage/code/__init__.py`、`credentials/__init__.py` 等），確認 `python -m` 與 `pytest` 皆走 PEP 420 namespace package 或僅保留頂層套件 `__init__.py`。
    - 減檔：**-6 檔**（保守計）。
 
-**Wave 1 小計：約 `-22` 檔，所有新檔均 `< 320` 行。**
+**Wave 1 實測結果：`-23` 檔（`221 -> 198`），所有新檔均 `< 320` 行。**
 
 ---
 
-### Wave 2：孤島目錄與 Root 雙層並存整併（預估 `-10` 檔，風險：低）
+### Wave 2：孤島目錄與 Root 雙層並存整併（✅ 已完成：`6158b803`，實減 `-2` 檔，`198 -> 196`）
 
-1. **`lean/`（1 檔 / 104 行）**
-   - 現況：僅 `services/lean/compiler_service.py` (104L)，唯一測試引用為 `python/tests/services/test_lean_compiler.py`。
-   - 動作：移至 `services/lean_compiler_service.py` 並同步更新 `test_lean_compiler.py` 與對應呼叫端，移除 `services/lean/` 目錄。
+> 註：Wave 1 提前收斂了部分 `threading/`/`source_management/` 碎檔並保留測試 patch 邊界，故 Wave 2 實減 `-2` 檔（原估算 `-10` 含部分與 Wave 1 重疊項目）。
 
-2. **`threading/`（2 檔 / 216 行）**
-   - 現況：`threading/dispatcher.py` (182L) + `threading/metrics.py` (34L)。
-   - 動作：合併為單檔 `services/threading/dispatcher.py` (216L) 或收回 `services/threading_service.py`（對齊現有 API `from src.server.services.threading_service import get_threading_service`）。
-
-3. **`source_management/`（2 檔 / 317 行）vs Root `source_management_service.py`**
-   - 現況：`source_management/logic/ai_metadata.py` (131L) + `storage_ops.py` (186L) 僅被 `source_management_service.py` 轉包，唯一測試 patch 在 `tests/services/test_source_management_parity.py`（`patch("src.server.services.source_management.logic.ai_metadata.get_llm_client")`）。
-   - 動作：扁平化為 `services/source_management/ai_metadata.py` 與 `storage_ops.py`（消除多餘 `logic/` 層），或視 `source_management_service.py` 行數決定是否合為雙檔，並同步更新 `test_source_management_parity.py`。
+1. **`lean/`（1 檔 / 104 行 → `services/lean_compiler_service.py` 104L）**
+2. **`threading/`（2 檔 / 216 行 → `services/threading_dispatcher.py` 211L）**
+3. **`source_management/`（2 檔 / 317 行 → `services/source_management_logic.py` 303L）**
 
 ---
 
-### Wave 3：Discovery / Ollama / LLM 跨目錄對齊 + 雙向門禁（預估 `-18 ~ -22` 檔，風險：中）
+### Wave 3：Discovery / Ollama / LLM 跨目錄對齊 + 雙向門禁（✅ 已完成：`78a84a86`，實減 `-13` 檔，`196 -> 183`）
 
-1. **`discovery/`（8 檔 / 494 行 → 2 檔）**
-   - 現況：8 檔平均僅 61 行（含 `engine.py` 45L、`models.py` 52L、4 個 provider handler 與 2 個 `__init__.py`）。
-   - 動作：合併為 `discovery/provider_discovery.py`（~220L，含 `ProviderDiscoveryService`、`DiscoveryEngine`、`models`）與 `discovery/provider_handlers.py`（~260L，含 openai/google/anthropic_grok/ollama 4 個 handler）；同步更新 `test_provider_handlers.py` 與 `test_model_discovery_batch10a.py`。
-2. **`ollama/`（12 檔 / 1,500 行 → 7 檔）**
-   - `ollama/routing/fallback_strategy.py` (18L) + `vector_normalization.py` 併入 `ollama/routing/` 單檔；`ollama/discovery/network_scanner.py` (43L) 與 `manifest_parser.py` 併入 `ollama/discovery/` 單檔（注意 `embedding_router.py` 已 363L，不往該檔塞入）。
-3. **`llm/`（10 檔 / 1,355 行 → 5–6 檔）**
-   - 將 `base.py`、`models.py`、`utils.py`、`validation.py` 收斂為 2 檔，保留 `gemini_client.py` 與 `decisions_client.py` 獨立。
-4. **`scripts/phase_audit.py` 雙向門禁升級**
-   - 保留 `> 400` 行阻斷與 `> 360` 行警告，新增統計指標：**`services/` `< 50` 行碎檔數警示** 與 **空白 `__init__.py` 檢查**，防止後續開發為躲 360 行線而再度無止盡拆碎。
+1. **`discovery/`（`7 -> 2` 檔）**: 合併為 `discovery/__init__.py` (180L) + `discovery/providers.py` (177L)，移除硬編碼 legacy Gemini model map。
+2. **`ollama/`（`11 -> 7` 檔）**: 合併為 `ollama/routing.py` (80L)、`ollama/discovery/capabilities.py` (258L)、`ollama/discovery/models.py` (284L)。
+3. **`llm/`（`9 -> 7` 檔）**: 合併 `utils.py` + `validation.py` → `llm/models.py` (278L)；`search/` 合併 `rag_config.py` + `remote_rerank_service.py` + `result_formatters.py` → `search/rag_helpers.py` (105L)。
+4. **`scripts/phase_audit.py` 雙向門禁升級**: 新增 `Step 4.5: Services Anti-Fragmentation Check`（空 `__init__.py` 阻斷、`< 50` 行碎檔警示）。
+5. **實測門禁**: `ruff` 0 errors、`make phase-audit` Exit 0（`183` 檔 / `31,684` 行、`0` monoliths、`mypy` 360 檔 `0` errors）、`pytest` `1061 passed, 69 skipped, 4 xfailed`。
+
+---
+
+### Wave 4：收尾整併至 `160` 檔（✅ 已完成，實減 `-23` 檔，`183 -> 160`）
+
+1. **Group A（`search/`, `embeddings/`, `storage/`，`-6` 檔，`183 -> 177`）**:
+   - `search/web_researcher.py` → `search/web_research_strategy.py`；`search/dictionaries.py` → `search/query_analyzer.py`（保留 `search/__init__.py` 供 `test_rag_strategies.py` 使用）。
+   - `embeddings/multi_dimensional_embedding_service.py` → `embeddings/embedding_service.py`；`embeddings/provider_error_adapters.py` → `embeddings/embedding_exceptions.py`。
+   - `storage/progress_tracker.py` → `storage/chunking_utils.py`；`storage/repositories/document_repo.py` → `storage/base_storage_service.py`（移除 `storage/repositories/`）。
+2. **Group B（`marketing/`, `code_extraction/`, `credentials/`, `knowledge/`, `stats/`，`-6` 檔，`177 -> 171`）**:
+   - `marketing/visual_generator.py` + `marketing/approval_manager.py` → `marketing/content_handler.py`（保留全部 `content_handler` 測試 patch）。
+   - `code_extraction/logic/constants.py` → `code_extraction/logic/code_validator.py`（同步更新 `code_extraction_service.py`）。
+   - `credentials/models.py` → `credentials/repository.py`。
+   - `knowledge/chunking_service.py` → `knowledge/__init__.py`。
+   - `stats/domains/knowledge_metrics.py` + `marketing_metrics.py` → `stats/domains/domain_metrics.py`。
+3. **Group C（零 caller 薄 `__init__.py` 與其餘小檔，`-11` 檔，`171 -> 160`）**:
+   - 移除 5 個零 caller `__init__.py`（`crawling/clients/`, `crawling/helpers/`, `crawling/strategies/`, `ollama/`, `storage/`）。
+   - 整併 `crawling/strategies/sitemap.py` → `batch.py`、`librarian/file_archiver.py` → `librarian_service.py`、`system/seeding_service.py` → `system/database_provisioner.py`、`llm/parsing.py` → `llm/hybrid_router.py`、`projects/project_creation_service.py` → `projects/project_service.py`、`search/query_analyzer.py` → `search/keyword_extractor.py`。
+4. **實測門禁**: `ruff` 0 errors、`make phase-audit` Exit 0（`160` 檔 / `31,359` 行、`0` monoliths、`0` empty `__init__.py`、`mypy` 337 檔 `0` errors）、`pytest` `1061 passed, 69 skipped, 4 xfailed`。
 
 ---
 

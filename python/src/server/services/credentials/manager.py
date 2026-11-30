@@ -7,7 +7,7 @@ from supabase import Client, create_client
 
 from ...config.logfire_config import get_logger
 from .crypto_utils import CryptoUtils
-from .models import (
+from .repository import (
     CredentialItem,
     CredentialStatusDict,
     EncryptedCredentialDict,

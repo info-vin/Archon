@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.server.services.embeddings.provider_error_adapters import (
+from src.server.services.embeddings.embedding_exceptions import (
     AnthropicErrorAdapter,
     GoogleAIErrorAdapter,
     OpenAIErrorAdapter,

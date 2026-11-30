@@ -2,7 +2,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.services.system.seeding_service import ALLOWED_SEED_EXTENSIONS, DEFAULT_KNOWLEDGE_TYPE, SeedingService
+from src.server.services.system.database_provisioner import (
+    ALLOWED_SEED_EXTENSIONS,
+    DEFAULT_KNOWLEDGE_TYPE,
+    SeedingService,
+)
 
 
 @pytest.mark.asyncio
@@ -25,7 +29,7 @@ async def test_seed_knowledge_uses_constants(mock_aiofiles_open, mock_os_walk, m
 
     # Mock LibrarianService
     mock_supabase = MagicMock()
-    with patch("src.server.services.system.seeding_service.LibrarianService") as MockLibrarian:
+    with patch("src.server.services.system.database_provisioner.LibrarianService") as MockLibrarian:
         mock_librarian_instance = MockLibrarian.return_value
         mock_librarian_instance.archive_file = AsyncMock()
 

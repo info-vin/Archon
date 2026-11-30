@@ -6,8 +6,99 @@ Uses lightweight Python string operations without heavy NLP dependencies.
 """
 
 import re
+from typing import TypedDict
 
-from .dictionaries import PRESERVE_KEYWORDS, STOP_WORDS, TECHNICAL_STOP_WORDS
+STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "been", "by", "for", "from",
+    "has", "have", "he", "in", "is", "it", "its", "of", "on", "that", "the",
+    "to", "was", "will", "with", "what", "when", "where", "which", "who",
+    "why", "how", "can", "could", "should", "would", "may", "might", "must",
+    "shall", "do", "does", "did", "done", "this", "these", "those", "there",
+    "their", "them", "they", "we", "you", "your", "our", "us", "am", "im",
+    "me", "my", "i", "if", "so", "or", "but", "not", "no", "yes",
+}
+
+TECHNICAL_STOP_WORDS = {
+    "get", "set", "use", "using", "used", "make", "made", "create", "created",
+    "add", "added", "remove", "removed", "update", "updated", "delete", "deleted",
+    "need", "needs", "want", "wants", "like", "example", "examples", "please",
+    "help", "show", "find", "search", "look", "looking", "implement",
+    "implementing", "implemented", "implementation",
+}
+
+PRESERVE_KEYWORDS = {
+    "api", "auth", "authentication", "authorization", "database", "db", "sql",
+    "query", "queries", "function", "functions", "class", "classes", "method",
+    "methods", "variable", "variables", "array", "arrays", "object", "objects",
+    "type", "types", "interface", "interfaces", "component", "components",
+    "module", "modules", "package", "packages", "library", "libraries",
+    "framework", "frameworks", "server", "client", "request", "response",
+    "http", "https", "rest", "graphql", "websocket", "async", "await",
+    "promise", "callback", "event", "events", "error", "errors", "exception",
+    "exceptions", "debug", "debugging", "test", "tests", "testing", "unit",
+    "integration", "e2e", "docker", "kubernetes", "container", "containers",
+    "deployment", "deploy", "git", "github", "gitlab", "version", "versions",
+    "branch", "branches", "commit", "commits", "pull", "push", "merge",
+    "rebase", "python", "javascript", "typescript", "java", "golang", "rust",
+    "react", "vue", "angular", "next", "nuxt", "express", "django", "flask",
+    "postgresql", "postgres", "mysql", "mongodb", "redis", "supabase", "aws",
+    "azure", "gcp", "cloud", "serverless", "lambda", "jwt", "oauth", "token",
+    "tokens", "session", "sessions", "cookie", "cookies",
+}
+
+FRAMEWORKS = [
+    "react", "angular", "vue", "django", "flask", "fastapi", "express",
+    "spring", "rails", "laravel", "tensorflow", "pytorch", "pandas", "numpy",
+    "matplotlib", "opencv",
+]
+
+PROGRAMMING_LANGUAGES = [
+    "python", "javascript", "java", "c++", "cpp", "c#", "csharp", "ruby",
+    "go", "golang", "rust", "swift", "kotlin", "scala", "php", "typescript",
+    "html", "css", "sql", "bash", "shell", "r", "matlab", "julia", "perl",
+    "lua", "dart", "elixir",
+]
+
+CODE_KEYWORDS = [
+    "function", "class", "method", "algorithm", "implementation", "example",
+    "tutorial", "pattern", "template", "snippet", "code", "programming",
+    "development", "api", "library",
+]
+
+
+class CodeQueryAnalysisResult(TypedDict):
+    """DTO for code query analysis results."""
+    is_code_query: bool
+    confidence: float
+    languages: list[str]
+    frameworks: list[str]
+    code_indicators: list[str]
+    enhanced_query_recommended: bool
+
+
+def analyze_code_query(query: str) -> CodeQueryAnalysisResult:
+    """Analyze a query to determine if it's code-related and extract relevant information."""
+    query_lower = query.lower()
+    detected_languages = [lang for lang in PROGRAMMING_LANGUAGES if lang in query_lower]
+    detected_frameworks = [fw for fw in FRAMEWORKS if fw in query_lower]
+    code_indicators = [kw for kw in CODE_KEYWORDS if kw in query_lower]
+    is_code_query = len(detected_languages) > 0 or len(detected_frameworks) > 0 or len(code_indicators) > 0
+    return {
+        "is_code_query": is_code_query,
+        "confidence": min(
+            1.0,
+            (len(detected_languages) + len(detected_frameworks) + len(code_indicators)) * 0.3,
+        ),
+        "languages": detected_languages,
+        "frameworks": detected_frameworks,
+        "code_indicators": code_indicators,
+        "enhanced_query_recommended": is_code_query,
+    }
+
+
+def analyze_query_for_code_search(query: str) -> CodeQueryAnalysisResult:
+    """Standalone function to analyze if a query is code-related."""
+    return analyze_code_query(query)
 
 
 class KeywordExtractor:

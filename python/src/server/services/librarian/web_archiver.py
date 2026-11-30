@@ -7,8 +7,8 @@ from ...repositories.knowledge_repository import KnowledgeRepository
 from ...services.embeddings.embedding_service import create_embedding
 from ...services.source_management_service import update_source_info
 from ...utils import get_supabase_client
+from ..librarian_service import FileArchiver
 from ..shared_constants import AgentUUIDs
-from .file_archiver import FileArchiver
 
 logger = get_logger(__name__)
 

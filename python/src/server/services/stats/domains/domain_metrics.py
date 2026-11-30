@@ -1,14 +1,67 @@
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ....repositories.base_repository import BaseRepository
 from ...shared_constants import LeadStatusEnum
-from .._helpers import LEAD_JOB_CATEGORIES, calc_duration_hours
+from .._helpers import LEAD_JOB_CATEGORIES, calc_duration_hours, parse_iso_datetime
 
 logger = logging.getLogger(__name__)
 
 
+class KnowledgeMetrics(BaseRepository):
+    """Handles knowledge base growth and ROI tracking."""
+
+    def __init__(self, supabase_client: Any = None) -> None:
+        super().__init__(supabase_client)
+        self.supabase = self.supabase_client
+
+    async def get_knowledge_roi(self) -> dict[str, Any]:
+        """Knowledge Graph ROI calculation (Phase 4.6.15)."""
+        now = datetime.now(UTC)
+        cutoff = (now - timedelta(days=60)).isoformat()
+        try:
+            success_s, sources_res = await self.execute_query_async(
+                self.supabase.table("archon_sources")  # 合法
+                .select("source_id, source_url, created_at")
+                .gt("created_at", cutoff),
+                "Get knowledge sources",
+            )
+            success_p, pages_res = await self.execute_query_async(
+                self.supabase.table("archon_crawled_pages")  # 合法
+                .select("source_id, created_at")
+                .gt("created_at", cutoff),
+                "Get knowledge pages",
+            )
+
+            sources = sources_res.get("data", []) if success_s else []
+            pages = pages_res.get("data", []) if success_p else []
+
+            parsed_sources = [(s, dt) for s in sources if (dt := parse_iso_datetime(s.get("created_at"))) is not None]
+            parsed_pages = [(p, dt) for p in pages if (dt := parse_iso_datetime(p.get("created_at"))) is not None]
+
+            trend_data = []
+            for i in range(60, 0, -14):
+                w_start, w_end = now - timedelta(days=i), now - timedelta(days=i - 14)
+                w_sources = [s for s, dt in parsed_sources if w_start <= dt < w_end]
+                w_pages = [p for p, dt in parsed_pages if w_start <= dt < w_end]
+                trend_data.append(
+                    {
+                        "date": w_start.strftime("%m-%d"),
+                        "conversion": round((len(w_pages) / len(w_sources)) * 100, 1) if w_sources else 0.0,
+                        "scanned": len(w_sources),
+                        "saved": len(w_pages),
+                    }
+                )
+
+            return {
+                "overall_conversion": round((len(pages) / len(sources)) * 100, 1) if sources else 0.0,
+                "trend": trend_data,
+                "timestamp": now.isoformat(),
+            }
+        except Exception as e:
+            logger.error(f"KnowledgeMetrics: Knowledge ROI failed: {e}")
+            return {"overall_conversion": 0.0, "trend": []}
 
 
 class MarketingMetrics(BaseRepository):
@@ -21,26 +74,21 @@ class MarketingMetrics(BaseRepository):
     async def get_marketing_intelligence(self, user_id: str | None = None) -> dict[str, Any]:
         """Marketing 2.0: Deep Lead Analysis & ROI (Phase 4.6.42)."""
         try:
-            query = self.supabase.table("leads").select("*") # 合法
+            query = self.supabase.table("leads").select("*")  # 合法
             if user_id:
                 query = query.or_(f"assigned_sales_id.eq.{user_id},assigned_sales_id.is.null")
             success, res = await self.execute_query_async(query, "Get marketing intelligence leads")
             leads = res.get("data", []) if success else []
 
-            # 1. Conversion Funnel (Physical Data)
             funnel: dict[str, int] = {status.value: 0 for status in LeadStatusEnum}
             for lead in leads:
                 s = lead.get("status", LeadStatusEnum.NEW.value)
                 if s in funnel:
                     funnel[s] += 1
 
-            # 2. Industry/Job Distribution (Keyword Proxy)
             categories = LEAD_JOB_CATEGORIES
-
             distribution: dict[str, int] = dict.fromkeys(categories, 0)
             distribution["Other"] = 0
-
-            # PERFORMANCE: Precalculate uppercase keywords outside the loop to avoid redundant allocations
             categories_upper = {cat: [k.upper() for k in keywords] for cat, keywords in categories.items()}
 
             for lead in leads:
@@ -54,8 +102,6 @@ class MarketingMetrics(BaseRepository):
                 if not found:
                     distribution["Other"] += 1
 
-            # 3. ROI & Velocity
-            # Calculate average conversion velocity (GAP-034)
             velocity_sum = 0.0
             converted_count = 0
             for lead in leads:

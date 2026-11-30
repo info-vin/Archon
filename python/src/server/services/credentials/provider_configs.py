@@ -5,7 +5,7 @@ if TYPE_CHECKING:
     from .manager import CredentialManager
 
 from ...config.logfire_config import get_logger
-from .models import ActiveProviderDTO, CredentialStatusDict, EmbeddingProviderConfigDTO
+from .repository import ActiveProviderDTO, CredentialStatusDict, EmbeddingProviderConfigDTO
 
 logger = get_logger(__name__)
 

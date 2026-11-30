@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.services.crawling.strategies.sitemap import SitemapCrawlStrategy
+from src.server.services.crawling.strategies.batch import SitemapCrawlStrategy
 
 
 @pytest.mark.asyncio

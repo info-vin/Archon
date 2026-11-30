@@ -21,10 +21,9 @@ from .helpers.url_handler import URLHandler
 from .progress_mapper import ProgressMapper
 
 # Export strategies
-from .strategies.batch import BatchCrawlStrategy
+from .strategies.batch import BatchCrawlStrategy, SitemapCrawlStrategy
 from .strategies.recursive import RecursiveCrawlStrategy
 from .strategies.single_page import SinglePageCrawlStrategy
-from .strategies.sitemap import SitemapCrawlStrategy
 
 __all__ = [
     "CrawlingService",

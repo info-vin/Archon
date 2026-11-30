@@ -6,7 +6,9 @@ Handles batch crawling of multiple URLs in parallel.
 
 from collections.abc import Awaitable, Callable
 from typing import Any
+from xml.etree import ElementTree
 
+import httpx
 from crawl4ai import AsyncWebCrawler, CrawlerRunConfig, MemoryAdaptiveDispatcher
 from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator
 
@@ -213,3 +215,36 @@ class BatchCrawlStrategy:
             successful_count=len(successful_results),
         )
         return successful_results
+
+
+class SitemapCrawlStrategy:
+    """Strategy for parsing and crawling sitemaps."""
+
+    async def parse_sitemap(self, sitemap_url: str, cancellation_check: Callable[[], None] | None = None) -> list[str]:
+        """Parse a sitemap and extract URLs with comprehensive error handling."""
+        urls: list[str] = []
+        try:
+            if cancellation_check:
+                cancellation_check()
+
+            logger.info(f"Parsing sitemap: {sitemap_url}")
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+                resp = await client.get(sitemap_url)
+
+            if resp.status_code != 200:
+                logger.error(f"Failed to fetch sitemap: HTTP {resp.status_code}")
+                return urls
+
+            try:
+                tree = ElementTree.fromstring(resp.content)
+                urls = [loc.text for loc in tree.findall(".//{*}loc") if loc.text]
+                logger.info(f"Successfully extracted {len(urls)} URLs from sitemap")
+            except ElementTree.ParseError:
+                logger.exception(f"Error parsing sitemap XML from {sitemap_url}")
+            except Exception:
+                logger.exception(f"Unexpected error parsing sitemap from {sitemap_url}")
+        except httpx.RequestError:
+            logger.exception(f"Network error fetching sitemap from {sitemap_url}")
+        except Exception:
+            logger.exception(f"Unexpected error in sitemap parsing for {sitemap_url}")
+        return urls

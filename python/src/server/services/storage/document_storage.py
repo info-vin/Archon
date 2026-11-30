@@ -18,9 +18,8 @@ from src.server.services.embeddings.contextual_embedding_service import generate
 from src.server.services.embeddings.embedding_service import create_embeddings_batch
 from src.server.services.source_management_service import extract_source_summary, update_source_info
 
-from .chunking_utils import ChunkingUtils
-from .progress_tracker import ProgressTracker
-from .repositories.document_repo import DocumentRepository
+from .base_storage_service import DocumentRepository
+from .chunking_utils import ChunkingUtils, ProgressTracker
 
 
 class DocumentStorageFacade(BaseRepository):

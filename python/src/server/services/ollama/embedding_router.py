@@ -9,7 +9,7 @@ automatic fallback strategies for optimal performance across distributed Ollama 
 from dataclasses import dataclass
 from typing import Any
 
-from src.server.services.embeddings.multi_dimensional_embedding_service import multi_dimensional_embedding_service
+from src.server.services.embeddings.embedding_service import multi_dimensional_embedding_service
 
 from ...config.logfire_config import get_logger
 from .model_discovery_service import model_discovery_service

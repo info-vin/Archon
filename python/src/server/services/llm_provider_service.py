@@ -17,6 +17,7 @@ from .llm.base import (
     MockResponse,
 )
 from .llm.clients import create_embedding_client, get_llm_client
+from .llm.hybrid_router import extract_json_from_reasoning, extract_message_text, synthesize_json_from_reasoning
 from .llm.models import (
     _cache_access_log,
     _settings_cache,
@@ -35,7 +36,6 @@ from .llm.models import (
     set_cached_settings,
     validate_provider_instance,
 )
-from .llm.parsing import extract_json_from_reasoning, extract_message_text, synthesize_json_from_reasoning
 from .token_usage_service import TokenUsageService
 
 # PHYSICAL ALIASES for backward compatibility with legacy tests

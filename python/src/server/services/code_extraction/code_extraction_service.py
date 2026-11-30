@@ -22,10 +22,7 @@ from src.server.services.storage.code_storage_service import (
 )
 
 from .logic.ast_processor import clean_code_content, get_text_extraction_patterns
-from .logic.code_validator import validate_code_quality
-
-# Logic Layer Imports
-from .logic.constants import LANGUAGE_PATTERNS
+from .logic.code_validator import LANGUAGE_PATTERNS, validate_code_quality
 
 
 class CodeExtractionService(BaseRepository):

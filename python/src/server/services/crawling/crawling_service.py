@@ -25,14 +25,13 @@ from .helpers.site_config import SiteConfig
 # Import helpers
 from .helpers.url_handler import URLHandler
 from .progress_mapper import ProgressMapper
-from .strategies.batch import BatchCrawlStrategy
+from .strategies.batch import BatchCrawlStrategy, SitemapCrawlStrategy
 from .strategies.recursive import RecursiveCrawlStrategy
 from .strategies.single_page import (
     CrawlResultItemDTO,
     SinglePageCrawlResultDTO,
     SinglePageCrawlStrategy,
 )
-from .strategies.sitemap import SitemapCrawlStrategy
 
 logger = get_logger(__name__)
 

@@ -180,7 +180,7 @@ class TestAgenticRAGCore:
 
     def test_query_enhancement(self, agentic_strategy):
         """Test code query enhancement"""
-        from src.server.services.search.query_analyzer import analyze_code_query
+        from src.server.services.search.keyword_extractor import analyze_code_query
 
         original_query = "python function"
         analysis = analyze_code_query(original_query)

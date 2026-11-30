@@ -4,13 +4,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from src.server.services.search.web_researcher import WebResearcher
+from src.server.services.search.web_research_strategy import WebResearcher
 
 
 def _patch_client(monkeypatch: pytest.MonkeyPatch, response: MagicMock) -> MagicMock:
     client = MagicMock()
     client.aio.models.generate_content = AsyncMock(return_value=response)
-    monkeypatch.setattr("src.server.services.search.web_researcher.genai.Client", lambda api_key: client)
+    monkeypatch.setattr("src.server.services.search.web_research_strategy.genai.Client", lambda api_key: client)
     return client
 
 
@@ -68,7 +68,7 @@ async def test_research_swallows_client_errors(monkeypatch: pytest.MonkeyPatch) 
     credential_service.get_credential = AsyncMock(return_value="test-gemini-key")
     monkeypatch.setattr("src.server.services.credential_service.credential_service", credential_service)
     monkeypatch.setattr(
-        "src.server.services.search.web_researcher.genai.Client",
+        "src.server.services.search.web_research_strategy.genai.Client",
         MagicMock(side_effect=RuntimeError("offline")),
     )
     content, source_id = await WebResearcher.perform_web_research("archon")

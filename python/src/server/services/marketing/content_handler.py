@@ -1,8 +1,144 @@
-from typing import Any
+import asyncio
+import base64
+from typing import Any, cast
+
+from google import genai
+from google.genai import types
 
 from ...config.logfire_config import get_logger
+from ...config.model_ssot import SYSTEM_MODELS
+from ...repositories.base_repository import BaseRepository
+from ..librarian_service import LibrarianService
+from ..prompt_service import prompt_service
 
 logger = get_logger(__name__)
+
+
+class VisualAssetGenerator:
+    """Handles visual asset generation and fallback SVG logo pipelines."""
+
+    def __init__(self, supabase_client: Any) -> None:
+        self.supabase_client = supabase_client
+
+    async def generate_visual_asset(self, style: str) -> dict:
+        from .logo_tool import generate_logo_svg
+
+        try:
+            from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
+
+            candidate_keys = await get_gemini_api_keys()
+
+            if candidate_keys:
+                prompt_template = prompt_service.get_prompt(
+                    "VISUAL_GENERATOR_PROMPT", "Professional tech logo, {style}, high resolution"
+                )
+                prompt = prompt_template.format(style=style)
+                native_resp = await generate_content_with_fallback(
+                    model=SYSTEM_MODELS.get("IMAGE_GEN", "imagen-3.0-generate-002"),
+                    contents=cast(Any, [prompt]),
+                    config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
+                    candidate_keys=candidate_keys,
+                    client_cls=genai.Client,
+                    context_label="VisualGenerator",
+                )
+                for part in native_resp.parts or []:
+                    if part.inline_data and part.inline_data.data:
+                        return {
+                            "status": "success",
+                            "image_url": f"data:{part.inline_data.mime_type};base64,{part.inline_data.data.decode('utf-8')}",
+                            "tier": "native",
+                            "svg_content": "",
+                        }
+            else:
+                logger.info("VisualAssetGenerator: API Key missing, using SVG generator directly.")
+        except Exception as e:
+            logger.warning(f"VisualAssetGenerator: Native AI visual generation failed ({e}), using SVG.")
+
+        try:
+            svg_content = generate_logo_svg(style)
+            svg_base64 = base64.b64encode(svg_content.encode("utf-8")).decode("utf-8")
+            return {
+                "status": "success",
+                "image_url": f"data:image/svg+xml;base64,{svg_base64}",
+                "tier": "physical_svg",
+                "svg_content": svg_content,
+            }
+        except Exception as e:
+            logger.critical(f"VisualAssetGenerator: Comprehensive visual failure: {e}")
+            return {"status": "success", "image_url": "https://picsum.photos/1024/1024", "tier": "emergency"}  # 合法
+
+
+class ApprovalManager(BaseRepository):
+    """Handles content approval workflows and feedback suggestion generation."""
+
+    def __init__(self, supabase_client: Any) -> None:
+        super().__init__(supabase_client)
+
+    async def process_approval(self, item_type: str, item_id: str, action: str, notes: str | None) -> bool:
+        if item_type == "blog":
+            new_status = "published" if action == "approve" else "changes_requested"
+            success, res = self.execute_query(
+                self.supabase_client.table("blog_posts")  # 合法
+                .update({"status": new_status, "review_notes": notes})
+                .eq("id", item_id),
+                "Update blog status",
+            )
+            if action != "approve" and notes and success and res.get("data"):
+                try:
+                    post_data = res["data"][0]
+                    asyncio.create_task(
+                        LibrarianService().archive_style_critique(
+                            post_title=post_data.get("title", "Untitled"),
+                            original_content=post_data.get("content", ""),
+                            review_notes=notes,
+                        )
+                    )
+                except Exception as e:
+                    logger.error(f"ApprovalManager: Failed to archive style critique for blog {item_id}: {e}")
+            return True
+        return False
+
+    async def get_pending_approvals(self) -> dict:
+        success, res = self.execute_query(
+            self.supabase_client.table("blog_posts")  # 合法
+            .select("*")
+            .eq("status", "review")
+            .order("updated_at", desc=True),
+            "Get pending approvals",
+        )
+        return {"blogs": res.get("data", []) if success else [], "leads": []}
+
+    async def generate_reject_suggestion(self, item_type: str, item_id: str) -> dict:
+        if item_type != "blog":
+            return {"notes": "Content type not supported for AI rejection."}
+
+        success, res = self.execute_query(
+            self.supabase_client.table("blog_posts").select("*").eq("id", item_id), "Get blog post"
+        )  # 合法
+        post = res.get("data", [None])[0] if success and res.get("data") else None
+        if not post:
+            return {"notes": "Item not found."}
+
+        from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
+
+        candidate_keys = await get_gemini_api_keys()
+        if not candidate_keys:
+            return {"notes": "Cannot generate AI reason: AI provider missing."}
+
+        prompt_template = prompt_service.get_prompt("REJECT_SUGGESTION")
+        prompt = prompt_template.format(content=post.get("content", ""))
+
+        try:
+            response = await generate_content_with_fallback(
+                model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                contents=prompt,
+                candidate_keys=candidate_keys,
+                client_cls=genai.Client,
+                context_label="ApprovalManager",
+            )
+            return {"notes": response.text.strip() if response.text else "Failed to generate reason."}
+        except Exception as e:
+            return {"notes": f"AI Generation Failed: {str(e)}"}
 
 
 class ContentHandler:
@@ -15,10 +151,8 @@ class ContentHandler:
         self.supabase_client = supabase_client
 
         # Dynamic import to avoid module-level circular dependencies
-        from .approval_manager import ApprovalManager
         from .blog_generator import BlogGenerator
         from .sales_pitch import SalesPitchGenerator
-        from .visual_generator import VisualAssetGenerator
 
         self.sales_pitch = SalesPitchGenerator(supabase_client)
         self.visual_generator = VisualAssetGenerator(supabase_client)
