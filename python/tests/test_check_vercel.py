@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "src" / "check_vercel.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_vercel.py"
 FAKE_TOKEN = "test-vercel-token"
 
 
