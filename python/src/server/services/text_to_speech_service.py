@@ -38,8 +38,8 @@ class TextToSpeechService:
 
             client = genai.Client(api_key=api_key)
 
-            # The dedicated TTS model
-            model_name = SYSTEM_MODELS.get("TTS_MODEL", "models/gemini-3.1-flash-tts-preview").split("/")[-1]
+            # The dedicated TTS model from SSOT
+            model_name = SYSTEM_MODELS["TTS_MODEL"].split("/")[-1]
 
             logger.info(f"Generating TTS audio. Voice: {voice_name}. Text length: {len(text)} characters.")
 

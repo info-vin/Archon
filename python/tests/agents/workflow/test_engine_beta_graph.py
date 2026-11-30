@@ -111,6 +111,8 @@ async def test_beta_graph_token_roi_accumulation(mock_run_agent):
 
     # 3 workers + 1 supervisor = 4 calls. Each uses 10 input, 5 output.
     # Total expected: 40 input, 20 output.
+    from src.server.config.model_ssot import SYSTEM_MODELS
+
     assert test_state.shared.input_tokens == 40
     assert test_state.shared.output_tokens == 20
-    assert test_state.shared.model_used == "gemini-3.1-flash-lite"
+    assert test_state.shared.model_used == SYSTEM_MODELS["DEFAULT_TEXT"].replace("models/", "")

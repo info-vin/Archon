@@ -6,9 +6,9 @@ Models optimized for Free Tier compatibility.
 """
 
 SYSTEM_MODELS = {
-    # Gemini 3.1 Flash-Lite: Best Free Tier model (15 RPM / 1000 RPD)
-    "DEFAULT_TEXT": "models/gemini-3.1-flash-lite",
-    # Gemini 3.5 Flash-Lite: Reasoning & Pro Tasks (15 RPM / 500 RPD)
+    # Gemini 3.5 Flash-Lite: Fast Free Tier text & reasoning model (verified 0.68s)
+    "DEFAULT_TEXT": "models/gemini-3.5-flash-lite",
+    # Gemini 3.5 Flash-Lite: Reasoning & Pro Tasks
     "DEFAULT_PRO": "models/gemini-3.5-flash-lite",
     # Gemini 3.6 Flash: Executive Supervisor Decision Brain (5 RPM / 20 RPD)
     "SUPERVISOR_MODEL": "models/gemini-3.6-flash",
@@ -16,8 +16,8 @@ SYSTEM_MODELS = {
     "DECISION_MODEL": "models/gemini-decision-1",
     # Image Models (Requires Billing for API, MarketingService uses internal fallback)
     "IMAGE_GEN": "models/gemini-3.1-flash-image-preview",
-    # TTS Model
-    "TTS_MODEL": "models/gemini-3.1-flash-tts-preview",
+    # TTS Model (verified GA model)
+    "TTS_MODEL": "models/gemini-3.8-flash-lite-tts",
     # Legacy Alignment (Kept per User Request - Deprecates July 2026)
     "EMBEDDING": "models/gemini-embedding-001",
 }

@@ -170,7 +170,7 @@ class Job104Crawler:
     ) -> JobDetailPayload | None:
         try:
             url = f"{self.detail_base_url}{job_id}"
-            headers = self.get_headers(referer=job_url or "https://www.104.com.tw/jobs/search/")
+            headers = self.get_headers(referer=job_url) if job_url else self.get_headers()
             response = client.get(url, headers=headers)
             if response.status_code == 429:
                 logger.warning("429 Too Many Requests detected during detail fetch. Backing off.")
