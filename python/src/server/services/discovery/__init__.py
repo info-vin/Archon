@@ -37,7 +37,7 @@ class ProviderDiscoveryService:
 
         cache_key = f"openai_{hash(api_key)}"
         cached = DiscoveryEngine.get_cached_result(cache_key)
-        if cached:
+        if cached is not None:
             return cast(list[ModelSpec], cached)
 
         models = await discover_openai_models(api_key)
@@ -49,7 +49,7 @@ class ProviderDiscoveryService:
 
         cache_key = f"google_{hash(api_key)}"
         cached = DiscoveryEngine.get_cached_result(cache_key)
-        if cached:
+        if cached is not None:
             return cast(list[ModelSpec], cached)
 
         session = await self._get_session()

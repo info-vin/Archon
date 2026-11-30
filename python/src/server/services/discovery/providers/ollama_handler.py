@@ -66,8 +66,7 @@ async def discover_ollama_models(
                     logger.info(f"Discovered {len(models)} Ollama models from {base_url}")
         except Exception as e:
             logger.error(
-                "Error discovering Ollama models from %s: %s status_code=%s",
-                base_url,
+                "Error discovering Ollama models: %s status_code=%s",
                 type(e).__name__,
                 getattr(e, "status_code", None),
             )

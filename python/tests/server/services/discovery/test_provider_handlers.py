@@ -82,6 +82,25 @@ async def test_ollama_discovery_classifies_models_and_skips_failures(caplog: pyt
     assert by_name["mystery"].context_window == 4096
     assert len(models) == 3
     assert "sk-ollamafragment" not in caplog.text
+    assert "127.0.0.1:11436" not in caplog.text
+
+
+async def test_discover_openai_and_google_treat_empty_list_as_cache_hit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.server.services.discovery import ProviderDiscoveryService
+    from src.server.services.discovery.engine import DiscoveryEngine
+    from src.server.services.discovery.providers import google_handler, openai_handler
+
+    service = ProviderDiscoveryService()
+    monkeypatch.setattr(DiscoveryEngine, "get_cached_result", lambda _key: [])
+    openai_called = AsyncMock(side_effect=AssertionError("should not fetch openai on empty cache hit"))
+    google_called = AsyncMock(side_effect=AssertionError("should not fetch google on empty cache hit"))
+    monkeypatch.setattr(openai_handler, "discover_openai_models", openai_called)
+    monkeypatch.setattr(google_handler, "discover_google_models", google_called)
+
+    assert await service.discover_openai_models("sk-test") == []
+    assert await service.discover_google_models("gk-test") == []
+    openai_called.assert_not_awaited()
+    google_called.assert_not_awaited()
 
 
 class _OpenAIClient:
