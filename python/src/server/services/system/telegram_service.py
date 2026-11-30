@@ -281,7 +281,7 @@ class TelegramService:
             api_url = config.telegram_proxy_url
             base_payload = {"bot_token": bot_token, "chat_id": chat_id, "parse_mode": parse_mode}
         else:
-            api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+            api_url = f"{config.telegram_api_base_url.rstrip('/')}/bot{bot_token}/sendMessage"
             base_payload = {"chat_id": chat_id, "parse_mode": parse_mode}
 
         chunks = self.split_message_chunks(text)
@@ -322,7 +322,7 @@ class TelegramService:
             await self._log_to_db("ERROR", msg)
             return False
 
-        direct_url = f"https://api.telegram.org/bot{bot_token}/sendVoice"
+        direct_url = f"{config.telegram_api_base_url.rstrip('/')}/bot{bot_token}/sendVoice"
         proxy_url = config.telegram_proxy_url
         for attempt in range(config.telegram_retries):
             try:

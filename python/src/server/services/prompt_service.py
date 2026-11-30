@@ -8,6 +8,7 @@ from supabase import Client
 
 from src.server.prompts import ALL_PROMPTS
 from src.server.repositories.base_repository import BaseRepository
+from src.server.schemas.settings import SystemTaskConfig
 
 from ..config.logfire_config import get_logger
 from ..utils import get_supabase_client
@@ -37,7 +38,7 @@ class PromptUpdateDTO(TypedDict):
     error: NotRequired[str]
 
 
-_PROMPT_CACHE_TTL_SECONDS = 300
+_PROMPT_CACHE_TTL_SECONDS = SystemTaskConfig().prompt_cache_ttl_secs
 
 
 class PromptService(BaseRepository):

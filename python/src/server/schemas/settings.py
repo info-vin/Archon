@@ -248,6 +248,10 @@ class CrawlerJobConfig(BaseModel):
     dual_track_exclude_title_keywords: str = Field(default="實習,工讀,兼職,intern", alias="DUAL_TRACK_EXCLUDE_TITLE_KEYWORDS")
     dual_track_exclude_salary_keywords: str = Field(default="時薪", alias="DUAL_TRACK_EXCLUDE_SALARY_KEYWORDS")
     lead_followup_days: int = Field(default=3, alias="LEAD_FOLLOWUP_DAYS")
+    linkedin_xray_roles: str = Field(
+        default="CEO OR CTO OR VP OR 總經理 OR 執行長 OR 資訊長",
+        alias="LINKEDIN_XRAY_ROLES",
+    )
 
 
 class LeadScoringConfig(BaseModel):
@@ -278,6 +282,7 @@ class SystemTaskConfig(BaseModel):
     background_error_retry_secs: int = Field(default=60, alias="BACKGROUND_ERROR_RETRY_SECS")
     embedding_process_delay_secs: int = Field(default=15, alias="EMBEDDING_PROCESS_DELAY_SECS")
     default_llm_temperature: float = Field(default=0.7, alias="DEFAULT_LLM_TEMPERATURE")
+    prompt_cache_ttl_secs: int = Field(default=300, alias="PROMPT_CACHE_TTL_SECS")
 
 
 class CodeExtractionConfig(BaseModel):

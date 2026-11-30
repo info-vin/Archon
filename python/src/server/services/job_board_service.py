@@ -12,6 +12,7 @@ from ..utils import get_supabase_client
 
 # Import new crawler client
 from .crawling.clients.job104_client import CrawlerBlockedException, Job104Crawler, JobData
+from .shared_constants import LeadStatusEnum, LeadTrackEnum
 
 logger = get_logger(__name__)
 
@@ -61,7 +62,7 @@ def classify_dual_track(job: JobData, category: str, config: CrawlerJobConfig | 
     title_lower = (job.title or "").lower()
     salary_text = job.salary or ""
     if any(kw in title_lower for kw in exclude_titles) or any(kw in salary_text for kw in exclude_salaries):
-        return "rejected"
+        return LeadTrackEnum.REJECTED.value
 
     location_text = job.location or ""
     combined_remote_text = f"{job.title or ''} {location_text} {job.description or ''}".lower()
@@ -74,12 +75,12 @@ def classify_dual_track(job: JobData, category: str, config: CrawlerJobConfig | 
     alice_eligible = category in ("A", "B")
 
     if david_eligible and alice_eligible:
-        return "both"
+        return LeadTrackEnum.BOTH.value
     if david_eligible and category != "X":
-        return "david"
+        return LeadTrackEnum.DAVID.value
     if alice_eligible:
-        return "alice"
-    return "rejected"
+        return LeadTrackEnum.ALICE.value
+    return LeadTrackEnum.REJECTED.value
 
 
 
@@ -176,8 +177,8 @@ class JobBoardService(BaseRepository):
     @staticmethod
     def _apply_ab_quota(candidates: list[tuple[JobData, LeadDataDTO, str]]) -> list[tuple[JobData, LeadDataDTO, str]]:
         """Apply A:B = 60:40 quota to qualified leads without multiplying score weights."""
-        qualified_a = [c for c in candidates if c[1]["status"] == "qualified" and c[2] == "A"]
-        qualified_b = [c for c in candidates if c[1]["status"] == "qualified" and c[2] == "B"]
+        qualified_a = [c for c in candidates if c[1]["status"] == LeadStatusEnum.QUALIFIED.value and c[2] == "A"]
+        qualified_b = [c for c in candidates if c[1]["status"] == LeadStatusEnum.QUALIFIED.value and c[2] == "B"]
         if not qualified_a or not qualified_b:
             return candidates
 
@@ -186,8 +187,8 @@ class JobBoardService(BaseRepository):
         qualified_b_sorted = sorted(qualified_b, key=lambda c: c[1].get("enrichment_score") or 0, reverse=True)
         demote_urls = {c[0].url for c in qualified_b_sorted[max_b:]}
         for job, lead_data, category in candidates:
-            if category == "B" and lead_data["status"] == "qualified" and job.url in demote_urls:
-                lead_data["status"] = "archived"
+            if category == "B" and lead_data["status"] == LeadStatusEnum.QUALIFIED.value and job.url in demote_urls:
+                lead_data["status"] = LeadStatusEnum.ARCHIVED.value
         return candidates
 
     async def identify_leads_and_save(self, jobs: list[JobData]) -> int:
@@ -287,7 +288,7 @@ class JobBoardService(BaseRepository):
 
                 # Dual-track classification (David job search vs Alice B2B consulting)
                 track = classify_dual_track(job, judge_result.category, config=config)
-                if track == "rejected":
+                if track == LeadTrackEnum.REJECTED.value:
                     rejected_logs.append({
                         "source": "job_board_service_triage",
                         "level": "INFO",
@@ -312,7 +313,11 @@ class JobBoardService(BaseRepository):
 
                 score = int(round(judge_result.confidence * 100)) if judge_result.confidence > 0 else int(round(sim * 100))
                 # Qualified status for high-intent matches (>= SSOT lead_qualify_min_score), else archived
-                lead_status = "qualified" if score >= config.lead_qualify_min_score else "archived"
+                lead_status = (
+                    LeadStatusEnum.QUALIFIED.value
+                    if score >= config.lead_qualify_min_score
+                    else LeadStatusEnum.ARCHIVED.value
+                )
 
                 lead_dto: LeadDataDTO = {
                     "company_name": job.company,

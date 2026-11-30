@@ -13,6 +13,7 @@ from src.server.repositories.base_repository import BaseRepository
 from src.server.schemas.settings import CrawlerJobConfig, NotificationConfig
 from src.server.services.marketing.sales_pitch import SalesPitchGenerator, build_linkedin_xray_url
 from src.server.services.settings_service import SettingsService
+from src.server.services.shared_constants import LeadStatusEnum, LeadTrackEnum
 from src.server.utils import get_supabase_client
 
 logger = get_logger(__name__)
@@ -36,12 +37,20 @@ def is_lead_callback(data: str) -> bool:
     return prefix in _LEAD_PREFIXES and bool(lead_id.strip())
 
 
+def _build_status_buttons(lead_id: str) -> list[dict[str, str]]:
+    """Shared inline keyboard status row for lead cards and pitch replies."""
+    return [
+        {"text": "✅ 已聯絡", "callback_data": f"{TelegramLeadAction.MARK_CONTACTED.value}:{lead_id}"},
+        {"text": "🗑️ 略過封存", "callback_data": f"{TelegramLeadAction.SKIP_ARCHIVE.value}:{lead_id}"},
+    ]
+
+
 def build_lead_card_payload(lead: dict[str, Any], chat_id: str) -> dict[str, Any]:
     """Build a concise dual-track Telegram card with 64-byte-safe inline buttons."""
     lead_id = str(lead.get("id") or "")
     company = str(lead.get("company_name") or "未知公司")
     job_title = str(lead.get("job_title") or "未知職缺")
-    track = str(lead.get("track") or "both").lower()
+    track = str(lead.get("track") or LeadTrackEnum.BOTH.value).lower()
     location = str(lead.get("location") or "未提供")
     salary = str(lead.get("salary") or "未提供")
     contact_name = str(lead.get("contact_name") or "未提供")
@@ -60,22 +69,18 @@ def build_lead_card_payload(lead: dict[str, Any], chat_id: str) -> dict[str, Any
     row_links.append({"text": "🔍 找決策者", "url": xray_url})
 
     row_generate: list[dict[str, str]] = []
-    if track in ("david", "both"):
+    if track in (LeadTrackEnum.DAVID.value, LeadTrackEnum.BOTH.value):
         row_generate.append({"text": "📝 David As-To-Be", "callback_data": f"{TelegramLeadAction.DAVID_PITCH.value}:{lead_id}"})
-    if track in ("alice", "both"):
+    if track in (LeadTrackEnum.ALICE.value, LeadTrackEnum.BOTH.value):
         row_generate.append({"text": "💼 Alice 顧問結論", "callback_data": f"{TelegramLeadAction.ALICE_PITCH.value}:{lead_id}"})
     if not row_generate:
         row_generate.append({"text": "💼 Alice 顧問結論", "callback_data": f"{TelegramLeadAction.ALICE_PITCH.value}:{lead_id}"})
 
-    row_status = [
-        {"text": "✅ 已聯絡", "callback_data": f"{TelegramLeadAction.MARK_CONTACTED.value}:{lead_id}"},
-        {"text": "🗑️ 略過封存", "callback_data": f"{TelegramLeadAction.SKIP_ARCHIVE.value}:{lead_id}"},
-    ]
     return {
         "chat_id": str(chat_id),
         "text": "\n".join(lines),
         "disable_web_page_preview": True,
-        "reply_markup": {"inline_keyboard": [row_generate, row_links, row_status]},
+        "reply_markup": {"inline_keyboard": [row_generate, row_links, _build_status_buttons(lead_id)]},
     }
 
 
@@ -97,7 +102,7 @@ def _get_followup_days(sb: Any) -> int:
         cfg = CrawlerJobConfig.model_validate(SettingsService(sb).get_all_settings())
         return max(1, cfg.lead_followup_days)
     except Exception:
-        return 3
+        return CrawlerJobConfig().lead_followup_days
 
 
 async def handle_lead_callback_query(
@@ -123,7 +128,7 @@ async def handle_lead_callback_query(
     job_title = str(lead.get("job_title") or "職缺")
 
     if action in (TelegramLeadAction.DAVID_PITCH, TelegramLeadAction.ALICE_PITCH):
-        track = "david" if action == TelegramLeadAction.DAVID_PITCH else "alice"
+        track = LeadTrackEnum.DAVID.value if action == TelegramLeadAction.DAVID_PITCH else LeadTrackEnum.ALICE.value
         context = {
             "location": lead.get("location"),
             "salary": lead.get("salary"),
@@ -147,7 +152,7 @@ async def handle_lead_callback_query(
 
         await asyncio.to_thread(_update_lead_fields, sb, lead_id, {"pitch_content": content}, "Save lead pitch_content")
         xray_url = str(pitch_res.get("linkedin_xray_url") or build_linkedin_xray_url(company))
-        header = "📝 David As-To-Be" if track == "david" else "💼 Alice 顧問結論"
+        header = "📝 David As-To-Be" if track == LeadTrackEnum.DAVID.value else "💼 Alice 顧問結論"
         reply_text = f"{header}｜{company}\n\n{content[:3200]}"
         if callback_id:
             await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"已生成 {header}"}, config)
@@ -160,10 +165,7 @@ async def handle_lead_callback_query(
                 "reply_markup": {
                     "inline_keyboard": [
                         [{"text": "🔍 找決策者", "url": xray_url}],
-                        [
-                            {"text": "✅ 已聯絡", "callback_data": f"{TelegramLeadAction.MARK_CONTACTED.value}:{lead_id}"},
-                            {"text": "🗑️ 略過封存", "callback_data": f"{TelegramLeadAction.SKIP_ARCHIVE.value}:{lead_id}"},
-                        ],
+                        _build_status_buttons(lead_id),
                     ]
                 },
             },
@@ -180,7 +182,7 @@ async def handle_lead_callback_query(
             sb,
             lead_id,
             {
-                "status": "contacted",
+                "status": LeadStatusEnum.CONTACTED.value,
                 "last_contacted_at": now.isoformat(),
                 "next_followup_date": next_followup.isoformat(),
             },
@@ -188,7 +190,7 @@ async def handle_lead_callback_query(
         )
         reply = f"✅ 已標記聯絡：{company}（{job_title}）\n將於 {followup_days} 天後（{next_followup.strftime('%Y-%m-%d')}）提醒跟進。"
         if callback_id:
-            await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": "✅ 已更新為 contacted"}, config)
+            await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"✅ 已更新為 {LeadStatusEnum.CONTACTED.value}"}, config)
         await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply}, config)
         return {"status": "processed", "action": action.value, "lead_id": lead_id, "followup_days": followup_days}
 
@@ -196,7 +198,7 @@ async def handle_lead_callback_query(
         _update_lead_fields,
         sb,
         lead_id,
-        {"status": "archived", "auto_archived_reason": "telegram_skipped"},
+        {"status": LeadStatusEnum.ARCHIVED.value, "auto_archived_reason": "telegram_skipped"},
         "Archive lead skipped from Telegram",
     )
     reply = f"🗑️ 已封存略過：{company}（{job_title}）"

@@ -46,6 +46,13 @@ class LeadStatusEnum(StrEnum):
     ARCHIVED = "archived"
 
 
+class LeadTrackEnum(StrEnum):
+    DAVID = "david"
+    ALICE = "alice"
+    BOTH = "both"
+    REJECTED = "rejected"
+
+
 class TaskFeatureEnum(StrEnum):
     GENERAL = "general"
     DAILY_EXECUTIVE_SUMMARY = "daily_executive_summary"
@@ -81,6 +88,9 @@ class PromptNameEnum(StrEnum):
     DAILY_VOICE_BRIEF_ZH = "DAILY_VOICE_BRIEF_ZH"
     DAILY_VOICE_BRIEF_EN = "DAILY_VOICE_BRIEF_EN"
     EMERGENCY_VOICE_ALERT = "EMERGENCY_VOICE_ALERT"
+    SALES_PITCH = "SALES_PITCH"
+    DAVID_JOB_PITCH = "DAVID_JOB_PITCH"
+    DUAL_TRACK_PITCH = "DUAL_TRACK_PITCH"
 
 
 @dataclass(frozen=True)

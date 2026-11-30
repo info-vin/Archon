@@ -7,24 +7,27 @@ from google import genai
 from google.genai import types
 
 from ...config.model_ssot import SYSTEM_MODELS
+from ...schemas.settings import CrawlerJobConfig
 from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
 from ..log_service import LogService
 from ..prompt_service import prompt_service
+from ..shared_constants import LeadTrackEnum, PromptNameEnum
 from ..token_usage_service import TokenUsageService
 from .content_handler import get_logger
 
 logger = get_logger(__name__)
 
 _TRACK_PROMPT_KEYS: dict[str, str] = {
-    "alice": "SALES_PITCH",
-    "david": "DAVID_JOB_PITCH",
-    "both": "DUAL_TRACK_PITCH",
+    LeadTrackEnum.ALICE.value: PromptNameEnum.SALES_PITCH.value,
+    LeadTrackEnum.DAVID.value: PromptNameEnum.DAVID_JOB_PITCH.value,
+    LeadTrackEnum.BOTH.value: PromptNameEnum.DUAL_TRACK_PITCH.value,
 }
 
 
-def build_linkedin_xray_url(company: str, roles: str = "CEO OR CTO OR VP OR 總經理 OR 執行長 OR 資訊長") -> str:
+def build_linkedin_xray_url(company: str, roles: str | None = None) -> str:
     """Build a zero-cost Google X-Ray search URL to locate decision-makers on LinkedIn."""
-    query = f'site:tw.linkedin.com/in/ "{company}" ({roles})'
+    resolved_roles = roles or CrawlerJobConfig().linkedin_xray_roles
+    query = f'site:tw.linkedin.com/in/ "{company}" ({resolved_roles})'
     return f"https://www.google.com/search?q={quote_plus(query)}"
 
 
@@ -38,7 +41,7 @@ class SalesPitchGenerator:
         self,
         company: str,
         job_title: str,
-        track: str = "alice",
+        track: str = LeadTrackEnum.ALICE.value,
         context: dict[str, str | None] | None = None,
     ) -> dict[str, Any]:
         try:
@@ -51,7 +54,7 @@ class SalesPitchGenerator:
             rag_strategy_creds = await credential_service.get_credentials_by_category("rag_strategy")
             marketing_model = rag_strategy_creds.get("MARKETING_MODEL") or SYSTEM_MODELS["DEFAULT_TEXT"]
 
-            prompt_key = _TRACK_PROMPT_KEYS.get(track.lower(), "SALES_PITCH")
+            prompt_key = _TRACK_PROMPT_KEYS.get(track.lower(), PromptNameEnum.SALES_PITCH.value)
             sys_prompt = prompt_service.get_prompt(prompt_key)
 
             content_lines = [f"Company: {company}", f"Role: {job_title}", f"Track: {track}"]
