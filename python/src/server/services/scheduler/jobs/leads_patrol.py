@@ -33,12 +33,13 @@ async def run_auto_fetch_leads() -> None:
         )
         logger.info(f"✅ Clockwork: Alice daily auto-fetch finished ({new_leads} leads).")
     except Exception as e:
-        logger.error(f"💥 Clockwork: Alice auto-fetch failed: {e}", exc_info=True)
+        err_type = type(e).__name__
+        logger.error("💥 Clockwork: Alice auto-fetch failed: %s", err_type)
         log_patrol_event(
             "alice_auto_fetch",
             "error",
-            f"Daily auto-fetch failed: {e}",
-            details={"error_type": type(e).__name__, "error": str(e)},
+            f"Daily auto-fetch failed ({err_type})",
+            details={"error_type": err_type},
             level="ERROR",
         )
 
@@ -61,12 +62,13 @@ async def run_prune_stale_leads() -> None:
             )
         logger.info(f"✅ Clockwork: Stale leads pruning finished ({pruned_count} leads archived).")
     except Exception as e:
-        logger.error(f"💥 Clockwork: Pruning stale leads failed: {e}", exc_info=True)
+        err_type = type(e).__name__
+        logger.error("💥 Clockwork: Pruning stale leads failed: %s", err_type)
         log_patrol_event(
             "prune_stale_leads",
             "error",
-            f"Pruning stale leads failed: {e}",
-            details={"error_type": type(e).__name__, "error": str(e)},
+            f"Pruning stale leads failed ({err_type})",
+            details={"error_type": err_type},
             level="ERROR",
         )
 
@@ -224,12 +226,13 @@ async def run_market_report() -> bool:
             logger.warning(f"Clockwork: Failed to create market report task: {tr.get('error') if isinstance(tr, dict) else tr}")
             return False
     except Exception as e:
-        logger.error(f"💥 Clockwork: Bob market report generation failed: {e}", exc_info=True)
+        err_type = type(e).__name__
+        logger.error("💥 Clockwork: Bob market report generation failed: %s", err_type)
         log_patrol_event(
             "bob_market_report",
             "error",
-            f"Bob market report failed: {e}",
-            details={"error_type": type(e).__name__, "error": str(e)},
+            f"Bob market report failed ({err_type})",
+            details={"error_type": err_type},
             level="ERROR",
         )
         return False
@@ -288,5 +291,5 @@ async def run_lead_followup_reminders(supabase_client: Any = None) -> int:
                 sent += 1
         return sent
     except Exception as e:
-        logger.warning(f"Clockwork: Lead follow-up reminder check failed: {e}")
+        logger.warning("Clockwork: Lead follow-up reminder check failed (%s)", type(e).__name__)
         return 0

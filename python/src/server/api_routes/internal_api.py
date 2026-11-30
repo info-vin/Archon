@@ -243,9 +243,11 @@ async def trigger_cron_jobs(
                 background_tasks.add_task(func)
 
             return TriggerCronResponse(status="triggered", jobs=len(job_map), job_id=None)
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error triggering cron jobs: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error("Error triggering cron jobs: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to trigger cron jobs") from e
 
 
 # --- David's Self-Evolution Endpoints (Phase 5.1.3) ---
