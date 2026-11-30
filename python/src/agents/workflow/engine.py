@@ -1,9 +1,7 @@
 import logging
-import os
 import uuid
 from typing import Any
 
-import httpx
 from pydantic_graph import Graph
 
 from src.agents.checkpoint_manager import AgentCheckpointManager, CheckpointDTO
@@ -108,25 +106,18 @@ class WorkflowEngine:
                     import asyncio
 
                     async def log_telemetry() -> None:
-                        server_port = os.getenv("ARCHON_SERVER_PORT", "8181")
-                        async with httpx.AsyncClient() as client:
-                            payload = {
-                                "model": final_state.model_used or "workflow-engine",
-                                "provider": "google",
-                                "input_tokens": final_state.input_tokens,
-                                "output_tokens": final_state.output_tokens,
-                                "context_type": "agentic_workflow",
-                            }
-                            server_host = os.getenv("ARCHON_SERVER_HOST") or os.getenv("ARCHON_HOST") or "127.0.0.1"
-                            try:
-                                await client.post(
-                                    f"http://{server_host}:{server_port}/internal/stats/token-usage",
-                                    json=payload,
-                                    timeout=5.0,
-                                )
-                                logger.info("📊 Token usage logged via Internal API (Background Task)")
-                            except Exception as e:
-                                logger.warning(f"⚠️ Background telemetry failed: {e}")
+                        from .utils import report_agent_token_usage
+
+                        try:
+                            await report_agent_token_usage(
+                                model=final_state.model_used or "workflow-engine",
+                                input_tokens=final_state.input_tokens,
+                                output_tokens=final_state.output_tokens,
+                                context_type="agentic_workflow",
+                            )
+                            logger.info("📊 Token usage logged via Internal API (Background Task)")
+                        except Exception as e:
+                            logger.warning(f"⚠️ Background telemetry failed: {e}")
 
                     # Await with a short timeout to ensure it completes before CLI process terminates
                     try:

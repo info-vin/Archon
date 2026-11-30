@@ -246,9 +246,7 @@ class BaseAgent[DepsT, OutputT](ABC):
 
     async def _run_agent(self, user_prompt: str, deps: DepsT) -> OutputT:
         """Internal method to run the agent with global resilience and token logging."""
-        import os
 
-        import httpx
 
         from src.agents.utils.resilience import get_pydantic_ai_output, run_agent_with_global_resilience
 
@@ -263,23 +261,19 @@ class BaseAgent[DepsT, OutputT](ABC):
             # Phase 5.4.4: Fix Token Logging Gap for all generic agent runs
             try:
                 if result.usage():
-                    server_port = os.getenv("ARCHON_SERVER_PORT", "8181")
-                    async with httpx.AsyncClient() as client:
-                        payload = {
-                            "model": self.model
-                            if isinstance(self.model, str)
-                            else getattr(self.model, "model_name", "unknown"),
-                            "provider": "google",
-                            "input_tokens": result.usage().request_tokens or 0,
-                            "output_tokens": result.usage().response_tokens or 0,
-                            "context_type": f"agent_{self.name.lower()}",
-                        }
-                        server_host = os.getenv("ARCHON_SERVER_HOST") or os.getenv("ARCHON_HOST") or "127.0.0.1"
-                        await client.post(
-                            f"http://{server_host}:{server_port}/internal/stats/token-usage",
-                            json=payload,
-                            timeout=5.0,
-                        )
+                    from .workflow.utils import report_agent_token_usage
+
+                    model_id = (
+                        self.model
+                        if isinstance(self.model, str)
+                        else getattr(self.model, "model_name", "unknown")
+                    )
+                    await report_agent_token_usage(
+                        model=model_id,
+                        input_tokens=result.usage().request_tokens or 0,
+                        output_tokens=result.usage().response_tokens or 0,
+                        context_type=f"agent_{self.name.lower()}",
+                    )
             except Exception as e:
                 self.logger.warning(f"Failed to log token usage: {e}")
 

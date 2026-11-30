@@ -106,11 +106,44 @@ def _build_pruned_history(messages: list[dict[str, Any]], max_messages: int = 6)
     return "\n".join([f"{m['role']}: {m['content']}" for m in pruned])
 
 
+def get_internal_server_url(path: str = "") -> str:
+    """Resolve the Archon Server base URL via ServiceDiscovery SSOT."""
+    normalized_path = f"/{path.lstrip('/')}" if path else ""
+    try:
+        from src.server.config.service_discovery import get_api_url
+
+        return f"{get_api_url().rstrip('/')}{normalized_path}"
+    except ValueError:
+        server_port = os.getenv("ARCHON_SERVER_PORT")
+        server_host = os.getenv("ARCHON_SERVER_HOST") or os.getenv("ARCHON_HOST")
+        if not server_port or not server_host:
+            server_host = server_host or "127.0.0.1"
+            server_port = server_port or "8181"
+        return f"http://{server_host}:{server_port}{normalized_path}"
+
+
+async def report_agent_token_usage(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    context_type: str,
+) -> None:
+    """Report token usage to the Archon Server internal telemetry endpoint."""
+    url = get_internal_server_url("/internal/stats/token-usage")
+    payload = {
+        "model": model,
+        "provider": "google",
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "context_type": context_type,
+    }
+    async with httpx.AsyncClient() as client:
+        await client.post(url, json=payload, timeout=5.0)
+
+
 async def propose_code_fix(file_path: str, new_content: str, summary: str) -> str:
     """Submits a code change proposal to the Archon Server for human approval."""
-    server_port = os.getenv("ARCHON_SERVER_PORT", "8181")
-    server_host = os.getenv("ARCHON_SERVER_HOST") or os.getenv("ARCHON_HOST") or "127.0.0.1"
-    url = f"http://{server_host}:{server_port}/internal/david/propose"
+    url = get_internal_server_url("/internal/david/propose")
     payload = {"file_path": file_path, "new_content": new_content, "summary": summary}
 
     try:
@@ -126,13 +159,11 @@ async def propose_code_fix(file_path: str, new_content: str, summary: str) -> st
 
 async def read_code_file(file_path: str) -> str:
     """Reads the content of a file from the codebase."""
-    server_port = os.getenv("ARCHON_SERVER_PORT", "8181")
-    server_host = os.getenv("ARCHON_SERVER_HOST") or os.getenv("ARCHON_HOST") or "127.0.0.1"
-    url = f"http://{server_host}:{server_port}/internal/david/read?path={file_path}"
+    url = get_internal_server_url("/internal/david/read")
 
     try:
         async with httpx.AsyncClient() as client:
-            response = await client.get(url, timeout=5.0)
+            response = await client.get(url, params={"path": file_path}, timeout=5.0)
             response.raise_for_status()
             return response.text
     except Exception as e:
