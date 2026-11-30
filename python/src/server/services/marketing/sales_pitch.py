@@ -7,7 +7,7 @@ from google import genai
 from google.genai import types
 
 from ...config.model_ssot import SYSTEM_MODELS
-from ...utils.retry_utils import retry_with_backoff
+from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
 from ..log_service import LogService
 from ..prompt_service import prompt_service
 from ..token_usage_service import TokenUsageService
@@ -44,9 +44,7 @@ class SalesPitchGenerator:
         try:
             from ..credential_service import credential_service
 
-            primary_key = await credential_service.get_credential("GEMINI_API_KEY")
-            backup_key = await credential_service.get_credential("GOOGLE_API_KEY")
-            candidate_keys = list(dict.fromkeys(k for k in (primary_key, backup_key) if k))
+            candidate_keys = await get_gemini_api_keys()
             if not candidate_keys:
                 return {"error_code": 401, "message": "GEMINI_API_KEY and GOOGLE_API_KEY missing."}
 
@@ -70,42 +68,22 @@ class SalesPitchGenerator:
                         content_lines.append(f"{label}: {val}")
             user_contents = "\n".join(content_lines)
 
-            response: Any = None
-            last_error: Exception | None = None
-            for idx, api_key in enumerate(candidate_keys):
-                client = genai.Client(api_key=api_key)
-
-                @retry_with_backoff(max_retries=2)
-                async def _call_gemini(active_client: Any = client) -> Any:
-                    return await active_client.aio.models.generate_content(
-                        model=marketing_model,
-                        contents=user_contents,
-                        config=types.GenerateContentConfig(system_instruction=sys_prompt),
-                    )
-
-                try:
-                    response = await _call_gemini()
-                    break
-                except Exception as key_err:
-                    last_error = key_err
-                    if idx < len(candidate_keys) - 1:
-                        logger.warning(f"SalesPitchGenerator: Key #{idx + 1} failed ({key_err}); trying fallback key.")
-                    else:
-                        raise
-
-            if response is None and last_error is not None:
-                raise last_error
+            response = await generate_content_with_fallback(
+                model=marketing_model,
+                contents=user_contents,
+                config=types.GenerateContentConfig(system_instruction=sys_prompt),
+                candidate_keys=candidate_keys,
+                max_retries=2,
+                client_cls=genai.Client,
+                context_label="SalesPitchGenerator",
+            )
 
             # Token Logging
             try:
-                from ..agent_registry import get_agent_uuid
-
-                agent_uuid = get_agent_uuid("market-bot")
                 asyncio.create_task(
                     TokenUsageService.log_usage(
                         request_id=f"pitch-{uuid.uuid4().hex[:8]}",
-                        user_id=agent_uuid,
-                        model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                        model=marketing_model,
                         provider="google",
                         input_tokens=getattr(response.usage_metadata, "prompt_token_count", 0) or 0,
                         output_tokens=getattr(response.usage_metadata, "candidates_token_count", 0) or 0,

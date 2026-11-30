@@ -53,9 +53,11 @@ def build_lead_card_payload(lead: dict[str, Any], chat_id: str) -> dict[str, Any
         f"軌道：{track} | 地點：{location}",
         f"薪資：{salary} | 窗口：{contact_name}",
     ]
+
+    row_links: list[dict[str, str]] = []
     if job_url:
-        lines.append(f"104：{job_url}")
-    lines.append(f"決策者搜尋：{xray_url}")
+        row_links.append({"text": "🔗 104 職缺", "url": job_url})
+    row_links.append({"text": "🔍 找決策者", "url": xray_url})
 
     row_generate: list[dict[str, str]] = []
     if track in ("david", "both"):
@@ -73,7 +75,7 @@ def build_lead_card_payload(lead: dict[str, Any], chat_id: str) -> dict[str, Any
         "chat_id": str(chat_id),
         "text": "\n".join(lines),
         "disable_web_page_preview": True,
-        "reply_markup": {"inline_keyboard": [row_generate, row_status]},
+        "reply_markup": {"inline_keyboard": [row_generate, row_links, row_status]},
     }
 
 
@@ -146,7 +148,7 @@ async def handle_lead_callback_query(
         await asyncio.to_thread(_update_lead_fields, sb, lead_id, {"pitch_content": content}, "Save lead pitch_content")
         xray_url = str(pitch_res.get("linkedin_xray_url") or build_linkedin_xray_url(company))
         header = "📝 David As-To-Be" if track == "david" else "💼 Alice 顧問結論"
-        reply_text = f"{header}｜{company}\n\n{content[:3200]}\n\n決策者搜尋：{xray_url}"
+        reply_text = f"{header}｜{company}\n\n{content[:3200]}"
         if callback_id:
             await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"已生成 {header}"}, config)
         await post_api_fn(
@@ -157,10 +159,11 @@ async def handle_lead_callback_query(
                 "disable_web_page_preview": True,
                 "reply_markup": {
                     "inline_keyboard": [
+                        [{"text": "🔍 找決策者", "url": xray_url}],
                         [
                             {"text": "✅ 已聯絡", "callback_data": f"{TelegramLeadAction.MARK_CONTACTED.value}:{lead_id}"},
                             {"text": "🗑️ 略過封存", "callback_data": f"{TelegramLeadAction.SKIP_ARCHIVE.value}:{lead_id}"},
-                        ]
+                        ],
                     ]
                 },
             },

@@ -72,52 +72,45 @@ class ReportEnrichmentService:
 
         from google import genai
 
-        from src.server.services.credential_service import credential_service
+        from src.server.services.llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
         from src.server.services.prompt_service import prompt_service
         from src.server.services.token_usage_service import TokenUsageService
 
         instruction = prompt_service.get_prompt(prompt_key, default_prompt)
         full_prompt = f"{instruction}\n\n---\n{source_text[:4000]}"
 
-        primary_key = await credential_service.get_credential("GEMINI_API_KEY")
-        backup_key = await credential_service.get_credential("GOOGLE_API_KEY")
-        keys_to_try = [k for k in [primary_key, backup_key] if k]
-        # Deduplicate while preserving order
-        unique_keys = list(dict.fromkeys(keys_to_try))
+        unique_keys = await get_gemini_api_keys()
         from ..config.model_ssot import get_model_path
 
         supervisor_model = get_model_path("SUPERVISOR_MODEL").split("/")[-1]
         pro_model = get_model_path("DEFAULT_PRO").split("/")[-1]
         lite_model = get_model_path("DEFAULT_TEXT").split("/")[-1]
-        models_to_try = list(
-            dict.fromkeys(
-                [
-                    supervisor_model,
-                    pro_model,
-                    lite_model,
-                ]
-            )
-        )
+        models_to_try = list(dict.fromkeys([supervisor_model, pro_model, lite_model]))
 
         for model_name in models_to_try:
-            for api_key in unique_keys:
-                try:
-                    client = genai.Client(api_key=api_key)
-                    resp = await client.aio.models.generate_content(model=model_name, contents=full_prompt)
-                    if resp.text and resp.text.strip():
-                        usage = getattr(resp, "usage_metadata", None)
-                        if usage:
-                            await TokenUsageService.log_usage(
-                                request_id=f"voice-script-{uuid.uuid4().hex[:8]}",
-                                model=model_name,
-                                provider="google",
-                                input_tokens=int(usage.prompt_token_count or 0),
-                                output_tokens=int(usage.candidates_token_count or 0),
-                                context_type="Voice_Brief_Script",
-                            )
-                        return re.sub(r"[*_`#\[\]]", "", resp.text).strip()
-                except Exception as e:
-                    logger.warning(f"ReportEnrichmentService: Script LLM fallback ({model_name}): {e}")
+            try:
+                resp = await generate_content_with_fallback(
+                    model=model_name,
+                    contents=full_prompt,
+                    candidate_keys=unique_keys,
+                    max_retries=0,
+                    client_cls=genai.Client,
+                    context_label="ReportEnrichmentService",
+                )
+                if resp.text and resp.text.strip():
+                    usage = getattr(resp, "usage_metadata", None)
+                    if usage:
+                        await TokenUsageService.log_usage(
+                            request_id=f"voice-script-{uuid.uuid4().hex[:8]}",
+                            model=model_name,
+                            provider="google",
+                            input_tokens=int(usage.prompt_token_count or 0),
+                            output_tokens=int(usage.candidates_token_count or 0),
+                            context_type="Voice_Brief_Script",
+                        )
+                    return re.sub(r"[*_`#\[\]]", "", resp.text).strip()
+            except Exception as e:
+                logger.warning(f"ReportEnrichmentService: Script LLM fallback ({model_name}): {e}")
 
         if "EN" in prompt_key:
             return (

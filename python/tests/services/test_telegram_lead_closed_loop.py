@@ -86,11 +86,16 @@ def test_build_lead_card_payload_tracks_and_64byte_limit() -> None:
     }
 
     both_payload = build_lead_card_payload({**base, "track": "both"}, "10001")
-    both_buttons = [btn["callback_data"] for row in both_payload["reply_markup"]["inline_keyboard"] for btn in row]
+    assert "http" not in both_payload["text"]
+    all_buttons = [btn for row in both_payload["reply_markup"]["inline_keyboard"] for btn in row]
+    both_buttons = [btn["callback_data"] for btn in all_buttons if "callback_data" in btn]
+    url_buttons = [btn["url"] for btn in all_buttons if "url" in btn]
     assert f"ld_d:{lead_id}" in both_buttons
     assert f"ld_a:{lead_id}" in both_buttons
     assert f"ld_s:{lead_id}" in both_buttons
     assert f"ld_x:{lead_id}" in both_buttons
+    assert "https://www.104.com.tw/job/96sd8" in url_buttons
+    assert any("tw.linkedin.com" in u for u in url_buttons)
     assert all(len(cb.encode("utf-8")) <= 64 for cb in both_buttons)
     assert all(is_lead_callback(cb) for cb in both_buttons)
 
@@ -247,3 +252,22 @@ async def test_lead_callback_skip_archives_and_missing_returns_not_found() -> No
         {"status": "archived", "auto_archived_reason": "telegram_skipped"}
     )
     assert res_missing["status"] == "not_found"
+
+
+def test_prompt_service_refreshes_stale_cache_after_ttl() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.server.services.prompt_service import _PROMPT_CACHE_TTL_SECONDS, PromptService
+
+    PromptService._reset_for_testing()
+    sb = MagicMock()
+    sb.table.return_value.select.return_value.eq.return_value.execute.return_value = MagicMock(
+        data=[{"prompt": "NEW DB PROMPT"}]
+    )
+    svc = PromptService(sb)
+    svc._prompts["SALES_PITCH"] = "OLD CACHED PROMPT"
+    svc._prompt_cached_at["SALES_PITCH"] = datetime.now(UTC) - timedelta(seconds=_PROMPT_CACHE_TTL_SECONDS + 5)
+
+    assert svc.get_prompt("SALES_PITCH") == "NEW DB PROMPT"
+    PromptService._reset_for_testing()
+

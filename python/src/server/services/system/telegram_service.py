@@ -1,4 +1,8 @@
+import asyncio
+import base64
+import json
 import re
+from enum import StrEnum
 from typing import Any
 
 import httpx
@@ -9,6 +13,13 @@ from src.server.services.settings_service import SettingsService
 from src.server.utils import get_supabase_client
 
 logger = get_logger(__name__)
+
+
+class TelegramProxyMethod(StrEnum):
+    SEND_MESSAGE = "sendMessage"
+    ANSWER_CALLBACK_QUERY = "answerCallbackQuery"
+    GET_UPDATES = "getUpdates"
+
 
 class TelegramService:
     def __init__(self) -> None:
@@ -28,22 +39,16 @@ class TelegramService:
 
     async def _log_to_db(self, level: str, message: str, details: dict[str, Any] | None = None) -> None:
         """Inserts one archon_logs row. A failed insert is logged and does not propagate."""
-        import asyncio
 
         def _insert_log() -> None:
             try:
                 from src.server.repositories.base_repository import BaseRepository
+
                 sb = get_supabase_client()
-                row: dict[str, Any] = {
-                    "source": "system-telegram",
-                    "level": level,
-                    "message": message[:500],
-                }
+                row: dict[str, Any] = {"source": "system-telegram", "level": level, "message": message[:500]}
                 if details is not None:
                     row["details"] = details
-                BaseRepository(sb).execute_query(
-                    sb.table("archon_logs").insert(row), "Failed to write to archon_logs"
-                )
+                BaseRepository(sb).execute_query(sb.table("archon_logs").insert(row), "Failed to write to archon_logs")
             except Exception as ex:
                 logger.error(f"TelegramService: Failed to write to archon_logs: {repr(ex)}")
 
@@ -75,51 +80,43 @@ class TelegramService:
         )
 
     async def _get_config_async(self) -> NotificationConfig:
-        import asyncio
-
-        from src.server.utils import get_supabase_client
-
         def _fetch_db_sync() -> dict[str, str]:
-            supabase = get_supabase_client()
-            settings_service = SettingsService(supabase)
-            return settings_service.get_all_settings()
+            return SettingsService(get_supabase_client()).get_all_settings()
 
         max_retries = 3
         for attempt in range(max_retries):
             try:
-                # Execute sync DB fetch in a separate thread to prevent event loop starvation
                 raw_settings = await asyncio.to_thread(_fetch_db_sync)
                 return NotificationConfig.model_validate(raw_settings)
             except Exception as e:
                 logger.warning(f"TelegramService: Failed to fetch settings from DB (Attempt {attempt + 1}/{max_retries}): {repr(e)}")
                 if attempt < max_retries - 1:
-                    await asyncio.sleep(2) # 合法  # 合法
+                    await asyncio.sleep(2)  # 合法
 
         await self._log_to_db("ERROR", "TelegramService: Failed to fetch TELEGRAM_TOKEN from Database after 3 retries (Timeout or network drop).")
         return NotificationConfig()
 
+    async def get_config(self) -> NotificationConfig:
+        """Public alias to load NotificationConfig via SSOT SettingsService."""
+        return await self._get_config_async()
 
     async def _queue_failed_message(self, text: str) -> None:
-        import asyncio
         def _insert_task() -> None:
             try:
                 from src.server.repositories.base_repository import BaseRepository
+
                 sb = get_supabase_client()
                 repo = BaseRepository(sb)
-
-                # Fetch any project ID
                 success, p_res = repo.execute_query(sb.table("archon_projects").select("id").limit(1), "Fetch project")
                 if not success or not p_res.get("data"):
                     logger.error("TelegramService: No project found to attach pending task.")
                     return
                 project_id = p_res["data"][0]["id"]
-
-                import json
                 query = sb.table("archon_tasks").insert({
                     "title": "[System] Pending Telegram Alert",
                     "description": json.dumps({"text": text, "parse_mode": getattr(self, "_current_parse_mode", "Markdown")}),
                     "status": "todo",
-                    "project_id": project_id
+                    "project_id": project_id,
                 })
                 repo.execute_query(query, "Failed to write to archon_tasks")
                 logger.info("📦 TelegramService: Successfully persisted failed message to archon_tasks.")
@@ -130,11 +127,7 @@ class TelegramService:
 
     @staticmethod
     def split_message_chunks(text: str, max_chunk_size: int = 3800) -> list[str]:
-        """Splits long text into multiple chunks at line/paragraph boundaries safely.
-
-        Ensures each chunk does not exceed max_chunk_size (default 3800, well within
-        Telegram's 4096 limit). Appends pagination markers if split into multiple parts.
-        """
+        """Splits long text into chunks safely within Telegram's 4096-char limit."""
         if not text:
             return []
         if len(text) <= max_chunk_size:
@@ -142,17 +135,10 @@ class TelegramService:
 
         chunks: list[str] = []
         remaining = text
-
         while remaining:
             if len(remaining) <= max_chunk_size:
                 chunks.append(remaining)
                 break
-
-            # Find best split point within max_chunk_size:
-            # 1. Double newline (paragraph boundary)
-            # 2. Single newline (line boundary)
-            # 3. Space (word boundary)
-            # 4. Hard cut as last resort
             split_idx = remaining.rfind("\n\n", 0, max_chunk_size)
             if split_idx == -1 or split_idx < max_chunk_size // 3:
                 split_idx = remaining.rfind("\n", 0, max_chunk_size)
@@ -160,13 +146,11 @@ class TelegramService:
                 split_idx = remaining.rfind(" ", 0, max_chunk_size)
             if split_idx == -1 or split_idx < max_chunk_size // 3:
                 split_idx = max_chunk_size
-
             chunk = remaining[:split_idx].strip()
             if chunk:
                 chunks.append(chunk)
             remaining = remaining[split_idx:].lstrip()
 
-        # Add pagination header if multiple chunks
         total = len(chunks)
         if total > 1:
             return [f"📄 [{i + 1}/{total}]\n{chunk}" for i, chunk in enumerate(chunks)]
@@ -182,8 +166,6 @@ class TelegramService:
         record_delivery: bool = False,
     ) -> bool:
         """Sends a single chunk payload with retries and failure persistence."""
-        import asyncio
-
         max_retries = config.telegram_retries
         for attempt in range(max_retries):
             try:
@@ -194,9 +176,7 @@ class TelegramService:
                     await self._log_delivery_success(response, record_delivery)
                     return True
             except httpx.RequestError as e:
-                err_msg = (
-                    f"TelegramService: Network error sending message (Attempt {attempt + 1}/{max_retries}): {repr(e)}"
-                )
+                err_msg = f"TelegramService: Network error sending message (Attempt {attempt + 1}/{max_retries}): {repr(e)}"
                 logger.error(f"❌ {err_msg}")
                 if attempt < max_retries - 1:
                     await asyncio.sleep(2)  # 合法
@@ -206,7 +186,6 @@ class TelegramService:
                         await self._queue_failed_message(original_chunk)
             except httpx.HTTPStatusError as e:
                 err_msg = f"TelegramService: HTTP error sending message: {repr(e)} - Response: {e.response.text}"
-                # Fallback: If Telegram rejects due to markdown entity parsing, retry as plain text (no parse_mode)
                 if e.response.status_code == 400 and payload.get("parse_mode"):
                     logger.warning("⚠️ TelegramService: 400 parse entity error detected, falling back to plain text payload.")
                     plain_payload = {k: v for k, v in payload.items() if k != "parse_mode"}
@@ -214,7 +193,6 @@ class TelegramService:
                         async with httpx.AsyncClient(timeout=config.telegram_timeout) as client:
                             resp_fallback = await client.post(api_url, json=plain_payload)
                             resp_fallback.raise_for_status()
-                            logger.info("✅ TelegramService: Fallback plain text chunk sent successfully.")
                             await self._log_to_db("WARNING", f"TelegramService: 400 markdown parse error recovered via plain text fallback. ({e.response.text[:100]})")
                             await self._log_delivery_success(resp_fallback, record_delivery)
                             return True
@@ -238,8 +216,48 @@ class TelegramService:
                 logger.error(f"❌ {err_msg}")
                 await self._log_to_db("ERROR", err_msg)
                 return False
-
         return False
+
+    async def post_api(
+        self,
+        method: str,
+        payload: dict[str, Any],
+        config: NotificationConfig | None = None,
+        http_client_cls: Any = None,
+    ) -> dict[str, Any]:
+        """Single outbound Bot API transport (Vercel Proxy first, direct API fallback)."""
+        cfg = config or await self._get_config_async()
+        if not cfg.telegram_token:
+            return {"ok": False, "error": "Missing TELEGRAM_TOKEN"}
+
+        client_cls = http_client_cls or httpx.AsyncClient
+        if method in TelegramProxyMethod._value2member_map_ and cfg.telegram_proxy_url:
+            proxy_payload = {"bot_token": cfg.telegram_token, "method": method, **payload}
+            try:
+                async with client_cls(timeout=cfg.telegram_timeout) as client:
+                    resp = await client.post(cfg.telegram_proxy_url, json=proxy_payload)
+                    try:
+                        data = resp.json()
+                    except ValueError:
+                        data = {}
+                    status_code = getattr(resp, "status_code", 200)
+                    if isinstance(status_code, int) and status_code >= 400:
+                        logger.warning(f"TelegramService: Telegram returned HTTP {status_code} via proxy for '{method}': {data}")
+                        return data if isinstance(data, dict) else {"ok": False, "status_code": status_code}
+                    return data if isinstance(data, dict) else {"ok": True}
+            except httpx.RequestError as proxy_err:
+                logger.warning(f"TelegramService: Proxy '{method}' unreachable ({proxy_err}), falling back to direct API...")
+
+        url = f"{cfg.telegram_api_base_url.rstrip('/')}/bot{cfg.telegram_token}/{method}"
+        try:
+            async with client_cls(timeout=cfg.telegram_timeout) as client:
+                resp = await client.post(url, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+                return data if isinstance(data, dict) else {"ok": True}
+        except Exception as e:
+            logger.error(f"TelegramService: API call '{method}' failed: {e}")
+            return {"ok": False, "error": str(e)}
 
     async def send_message(
         self,
@@ -250,33 +268,21 @@ class TelegramService:
         record_delivery: bool = False,
     ) -> bool:
         """Sends a message via Telegram Bot API with safe chunking and rate spacing."""
-        import asyncio
-
         self._current_parse_mode = parse_mode
         config = await self._get_config_async()
-        bot_token = config.telegram_token
-        chat_id = config.telegram_chat_id
-
+        bot_token, chat_id = config.telegram_token, config.telegram_chat_id
         if not bot_token or not chat_id:
             msg = "TelegramService: TELEGRAM_TOKEN or TELEGRAM_TO not configured. Skipping alert."
             logger.warning(msg)
             await self._log_to_db("ERROR", msg)
             return False
 
-        proxy_url = config.telegram_proxy_url
-        if proxy_url:
-            api_url = proxy_url
-            base_payload = {
-                "bot_token": bot_token,
-                "chat_id": chat_id,
-                "parse_mode": parse_mode,
-            }
+        if config.telegram_proxy_url:
+            api_url = config.telegram_proxy_url
+            base_payload = {"bot_token": bot_token, "chat_id": chat_id, "parse_mode": parse_mode}
         else:
             api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-            base_payload = {
-                "chat_id": chat_id,
-                "parse_mode": parse_mode,
-            }
+            base_payload = {"chat_id": chat_id, "parse_mode": parse_mode}
 
         chunks = self.split_message_chunks(text)
         if not chunks:
@@ -284,10 +290,9 @@ class TelegramService:
 
         overall_success = True
         for i, chunk in enumerate(chunks):
-            payload = {**base_payload, "text": chunk}
             chunk_success = await self._send_single_payload(
                 api_url=api_url,
-                payload=payload,
+                payload={**base_payload, "text": chunk},
                 config=config,
                 original_chunk=chunk,
                 is_retry=is_retry,
@@ -297,11 +302,8 @@ class TelegramService:
                 overall_success = False
                 logger.error(f"❌ TelegramService: Failed sending chunk {i + 1}/{len(chunks)}. Aborting further chunks.")
                 break
-
-            # Rate-limiting defense: 0.5s pause between chunks to stay within Telegram limits
             if i < len(chunks) - 1:
                 await asyncio.sleep(0.5)  # 合法
-
         return overall_success
 
     async def send_voice(
@@ -311,20 +313,61 @@ class TelegramService:
         filename: str = "briefing.wav",
         parse_mode: str = "Markdown",
     ) -> bool:
-        """Sends a native Telegram voice bubble (sendVoice) with automatic direct & proxy fallback."""
-        from .telegram_voice import dispatch_voice_message
-
+        """Sends a native Telegram voice bubble (sendVoice) with proxy-first and direct fallback."""
         config = await self._get_config_async()
-        return await dispatch_voice_message(
-            voice_bytes=voice_bytes,
-            caption=caption,
-            filename=filename,
-            parse_mode=parse_mode,
-            config=config,
-            log_to_db=self._log_to_db,
-            send_text_fallback=lambda txt, pm: self.send_message(txt, parse_mode=pm),
-        )
+        bot_token, chat_id = config.telegram_token, config.telegram_chat_id
+        if not bot_token or not chat_id:
+            msg = "TelegramService: TELEGRAM_TOKEN or TELEGRAM_TO not configured. Skipping voice dispatch."
+            logger.warning(msg)
+            await self._log_to_db("ERROR", msg)
+            return False
+
+        direct_url = f"https://api.telegram.org/bot{bot_token}/sendVoice"
+        proxy_url = config.telegram_proxy_url
+        for attempt in range(config.telegram_retries):
+            try:
+                async with httpx.AsyncClient(timeout=config.telegram_timeout) as client:
+                    if proxy_url:
+                        try:
+                            proxy_payload: dict[str, str] = {
+                                "bot_token": bot_token,
+                                "chat_id": str(chat_id),
+                                "voice_base64": base64.b64encode(voice_bytes).decode("ascii"),
+                                "filename": filename,
+                            }
+                            if caption:
+                                proxy_payload["caption"] = caption[:1024]
+                            if parse_mode:
+                                proxy_payload["parse_mode"] = parse_mode
+                            p_resp = await client.post(proxy_url, json=proxy_payload)
+                            if p_resp.status_code == 400 and parse_mode:
+                                proxy_payload.pop("parse_mode", None)
+                                p_resp = await client.post(proxy_url, json=proxy_payload)
+                            p_resp.raise_for_status()
+                            return True
+                        except (httpx.RequestError, httpx.HTTPStatusError) as proxy_err:
+                            logger.warning(f"TelegramService: Proxy sendVoice failed ({proxy_err}), falling back to Direct...")
+
+                    form_data: dict[str, str] = {"chat_id": str(chat_id)}
+                    if caption:
+                        form_data["caption"] = caption[:1024]
+                        if parse_mode:
+                            form_data["parse_mode"] = parse_mode
+                    resp = await client.post(direct_url, data=form_data, files={"voice": (filename, voice_bytes, "audio/wav")})
+                    if resp.status_code == 400 and parse_mode:
+                        form_data.pop("parse_mode", None)
+                        resp = await client.post(direct_url, data=form_data, files={"voice": (filename, voice_bytes, "audio/wav")})
+                    resp.raise_for_status()
+                    return True
+            except Exception as e:
+                logger.warning(f"TelegramService: Failed to send voice bubble (Attempt {attempt + 1}/{config.telegram_retries}): {repr(e)}")
+                if attempt < config.telegram_retries - 1:
+                    await asyncio.sleep(2)  # 合法
+
+        await self._log_to_db("ERROR", "TelegramService: Exhausted retries for send_voice.")
+        if caption:
+            await self.send_message(caption, parse_mode=parse_mode)
+        return False
 
 
 telegram_service = TelegramService()
-

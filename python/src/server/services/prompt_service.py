@@ -37,11 +37,15 @@ class PromptUpdateDTO(TypedDict):
     error: NotRequired[str]
 
 
+_PROMPT_CACHE_TTL_SECONDS = 300
+
+
 class PromptService(BaseRepository):
     """Service for managing AI agent prompts."""
 
     _instance = None
     _prompts: dict[str, str] = {}
+    _prompt_cached_at: dict[str, datetime] = {}
     _last_loaded: datetime | None = None
 
     def __init__(self, supabase_client: Client | None = None) -> None:
@@ -51,12 +55,14 @@ class PromptService(BaseRepository):
     def _reset_for_testing(cls) -> None:
         """Internal helper to reset singleton state between tests."""
         cls._prompts = {}
+        cls._prompt_cached_at = {}
         cls._last_loaded = None
         cls._instance = None
 
     async def load_prompts(self) -> None:
         """Mock-compatible method for tests to simulate loading and sync."""
         success, res = await self.list_prompts()
+        now = datetime.now(UTC)
         db_prompts: dict[str, str] = {}
         if success:
             for p in res.get("prompts", []):
@@ -66,6 +72,7 @@ class PromptService(BaseRepository):
                     prompt_name = p.get("prompt_name", "")
                     db_prompts[prompt_name] = text
                     self._prompts[prompt_name] = text
+                    self._prompt_cached_at[prompt_name] = now
 
         # Auto-upsert missing Baseline Prompts to Supabase
         upsert_batch: list[dict[str, str]] = []
@@ -73,6 +80,7 @@ class PromptService(BaseRepository):
             if name not in db_prompts:
                 upsert_batch.append({"prompt_name": name, "prompt": content})
                 self._prompts[name] = content  # Ensure cache is fully populated with Baseline
+                self._prompt_cached_at[name] = now
 
         if upsert_batch:
             success, _ = self.execute_query(
@@ -98,13 +106,16 @@ class PromptService(BaseRepository):
         return False, cast(PromptListDTO, result)
 
     def get_prompt(self, name: str, default: str | None = None) -> str:
-        """Get a prompt by name (cached or direct)."""
+        """Get a prompt by name with 5-minute TTL cache refresh from Supabase."""
+        now = datetime.now(UTC)
         try:
-            # First try cache (which is now fully populated at startup)
-            if name in self._prompts:
+            cached_at = self._prompt_cached_at.get(name)
+            if name in self._prompts and (
+                cached_at is None or (now - cached_at).total_seconds() < _PROMPT_CACHE_TTL_SECONDS
+            ):
                 return self._prompts[name]
 
-            # Fallback to direct DB call in case it was added after startup
+            # Fallback / TTL refresh from direct DB call
             success, res = self.execute_query(
                 self.supabase_client.table("archon_prompts").select("prompt").eq("prompt_name", name),
                 "Fetch prompt fallback",
@@ -117,15 +128,18 @@ class PromptService(BaseRepository):
                 if isinstance(item, dict):
                     text = item.get("prompt")
                     if text:
-                        self._prompts[name] = str(text)  # Cache it to prevent future misses
+                        self._prompts[name] = str(text)
+                        self._prompt_cached_at[name] = now
                         return str(text)
         except Exception:
-            pass
+            if name in self._prompts:
+                return self._prompts[name]
 
         # SSOT Fallback (Prevent cache defeat)
         if name in ALL_PROMPTS:
             fallback = ALL_PROMPTS[name]
-            self._prompts[name] = fallback  # Prevent future misses
+            self._prompts[name] = fallback
+            self._prompt_cached_at[name] = now
             return fallback
 
         # Silent Degradation Defense: Log if missing completely
@@ -154,6 +168,7 @@ class PromptService(BaseRepository):
 
         if success:
             self._prompts[prompt_name] = content  # Sync cache
+            self._prompt_cached_at[prompt_name] = datetime.now(UTC)
 
         return success, cast(PromptUpdateDTO, result)
 

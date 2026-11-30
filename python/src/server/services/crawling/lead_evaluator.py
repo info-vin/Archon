@@ -9,7 +9,6 @@ from pydantic import BaseModel, Field
 
 from ...config.logfire_config import get_logger
 from ...config.model_ssot import SYSTEM_MODELS
-from ...utils.retry_utils import retry_with_backoff
 from .clients.job104_client import JobData
 
 logger = get_logger(__name__)
@@ -117,13 +116,11 @@ class LeadEvaluator:
 
             from google import genai
 
-            from ...services.credential_service import credential_service
+            from ...services.llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
             from ...services.prompt_service import prompt_service
             from ...services.token_usage_service import TokenUsageService
 
-            primary_key = await credential_service.get_credential("GEMINI_API_KEY")
-            backup_key = await credential_service.get_credential("GOOGLE_API_KEY")
-            candidate_keys = list(dict.fromkeys(k for k in (primary_key, backup_key) if k))
+            candidate_keys = await get_gemini_api_keys()
             if not candidate_keys:
                 logger.error("GEMINI_API_KEY and GOOGLE_API_KEY missing.")
                 return None
@@ -131,32 +128,17 @@ class LeadEvaluator:
             prompt_template = prompt_service.get_prompt(prompt_name)
             prompt = prompt_template.format(**format_kwargs)
 
-            response: Any = None
-            last_error: Exception | None = None
-            for idx, api_key in enumerate(candidate_keys):
-                client = genai.Client(api_key=api_key)
-
-                @retry_with_backoff(max_retries=max_retries, initial_delay=initial_delay)
-                async def _call_llm(active_client: Any = client) -> Any:
-                    return await active_client.aio.models.generate_content(
-                        model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                        contents=prompt,
-                    )
-
-                try:
-                    async with self.rate_limiter.semaphore:
-                        await self.rate_limiter.acquire(estimated_tokens=estimated_tokens)
-                        response = await _call_llm()
-                    break
-                except Exception as key_err:
-                    last_error = key_err
-                    if idx < len(candidate_keys) - 1:
-                        logger.warning(f"LeadEvaluator: Key #{idx + 1} failed for {prompt_name} ({key_err}); trying fallback.")
-                    else:
-                        raise
-
-            if response is None and last_error is not None:
-                raise last_error
+            async with self.rate_limiter.semaphore:
+                await self.rate_limiter.acquire(estimated_tokens=estimated_tokens)
+                response = await generate_content_with_fallback(
+                    model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                    contents=prompt,
+                    candidate_keys=candidate_keys,
+                    max_retries=max_retries,
+                    initial_delay=initial_delay,
+                    client_cls=genai.Client,
+                    context_label=f"LeadEvaluator({prompt_name})",
+                )
 
             if response and hasattr(response, 'usage_metadata') and response.usage_metadata:
                 try:
