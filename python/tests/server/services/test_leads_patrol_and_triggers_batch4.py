@@ -239,8 +239,8 @@ class TestInternalAndAdminApiRoutes:
         assert res_all.status_code == 200
         assert res_all.json()["jobs"] >= 10
 
-        monkeypatch.setattr("src.server.api_routes.internal_api.credential_service.get_credential", AsyncMock(return_value="val"))
-        assert client.get("/internal/credentials/mcp").status_code == 200
+        with patch("src.server.services.credential_service.CredentialService.get_credential", AsyncMock(return_value="val")):
+            assert client.get("/internal/credentials/mcp").status_code == 200
 
         monkeypatch.setattr("src.server.api_routes.internal_api.is_internal_request", lambda _req: False)
         assert client.post("/internal/cron/trigger").status_code == 403
