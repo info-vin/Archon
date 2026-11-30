@@ -245,7 +245,7 @@ class CrawlerJobConfig(BaseModel):
     david_allowed_regions: str = Field(default="台北市,臺北市", alias="DAVID_ALLOWED_REGIONS")
     david_excluded_regions: str = Field(default="內湖", alias="DAVID_EXCLUDED_REGIONS")
     dual_track_remote_keywords: str = Field(default="遠端,remote,wfh,居家辦公,在家工作", alias="DUAL_TRACK_REMOTE_KEYWORDS")
-    dual_track_exclude_title_keywords: str = Field(default="實習,工讀,兼職,intern", alias="DUAL_TRACK_EXCLUDE_TITLE_KEYWORDS")
+    dual_track_exclude_title_keywords: str = Field(default="實習,工讀,兼職,intern,儲備人才", alias="DUAL_TRACK_EXCLUDE_TITLE_KEYWORDS")
     dual_track_exclude_salary_keywords: str = Field(default="時薪", alias="DUAL_TRACK_EXCLUDE_SALARY_KEYWORDS")
     lead_followup_days: int = Field(default=3, alias="LEAD_FOLLOWUP_DAYS")
     linkedin_xray_roles: str = Field(

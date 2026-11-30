@@ -2,9 +2,6 @@ import logging
 
 from pydantic import BaseModel, Field
 
-from src.server.services.crawling.crawling_service import CrawlingService
-from src.server.services.job_board_service import JobBoardService
-
 logger = logging.getLogger(__name__)
 
 
@@ -22,7 +19,8 @@ class SearchJobMarketTool(BaseModel):
     async def execute(self) -> str:
         """Executes the job search."""
         try:
-            # Call the service
+            from src.server.services.job_board_service import JobBoardService
+
             jobs = await JobBoardService().search_jobs(keyword=self.keyword, limit=self.limit)
 
             if not jobs:
@@ -57,6 +55,8 @@ class PerformWebCrawlTool(BaseModel):
     async def execute(self) -> str:
         """Trigger a deep background web crawl."""
         try:
+            from src.server.services.crawling.crawling_service import CrawlingService
+
             logger.info(f"🕷️ MCP Tool: Starting crawl for {self.url}")
             crawler = CrawlingService()
             # Note: We use admin role as default for system-triggered crawls

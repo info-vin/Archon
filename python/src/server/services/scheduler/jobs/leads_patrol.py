@@ -189,7 +189,7 @@ async def run_market_report() -> bool:
                     f"{outreach_section}\n\n"
                     f"💡 **建議業務行動**：請直接複製上述破冰信草稿聯繫刊登窗口，或透過專業社群進行高精準痛點破冰！"
                 )
-                await telegram_service.send_message(telegram_report)
+                await telegram_service.send_message(telegram_report, parse_mode="")
                 logger.info("✅ Clockwork: Dispatched qualified leads battlecard to Telegram.")
                 from src.server.services.system.telegram_bot_gateway import telegram_bot_gateway
 

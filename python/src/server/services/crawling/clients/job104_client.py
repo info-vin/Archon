@@ -232,7 +232,7 @@ class Job104Crawler:
             try:
                 warmup_res = None
                 try:
-                    warmup_res = session.get(f"https://www.104.com.tw/jobs/search/?keyword={keyword}") # 合法
+                    warmup_res = session.get(f"https://www.104.com.tw/jobs/search/?keyword={quote(keyword)}")  # 合法
                     if warmup_res.status_code == 403:
                         logger.warning("403 Detected during warm-up. WAF might be blocking curl_cffi.")
                         import time
