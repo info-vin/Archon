@@ -81,22 +81,21 @@ from .api_routes.changes_api import router as changes_router  # NEW IMPORT
 from .api_routes.ethics_api import router as ethics_router  # NEW IMPORT
 from .api_routes.extraction_api import router as extraction_router  # NEW IMPORT (GAP-018)
 from .api_routes.game_api import router as game_router
+from .api_routes.internal_api import internal_llm_router
 from .api_routes.internal_api import router as internal_router
-from .api_routes.internal_llm_api import router as internal_llm_router  # NEW IMPORT
-from .api_routes.knowledge_api import router as knowledge_router
-from .api_routes.log_api import router as log_router
+from .api_routes.knowledge import rag_router
+from .api_routes.knowledge import router as knowledge_router
 from .api_routes.marketing_api import router as marketing_router  # NEW IMPORT
 from .api_routes.mcp_api import router as mcp_api_router  # NEW IMPORT
 from .api_routes.migration_api import router as migration_router
 from .api_routes.ollama import router as ollama_router
 from .api_routes.progress_api import router as progress_router
-from .api_routes.projects_api import router as projects_router
+from .api_routes.projects import router as projects_router
 from .api_routes.prompts_api import router as prompts_router  # MISSING
 from .api_routes.providers_api import router as providers_router
-from .api_routes.rag_api import router as rag_router  # NEW IMPORT
 from .api_routes.settings_api import router as settings_router
-from .api_routes.sse_api import router as sse_router  # NEW IMPORT
 from .api_routes.stats_api import router as stats_router
+from .api_routes.system_api import log_router, sse_router
 from .api_routes.system_api import router as system_router  # NEW IMPORT
 from .api_routes.telegram_webhook_api import router as telegram_webhook_router
 from .api_routes.test_api import router as test_api_router  # NEW IMPORT

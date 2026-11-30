@@ -1,12 +1,16 @@
-from typing import Any
+from typing import Any, cast
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from src.server.models.auth_models import UserProfileDTO
+from src.server.services.log_service import LogDataDTO, log_service
+from src.server.utils.sse_manager import sse_manager
 
 from ..auth.dependencies import get_current_user, requires_permission
 from ..auth.permissions import MCP_MANAGE, TASK_READ_TEAM
+from ..schemas.agent_outputs import LogEntry, RecordGeminiLogResponse, SystemAlert
 from ..services.health_service import HealthService, HealthStatusResult
 from ..services.scout_ingestion_service import ScoutIngestionResultDTO
 from ..services.system_service import ConnectivityLogDTO, SystemSettingDTO
@@ -215,3 +219,41 @@ async def get_fallback_status() -> FallbackStatusDTO:
         active_tier=active_tier,
         internet_connected=internet_connected
     )
+
+
+sse_router = APIRouter(prefix="/api/sse", tags=["sse"])
+log_router = APIRouter(prefix="/api/logs", tags=["logs"])
+
+
+@sse_router.get("/tasks")
+async def task_stream() -> Any:
+    """SSE stream for task status updates."""
+    subscriber_id, queue = await sse_manager.subscribe()
+    return StreamingResponse(
+        sse_manager.event_generator(subscriber_id, queue),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@log_router.post("/record-gemini-log", status_code=status.HTTP_201_CREATED, response_model=RecordGeminiLogResponse)
+async def record_gemini_log(
+    log_data: dict[str, Any], current_user: UserProfileDTO = Depends(get_current_user)
+) -> RecordGeminiLogResponse:
+    """Logs an AI interaction. Available to all authenticated users/agents."""
+    dto_data = cast(LogDataDTO, log_data)
+    result = await log_service.record_interaction(str(current_user.id), dto_data)
+
+    log_entry = LogEntry(**result["log"]) if "log" in result else None
+    return RecordGeminiLogResponse(log=log_entry, error=result.get("error"))
+
+
+@log_router.get("/alerts", response_model=list[SystemAlert])
+async def get_system_alerts(current_user: dict = Depends(requires_permission(TASK_READ_TEAM))) -> list[SystemAlert]:
+    """Charlie checks for system alerts and operational errors. Requires Manager visibility."""
+    alerts = await log_service.get_active_alerts()
+    return [SystemAlert.model_validate(a) for a in alerts]

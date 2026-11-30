@@ -10,7 +10,8 @@ import uuid
 from typing import Any
 
 import aiofiles
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
+import httpx
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ..services.credential_service import credential_service
@@ -298,3 +299,38 @@ async def david_create_proposal(request: Request, payload: dict[str, Any]) -> An
         user_id=None,  # David is a system agent
     )
     return res
+
+
+internal_llm_router = APIRouter(prefix="/internal/llm", tags=["internal_llm"])
+
+
+@internal_llm_router.post("/gemini/v1beta/{path:path}")
+async def proxy_gemini_v1beta(path: str, request: Request) -> Response:
+    """Transparent proxy for Gemini API to enforce centralized Rate Limiting."""
+    body = await request.body()
+    estimated_tokens = max(100, len(body) // 4)
+
+    from ..services.threading_service import get_threading_service
+
+    threading_service = get_threading_service()
+    async with threading_service.rate_limited_operation(estimated_tokens=estimated_tokens):
+        headers = dict(request.headers)
+        headers.pop("host", None)
+
+        if "x-goog-api-key" not in headers:
+            from ..services.settings_service import SettingsService
+
+            api_key = SettingsService().get_setting("GEMINI_API_KEY")
+            if api_key:
+                headers["x-goog-api-key"] = api_key
+
+        target_url = f"https://generativelanguage.googleapis.com/v1beta/{path}"
+        async with httpx.AsyncClient() as client:
+            try:
+                resp = await client.post(target_url, content=body, headers=headers, timeout=120.0)
+                excluded_headers = ["content-encoding", "content-length", "transfer-encoding", "connection"]
+                resp_headers = {k: v for k, v in resp.headers.items() if k.lower() not in excluded_headers}
+                return Response(content=resp.content, status_code=resp.status_code, headers=resp_headers)
+            except httpx.RequestError as exc:
+                logger.error(f"LLM Gateway Network Error: {exc}")
+                raise HTTPException(status_code=502, detail=f"Bad Gateway: {str(exc)}") from exc
