@@ -19,7 +19,7 @@ from ..embeddings.contextual_embedding_service import generate_contextual_embedd
 
 def _get_model_choice() -> str:
     """Get MODEL_CHOICE with direct fallback (Facade)."""
-    from .code.summarization import _get_model_choice_logic
+    from .code.persistence import _get_model_choice_logic
 
     return _get_model_choice_logic()
 
@@ -41,7 +41,7 @@ async def generate_code_summaries_batch(
     Delegates to summarization submodule.
     Kept as a module-level function for backward compatibility.
     """
-    from .code.summarization import generate_code_summaries_batch_logic
+    from .code.persistence import generate_code_summaries_batch_logic
 
     return await generate_code_summaries_batch_logic(None, code_blocks, max_workers, progress_callback, provider)
 
@@ -63,7 +63,7 @@ def generate_code_example_summary(
     Generate a summary and name for a code example.
     Delegates to summarization submodule.
     """
-    from .code.summarization import generate_code_example_summary_logic
+    from .code.persistence import generate_code_example_summary_logic
 
     return generate_code_example_summary_logic(code, context_before, context_after, language, provider)
 

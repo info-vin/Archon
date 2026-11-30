@@ -10,8 +10,8 @@ from .contextual_embedding_service import (
     generate_contextual_embeddings_batch,
     process_chunk_with_context,
 )
+from .embedding_exceptions import EmbeddingBatchResult
 from .embedding_service import create_embedding, get_openai_client
-from .models import EmbeddingBatchResult
 
 __all__ = [
     # Embedding functions

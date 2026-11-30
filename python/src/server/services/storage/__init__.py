@@ -6,7 +6,7 @@ Handles document and code storage operations.
 
 from .base_storage_service import BaseStorageService
 from .code.extractors import extract_code_blocks_logic as extract_code_blocks
-from .code.summarization import generate_code_example_summary_logic as generate_code_example_summary
+from .code.persistence import generate_code_example_summary_logic as generate_code_example_summary
 from .code_storage_service import add_code_examples_to_supabase
 from .storage_services import DocumentStorageService
 

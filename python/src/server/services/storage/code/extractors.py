@@ -219,7 +219,7 @@ def _extract_raw_code_blocks(markdown_content: str, min_length: int | None = Non
 
 def extract_code_blocks_logic(markdown_content: str, min_length: int | None = None) -> list[dict[str, Any]]:
     """Extracts and deduplicates code blocks from markdown content."""
-    from .deduplication import deduplicate_code_blocks
+    from .persistence import deduplicate_code_blocks
 
     raw_blocks = _extract_raw_code_blocks(markdown_content, min_length)
     if not raw_blocks:

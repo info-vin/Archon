@@ -3,8 +3,18 @@ import logging
 import re
 from urllib.parse import urljoin, urlparse
 
-from .constants import BINARY_EXTENSIONS
 from .naming import URLNamingUtil
+
+BINARY_EXTENSIONS = {
+    ".zip", ".tar", ".gz", ".rar", ".7z", ".bz2", ".xz", ".tgz",
+    ".exe", ".dmg", ".pkg", ".deb", ".rpm", ".msi", ".app", ".appimage",
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods",
+    ".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp", ".ico", ".bmp", ".tiff",
+    ".mp3", ".mp4", ".avi", ".mov", ".wmv", ".flv", ".webm", ".mkv", ".wav", ".flac",
+    ".csv", ".sql", ".db", ".sqlite",
+    ".iso", ".img", ".bin", ".dat",
+    ".wasm", ".pyc", ".jar", ".war", ".class", ".dll", ".so", ".dylib",
+}
 
 logger = logging.getLogger(__name__)
 

@@ -16,8 +16,8 @@ from ..llm_provider_service import create_embedding_client
 from ..threading_service import get_threading_service
 from .embedding_exceptions import (
     EmbeddingAPIError,
+    EmbeddingBatchResult,
 )
-from .models import EmbeddingBatchResult
 
 
 def _is_rate_limit_error(e: Exception, error_message: str) -> bool:
