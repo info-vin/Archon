@@ -3,11 +3,11 @@ FROM python:3.12 AS builder
 
 WORKDIR /build
 
-# Install build dependencies and uv
+# Install build dependencies and uv from official image
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 RUN apt-get update && apt-get install -y \
     build-essential \
-    && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir uv
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy pyproject.toml and uv.lock for dependency installation
 COPY python/pyproject.toml python/uv.lock ./
