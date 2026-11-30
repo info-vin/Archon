@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 
 from ...config.logfire_config import get_logger
 from ...config.model_ssot import SYSTEM_MODELS
+from ...schemas.settings import CrawlerJobConfig
+from ..shared_constants import LeadTrackEnum
 from .clients.job104_client import JobData
 
 logger = get_logger(__name__)
@@ -52,6 +54,48 @@ def parse_judge_response(raw: str | None) -> LeadJudgeResult:
         return LeadJudgeResult(category=cat, confidence=conf, reason=reason)  # type: ignore[arg-type]
     except Exception:
         return LeadJudgeResult(category="X", confidence=0.0, reason=f"Unparseable judge output: {text[:120]}")
+
+
+def _split_csv_lower(raw: str) -> tuple[str, ...]:
+    return tuple(item.strip().lower() for item in raw.split(",") if item.strip())
+
+
+def _split_csv_exact(raw: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in raw.split(",") if item.strip())
+
+
+def classify_dual_track(job: JobData, category: str, config: CrawlerJobConfig | None = None) -> str:
+    """Classify a 104 job into dual-track targets using CrawlerJobConfig SSOT settings."""
+    cfg = config or CrawlerJobConfig()
+    exclude_titles = _split_csv_lower(cfg.dual_track_exclude_title_keywords)
+    exclude_salaries = _split_csv_exact(cfg.dual_track_exclude_salary_keywords)
+    remote_keywords = _split_csv_lower(cfg.dual_track_remote_keywords)
+    allowed_regions = _split_csv_exact(cfg.david_allowed_regions)
+    excluded_regions = _split_csv_exact(cfg.david_excluded_regions)
+
+    title_lower = (job.title or "").lower()
+    salary_text = job.salary or ""
+    if any(kw in title_lower for kw in exclude_titles) or any(kw in salary_text for kw in exclude_salaries):
+        return LeadTrackEnum.REJECTED.value
+
+    location_text = job.location or ""
+    combined_remote_text = f"{job.title or ''} {location_text} {job.description or ''}".lower()
+    is_remote = any(kw in combined_remote_text for kw in remote_keywords)
+    is_allowed_region = any(r in location_text for r in allowed_regions)
+    is_excluded_region = any(r in location_text for r in excluded_regions)
+    is_david_region = is_allowed_region and not is_excluded_region
+
+    david_eligible = is_david_region or is_remote
+    alice_eligible = category in ("A", "B")
+
+    if david_eligible and alice_eligible:
+        return LeadTrackEnum.BOTH.value
+    if david_eligible and category != "X":
+        return LeadTrackEnum.DAVID.value
+    if alice_eligible:
+        return LeadTrackEnum.ALICE.value
+    return LeadTrackEnum.REJECTED.value
+
 
 class LeadEvaluator:
     """
