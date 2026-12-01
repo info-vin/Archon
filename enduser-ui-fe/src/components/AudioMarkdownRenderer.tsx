@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 interface AudioMarkdownRendererProps {
   content: string;
@@ -33,7 +34,7 @@ export const audioMarkdownComponents: Components = {
 export const AudioMarkdownRenderer: React.FC<AudioMarkdownRendererProps> = ({ content }) => {
   return (
     <div className="prose prose-sm prose-indigo max-w-none dark:prose-invert">
-      <ReactMarkdown components={audioMarkdownComponents}>{content || ''}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={audioMarkdownComponents}>{content || ''}</ReactMarkdown>
     </div>
   );
 };

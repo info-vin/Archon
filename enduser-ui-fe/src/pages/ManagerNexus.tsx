@@ -25,6 +25,7 @@ import { NexusHUD } from '../features/manager/components/nexus/NexusHUD';
 import { EthicsAuditPanel } from '../features/manager/components/nexus/EthicsAuditPanel';
 import { NexusSpecPanel } from '../features/manager/components/nexus/NexusSpecPanel';
 import { NexusEmptyState } from '../features/manager/components/nexus/NexusEmptyState';
+import { ExecutiveMonthlyBriefing } from '../features/manager/components/ExecutiveMonthlyBriefing';
 
 // --- Components ---
 
@@ -155,6 +156,17 @@ export const ManagerNexus: React.FC = () => {
                 knowledgeRoi={knowledgeRoi}
                 slaReliability={slaReliability}
             />
+
+            {!loading && (
+                <ExecutiveMonthlyBriefing
+                    overview={overview}
+                    aiStats={aiStats}
+                    knowledgeRoi={knowledgeRoi}
+                    slaReliability={slaReliability}
+                    alerts={alerts}
+                    approvals={approvals}
+                />
+            )}
 
             {/* Dynamic Detail Area */}
             <div className="min-h-[400px]">

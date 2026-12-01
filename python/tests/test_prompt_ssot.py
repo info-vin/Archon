@@ -64,3 +64,20 @@ async def test_prompt_service_missing_key_warning(mock_supabase, caplog):
 
         # Verify warning log is generated
         assert "Missing prompt key: INVALID_TYPO_KEY" in caplog.text
+
+
+def test_executive_monthly_prompts_enforce_pyramid_and_forbid_latex():
+    """Verify Charlie & Bob executive report prompts enforce Decision-First and forbid LaTeX."""
+    monthly = ALL_PROMPTS["MONTHLY_EXECUTIVE_SUMMARY"]
+    assert "金字塔原則" in monthly
+    assert "待拍板決策" in monthly
+    assert "禁止輸出任何 LaTeX" in monthly
+
+    bob = ALL_PROMPTS["MAP_REDUCE_BOB_PROMPT"]
+    assert "Action Title" in bob
+    assert "LaTeX" in bob
+
+    charlie = ALL_PROMPTS["MAP_REDUCE_SUPERVISOR_PROMPT"]
+    assert "Pyramid Principle" in charlie
+    assert "forbid LaTeX" in charlie
+

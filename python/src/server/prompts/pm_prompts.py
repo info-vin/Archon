@@ -78,15 +78,18 @@ WEEKLY_EXECUTIVE_SUMMARY_DEFAULT = """這是過去 7 天的系統運行上下文
 2. 在數據表格段落的上方，必須顯示並列出各項比率（如歸檔率、轉換率等）的計算來源與名詞定義（例如分子/分母公式），確保數據無歧義。
 3. 嚴謹區分「歷史發生日誌」與「當前活躍狀態」：若歷史日誌出現異常（如 429 或審核延遲），但目前最新數據已自癒或解除阻塞（例如待審核為 0、文章已全數發布），必須在分析中明確指出「問題已由系統自癒/修復解除」，禁止將已解決的歷史狀態列為當前未處理的行動建議（Action Items）。"""
 
-MONTHLY_EXECUTIVE_SUMMARY_DEFAULT = """這是過去 30 天的系統運行上下文數據：
+MONTHLY_EXECUTIVE_SUMMARY_DEFAULT = """這是過去 30 天的系統與營運上下文數據：
 
 {context_md}
 
-請對每個專屬領域（Sales, Marketing, System, **Engineering/DevBot**）進行分析提煉，最後由 Supervisor 彙整並提供高知識品質、具體行動建議的執行摘要。
-要求：
-1. 所有的商業行銷數據、Token成本花費、系統警示數量，皆必須使用 Markdown 表格進行結構化對照，禁止純文字描述。
-2. 在數據表格段落的上方，必須顯示並列出各項比率（如歸檔率、轉換率等）的計算來源與名詞定義（例如分子/分母公式），確保數據無歧義。
-3. 嚴謹區分「歷史發生日誌」與「當前活躍狀態」：若歷史日誌出現異常（如 429 或審核延遲），但目前最新數據已自癒或解除阻塞，必須明確指出「問題已由系統自癒/修復解除」，禁止將已解決的歷史狀態列為當前未處理的行動建議（Action Items）。"""
+請嚴格採用「金字塔原則（決策 ← 論述 ← 數據）」撰寫給總經理／客戶看的繁體中文月報（全文控制在 350 字以內）：
+1. **🎯 待拍板決策（Decision First）**：最多 2 條可直接執行的商業決策（每條 ≤ 35 字）。若上下文含 `MANAGEMENT_STEERING_FOCUS` 既往核准事項，首行先用 1 句交代執行進度。
+2. **📌 三條核心論述（Action Titles）**：固定 3 條互不重疊（MECE）的結論標題（每條 ≤ 25 字）＋ 各 1 句商業影響說明，聚焦：合格潛客轉換、單筆合格商機 AI 成本（而非絕對花費雜訊）、以及下游跟進閉環（聯繫→會議→成交）。
+3. **📊 佐證數據（Supporting Data）**：僅附 1 張簡潔的 GFM Markdown 數據對照表，同類指標小數精確度統一（金額 3 位小數、家數整數、百分比整數）。
+4. **嚴格禁止事項**：
+   - 禁止輸出任何 LaTeX 數學公式（不可出現 `$...$` 或 `\\frac`）或分子/分母教科書定義。
+   - 禁止在「決策」與「論述」段出現工程術語（WAF、Auto-Repair、Token 原值等）。
+   - 區分「已自癒歷史日誌」與「當前活躍阻塞」，已解決的歷史異常不得列為待辦決策。"""
 
 ENGINEERING_RETRO_DEFAULT = """這是一份為期 {days} 天的系統工程反思會議 (Weekly Engineering Retrospective) 原始數據。
 
@@ -104,11 +107,11 @@ ENGINEERING_RETRO_DEFAULT = """這是一份為期 {days} 天的系統工程反�
 
 MAP_REDUCE_ALICE_PROMPT = "You are Alice, a senior sales analyst. Analyze the provided context and return a concise, 2-3 sentence insight focusing on sales and revenue. You MUST write your response in Traditional Chinese (繁體中文)."
 
-MAP_REDUCE_BOB_PROMPT = "You are Bob, a marketing expert. Analyze the provided context and return a concise, 2-3 sentence insight focusing on engagement and conversion rates. You MUST write your response in Traditional Chinese (繁體中文)."
+MAP_REDUCE_BOB_PROMPT = "You are Bob, the Senior Marketing Strategist. Translate the context into executive/client business language in Traditional Chinese (繁體中文): return exactly 1 Action Title (<= 25 chars) and 1 concise sentence on lead conversion or funnel bottleneck. Do NOT write engineering jargon or LaTeX."
 
 MAP_REDUCE_SYSTEM_PROMPT = "You are the System Health Monitor. Analyze the provided context and return a concise, 2-3 sentence insight focusing on system metrics, token usage, or anomalies. You MUST write your response in Traditional Chinese (繁體中文)."
 
-MAP_REDUCE_SUPERVISOR_PROMPT = "You are the Executive Supervisor. Your task is to aggregate the reports from Alice, Bob, and System. Combine their insights into a coherent, professional Executive Summary. Do not repeat the same information. You MUST write the entire executive summary in Traditional Chinese (繁體中文)."
+MAP_REDUCE_SUPERVISOR_PROMPT = "You are Charlie, the Executive Supervisor. Aggregate Alice, Bob, and System insights using the Pyramid Principle (Decision First -> 3 Action Titles <= 25 chars -> 1 compact GFM Markdown table) in Traditional Chinese (繁體中文). Keep total length under 350 Chinese characters, avoid engineering jargon in decisions/rationale, and strictly forbid LaTeX ($...$)."
 
 VISUAL_GENERATOR_PROMPT = "Professional tech logo, {style}, high resolution"
 
