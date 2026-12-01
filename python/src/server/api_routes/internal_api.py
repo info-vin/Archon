@@ -14,6 +14,8 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from ..auth.internal_auth import INTERNAL_HEADER, internal_header_decision
+from ..schemas.api_common import LeadsIngestRequest, LeadsIngestResponse
 from ..services.credential_service import credential_service
 
 logger = logging.getLogger(__name__)
@@ -334,3 +336,18 @@ async def proxy_gemini_v1beta(path: str, request: Request) -> Response:
             except httpx.RequestError as exc:
                 logger.error(f"LLM Gateway Network Error: {exc}")
                 raise HTTPException(status_code=502, detail=f"Bad Gateway: {str(exc)}") from exc
+
+
+@router.post("/leads/ingest", response_model=LeadsIngestResponse)
+async def ingest_external_leads(payload: LeadsIngestRequest, request: Request) -> LeadsIngestResponse:
+    """Receive raw job listings from an edge harvester (e.g. Grok Cloud VM) and run Gemini lead triage."""
+    decision = internal_header_decision(request.headers.get(INTERNAL_HEADER))
+    if decision == "absent":
+        raise HTTPException(status_code=401, detail="Missing internal authentication token")
+    if decision != "accepted":
+        raise HTTPException(status_code=403, detail="Invalid internal authentication token")
+
+    from ..services.job_board_service import JobBoardService
+
+    saved_count = await JobBoardService().identify_leads_and_save(payload.jobs)
+    return LeadsIngestResponse(status="success", received=len(payload.jobs), saved=saved_count)

@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.server.services.crawling.clients.job104_client import JobData
+
 
 class KnowledgeItemsResponse(BaseModel):
     items: list[dict[str, Any]] = Field(description="List of knowledge items")
@@ -195,3 +197,15 @@ class GenerateLogoArgs(BaseModel):
     style: Literal["minimalist", "neon", "corporate", "geometric"] = Field(
         "minimalist", description="The visual style of the logo."
     )
+
+
+class LeadsIngestRequest(BaseModel):
+    """Batch job-listing payload pushed from external edge harvesters (e.g. Grok Cloud VM)."""
+
+    jobs: list[JobData] = Field(..., min_length=1, max_length=100, description="Raw job listings to evaluate and save.")
+
+
+class LeadsIngestResponse(BaseModel):
+    status: str = Field(default="success", description="Ingestion status")
+    received: int = Field(..., description="Number of jobs received")
+    saved: int = Field(..., description="Number of qualified/archived leads persisted")
