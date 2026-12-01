@@ -1,6 +1,6 @@
 # Phase 5.21: 資安止血、斷鏈閉環修復與 `user_game_saves` 雲端對齊 (PRP)
 
-> **狀態**: 程式碼與門禁驗證已完成（`ruff`、`make phase-audit`、`enduser-ui-fe` `vite build`、`pytest` `1065 passed`）；僅餘 `migration/20261201_create_user_game_saves.sql` 待於雲端 Supabase SQL Editor 執行。
+> **狀態**: 已完成（程式碼、門禁與雲端 `user_game_saves` 唯讀探針皆已實測通過；`ruff`、`make phase-audit`、`vite build`、`pytest` `1065 passed`）
 > **原則**: 不留半成品、零虛假開發與驗證、嚴守 SSOT / DRY；**每一項實作皆附可物理比對的完成目標（DoD）**。
 
 ---
