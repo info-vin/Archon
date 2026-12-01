@@ -29,11 +29,14 @@ def scan_prps():
     else:
         print("✅ No pending tasks found in active PRPs!")
 
-def git_sync_check():
+def git_sync_check(offline: bool = False):
     print_header("Step 3: Git Sync & Tech Debt Scan")
     try:
-        print("🔗 Fetching from origin...")
-        subprocess.run(["git", "fetch", "origin"], check=True)
+        if offline:
+            print("ℹ️  --offline mode: skipping git fetch origin.")
+        else:
+            print("🔗 Fetching from origin...")
+            subprocess.run(["git", "fetch", "origin"], check=True)
         
         print("🔍 Checking status...")
         res = subprocess.run(["git", "status", "--short"], capture_output=True, text=True, check=True)
@@ -95,16 +98,20 @@ def monolith_check():
         
     print_separated(warning_files, "⚠️ ", "files nearing monolith status (>360 lines)")
 
-def cloud_audit():
+def cloud_audit(offline: bool = False):
     print_header("Step 5: Cloud & Scheduler Audit (Hugging Face)")
+    if offline:
+        print("ℹ️  --offline mode: skipping remote Hugging Face Cloud Audit.")
+        return
+
     hf_token = os.getenv("HF_TOKEN")
     if not hf_token:
         print("ℹ️  HF_TOKEN not set, skipping Cloud Audit.")
         return
-        
-    username = "chiawei6"
-    space_name = "myrmidon"
-    url = f"https://huggingface.co/api/spaces/{username}/{space_name}"
+
+    space_id = os.getenv("HF_SPACE_ID", "chiawei6/myrmidon")
+    username, _, space_name = space_id.partition("/")
+    url = f"https://huggingface.co/api/spaces/{space_id}"
     
     try:
         headers = {"Authorization": f"Bearer {hf_token}"}
@@ -457,12 +464,22 @@ def fragmentation_check():
                 print(f"   - {p}: {cnt} lines")
 
 
-if __name__ == "__main__":
+def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Archon Phase Integrity & Architecture Audit")
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Skip remote network calls (git fetch and Hugging Face API checks).",
+    )
+    args = parser.parse_args()
+
     scan_prps()
-    git_sync_check()
+    git_sync_check(offline=args.offline)
     monolith_check()
     fragmentation_check()
-    cloud_audit()
+    cloud_audit(offline=args.offline)
     docker_deploy_sync_audit()
     architecture_health_audit()
     schema_sync_audit()
@@ -471,4 +488,8 @@ if __name__ == "__main__":
     repository_bypass_audit()
     agent_rules_audit()
     print_header("Audit Complete")
+
+
+if __name__ == "__main__":
+    main()
 

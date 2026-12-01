@@ -101,11 +101,19 @@ class UsageTrackingCompletions:
             forced_tier = 0
 
         async def _execute_on_hf(model_name: str) -> Any:
+            from ...config.model_ssot import get_model_path
+            from ...schemas.settings import NetworkConfig
+
             hf_token = await credential_service.get_credential("HF_TOKEN")
             if not hf_token:
                 raise ValueError("HF_TOKEN not configured for Tier 2 fallback")
-            hf_model = "google/gemma-1.1-2b-it"
-            client = openai.AsyncOpenAI(api_key=hf_token, base_url="https://api-inference.huggingface.co/v1/") # 合法
+            hf_model = (
+                await credential_service.get_credential("HF_FALLBACK_MODEL")
+            ) or get_model_path("HF_FALLBACK_MODEL")
+            hf_base_url = (
+                await credential_service.get_credential("HF_BASE_URL")
+            ) or NetworkConfig().hf_base_url
+            client = openai.AsyncOpenAI(api_key=hf_token, base_url=hf_base_url)
             try:
                 kwargs_copy = kwargs.copy()
                 kwargs_copy["model"] = hf_model
@@ -114,12 +122,17 @@ class UsageTrackingCompletions:
                 await client.close()
 
         async def _execute_on_ollama() -> Any:
+            from ...config.model_ssot import get_model_path
             from .clients import _get_optimal_ollama_instance
+
             url = await _get_optimal_ollama_instance("chat", False, None)
+            ollama_model = (
+                await credential_service.get_credential("OLLAMA_FALLBACK_MODEL")
+            ) or get_model_path("OLLAMA_FALLBACK_MODEL")
             client = openai.AsyncOpenAI(api_key="ollama", base_url=url)
             try:
                 kwargs_copy = kwargs.copy()
-                kwargs_copy["model"] = "gemma3"
+                kwargs_copy["model"] = ollama_model
                 return await client.chat.completions.create(*args, **kwargs_copy)
             finally:
                 await client.close()

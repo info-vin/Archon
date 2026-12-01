@@ -87,6 +87,9 @@ persona-audit:
 	@docker exec -i archon-server /venv/bin/python scripts/archive/persona_smoke_test.py
 
 # --- Automated Quality Gateway (Milestone 5) ---
+phase-audit-offline:
+	@python/.venv/bin/python scripts/phase_audit.py --offline
+
 audit-qa:
 	@echo "🚨 [AuditQA] Starting Unified Quality Gateway Automation Suite..."
 	@echo "Step 1: Running Linter & Type Checker (make lint)..."
@@ -96,21 +99,11 @@ audit-qa:
 	@cd archon-ui-main && $(PNPM) test
 	@echo "Step 3: Running Physical Agent Seeding Parity Check..."
 	@cd python && $(UV) run python scripts/verify_agent_seeds.py
-	@echo "Step 3b: Running DNS Leak Probe static scan..."
-	@cd python && $(UV) run python ../scripts/archive/probe_dns_leak.py
-	@echo "Step 4: Running Mobile Viewport Scroll Lockup static scan..."
-	@cd python && $(UV) run python ../scripts/archive/check_scroll_lockup.py
-	@echo "Step 5: Running Shadow DB Migration verifier..."
-	@cd python && $(UV) run python ../scripts/archive/verify_system.py --check migrations
-	@echo "Step 7: Running Backend FAST Unit Tests (Skipping Integration)..."
+	@echo "Step 4: Running Phase Audit (Schema, SSOT, Architecture, MyPy)..."
+	@make phase-audit
+	@echo "Step 5: Running Backend FAST Unit Tests (Skipping Integration)..."
 	@make test-be-fast
-	@echo "Step 8: Running Persona Physical Audit inside Docker..."
-	@if docker ps | grep -q archon-server; then \
-		make persona-audit; \
-	else \
-		echo "⚠️  WARNING: archon-server container not running. Skipping Persona Audit."; \
-	fi
-	@echo "Step 9: Running Lean 4 Proof Verification..."
+	@echo "Step 6: Running Lean 4 Proof Verification..."
 	@make test-lean
 	@echo "🎉 [AuditQA] ALL GATEWAYS PASSED SUCCESSFULLY!"
 

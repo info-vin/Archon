@@ -20,6 +20,9 @@ SYSTEM_MODELS = {
     "TTS_MODEL": "models/gemini-3.8-flash-lite-tts",
     # Legacy Alignment (Kept per User Request - Deprecates July 2026)
     "EMBEDDING": "models/gemini-embedding-001",
+    # Tier-2/3 Fallback Models (SSOT for ResilientCompletions)
+    "HF_FALLBACK_MODEL": "google/gemma-2-2b-it",
+    "OLLAMA_FALLBACK_MODEL": "gemma3",
 }
 
 DEFAULT_MODEL_LATENCY_MS = 150
