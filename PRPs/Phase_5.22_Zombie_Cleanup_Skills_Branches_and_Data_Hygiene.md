@@ -1,6 +1,6 @@
 # Phase 5.22: 殭屍代碼清除、Skills／分支整理與雲端 RAG/Blog 清淤 (PRP)
 
-> **狀態**: 代碼／Skills／Docs／遠端分支清理已完成並通過全量門禁（`ruff`、`make phase-audit`、`enduser-ui-fe` `33` 檔 + build、`archon-ui-main` `26` 檔 + build、`pytest` `1039 passed`）；僅餘「第 3 節 雲端 RAG & Blog 清淤」待確認清單後執行。
+> **狀態**: 已完成（代碼、Skills、分支與雲端 RAG／Blog 清淤皆已實測完成並驗證：`ruff`、`make phase-audit`、`enduser-ui-fe`、`archon-ui-main`、`pytest` `1039 passed`，雲端 `archon_sources: 21 -> 6`、`crawled_pages: 66 -> 18`、`blog_posts: 23 -> 11`）
 > **原則**: 零虛假開發與驗證、不改 A 壞 B；每項清理皆具備可物理比對的完成目標（DoD）。
 
 ---
