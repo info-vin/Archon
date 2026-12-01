@@ -1,5 +1,5 @@
 import os
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 
@@ -417,6 +417,60 @@ def test_build_linkedin_xray_url():
     assert url.startswith("https://www.google.com/search?q=")
     assert "tw.linkedin.com" in url
     assert "%E5%B7%A8%E6%9B%9C%E7%A7%91%E6%8A%80" in url
+
+
+def test_crawler_config_fallback_and_log_archon():
+    mock_sb = MagicMock()
+    with patch("src.server.services.job_board_service.get_supabase_client", return_value=mock_sb):
+        svc = JobBoardService()
+
+    with patch("src.server.services.settings_service.SettingsService", side_effect=RuntimeError("db down")):
+        cfg = svc._get_crawler_config()
+        assert cfg.crawler_job_limit > 0
+
+    svc.execute_query = MagicMock(side_effect=RuntimeError("insert fail"))
+    # Must swallow logging error without crashing
+    svc._log_archon("job_board_service", "ALERT", "msg")
+    svc.execute_query.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_search_jobs_sets_keyword_and_auto_fetch_handles_waf_block():
+    from src.server.services.crawling.clients.job104_client import CrawlerBlockedException
+
+    mock_sb = MagicMock()
+    with patch("src.server.services.job_board_service.get_supabase_client", return_value=mock_sb):
+        svc = JobBoardService()
+
+    job = JobData(title="AI Eng", company="TestCo")
+    svc.crawler.search_jobs = AsyncMock(return_value=[job])
+    res = await svc.search_jobs("AI", limit=3, page=2)
+    assert res[0].keyword == "AI"
+
+    mock_session = MagicMock()
+    svc.crawler.create_session = MagicMock(return_value=mock_session)
+    svc._get_crawler_config = MagicMock(
+        return_value=MagicMock(
+            crawler_job_keywords="AI, Python",
+            crawler_job_limit=5,
+            crawler_max_pages=2,
+            crawler_waf_delay_min=0,
+            crawler_waf_delay_max=0,
+        )
+    )
+    svc._log_archon = MagicMock()
+    svc.search_jobs = AsyncMock(side_effect=CrawlerBlockedException("WAF 403"))
+
+    with patch("src.server.services.job_board_service.asyncio.sleep", AsyncMock()):
+        total = await svc.auto_fetch_daily_leads()
+
+    assert total == 0
+    svc._log_archon.assert_called_once()
+    assert svc._log_archon.call_args.kwargs["level"] == "ALERT"
+    # Stops on first keyword once WAF blocked
+    assert svc.search_jobs.await_count == 1
+    mock_session.close.assert_called_once()
+
 
 
 

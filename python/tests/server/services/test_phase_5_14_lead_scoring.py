@@ -125,3 +125,55 @@ class TestPhase514QuotaAndG1G3G4:
         sent_headers = mock_client.get.call_args.kwargs["headers"]
         sent_headers["Referer"].encode("latin-1")
         assert "AI%E7%B3%BB%E7%B5%B1%E6%95%B4%E5%90%88" in sent_headers["Referer"]
+
+
+class TestLeadEvaluatorEdgePaths:
+    @pytest.mark.asyncio
+    async def test_generate_llm_response_missing_keys_and_token_log_failure(self):
+        from src.server.services.crawling.lead_evaluator import LeadEvaluator
+
+        ev = LeadEvaluator(rate_limiter=MagicMock(semaphore=AsyncMock(), acquire=AsyncMock()))
+        ev.rate_limiter.semaphore.__aenter__ = AsyncMock(return_value=None)
+        ev.rate_limiter.semaphore.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("src.server.services.llm.gemini_client.get_gemini_api_keys", AsyncMock(return_value=[])):
+            assert await ev.generate_llm_response("P", "def", {}) is None
+
+        fake_resp = MagicMock(
+            text="  ok answer  ",
+            usage_metadata=MagicMock(prompt_token_count=10, candidates_token_count=5),
+        )
+        with (
+            patch("src.server.services.llm.gemini_client.get_gemini_api_keys", AsyncMock(return_value=["k1"])),
+            patch("src.server.services.prompt_service.prompt_service.get_prompt", return_value="hi {x}"),
+            patch("src.server.services.llm.gemini_client.generate_content_with_fallback", AsyncMock(return_value=fake_resp)),
+            patch("src.server.services.token_usage_service.TokenUsageService.log_usage", AsyncMock(side_effect=RuntimeError("db"))),
+        ):
+            assert await ev.generate_llm_response("P", "def", {"x": "1"}) == "ok answer"
+
+    @pytest.mark.asyncio
+    async def test_hyde_cache_llm_judge_and_infer_need_fallback(self):
+        from src.server.services.crawling.clients.job104_client import JobData
+        from src.server.services.crawling.lead_evaluator import LeadEvaluator, LeadJudgeResult
+
+        ev = LeadEvaluator(rate_limiter=MagicMock())
+        ev._baseline_embedding_cache = [0.1, 0.2]
+        assert await ev.get_hyde_baseline_embedding() == [0.1, 0.2]
+
+        ev._baseline_embedding_cache = None
+        ev.get_core_text = AsyncMock(return_value="core")  # type: ignore[method-assign]
+        ev.generate_llm_response = AsyncMock(return_value="hyde")  # type: ignore[method-assign]
+        with patch("src.server.services.embeddings.embedding_service.create_embedding", AsyncMock(side_effect=RuntimeError("embed down"))):
+            assert await ev.get_hyde_baseline_embedding() is None
+
+        ev.get_core_text = AsyncMock(return_value=None)  # type: ignore[method-assign]
+        job = JobData(title="AI Lead", company="Co", description="Build AI")
+        res = await ev.evaluate_lead_structured(job)
+        assert res.category == "X"
+
+        ev.evaluate_lead_structured = AsyncMock(return_value=LeadJudgeResult(category="A", confidence=0.9, reason="ok"))  # type: ignore[method-assign]
+        assert await ev.llm_judge(job) is True
+
+        ev.generate_llm_response = AsyncMock(return_value=None)  # type: ignore[method-assign]
+        assert await ev.infer_need(job) == "Hiring for AI Lead"
+

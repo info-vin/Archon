@@ -133,3 +133,125 @@ class TestTaskDispatcher:
             await task_dispatcher.run_task_dispatcher()
 
         assert tg_mock.send_message.await_count >= 1
+
+
+class TestPatrolSentinelAndTechDebtBatch9:
+    async def test_patrol_log_patrol_and_model_verification(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from src.server.services.scheduler.jobs import patrol
+
+        monkeypatch.setattr("src.server.utils.get_supabase_client", lambda: MagicMock())
+        monkeypatch.setattr("src.server.services.prompt_service.prompt_service.get_prompt", lambda _k: "Err:\n{error_summary}")
+        monkeypatch.setattr("src.server.services.scheduler.utils.get_default_project_id", lambda *_a: "p1")
+
+        task_svc = MagicMock()
+        task_svc.create_task = AsyncMock(return_value=(True, {"task": {"id": "t1", "assignee_id": "ai-dev-bot"}}))
+        monkeypatch.setattr("src.server.services.projects.task_service.task_service", task_svc)
+
+        agent_svc = MagicMock()
+        agent_svc.run_agent_task = AsyncMock()
+        monkeypatch.setattr("src.server.services.agent_service.agent_service", agent_svc)
+
+        with patch(
+            "src.server.repositories.base_repository.BaseRepository.execute_query",
+            side_effect=[
+                (True, {"data": []}),
+                (True, {"data": [{"source": "api", "message": "boom"}]}),
+            ],
+        ):
+            await patrol.run_log_patrol()
+            agent_svc.run_agent_task.assert_not_awaited()
+            await patrol.run_log_patrol()
+            agent_svc.run_agent_task.assert_awaited_once()
+
+        with (
+            patch.object(patrol, "is_hf_awake", return_value=False),
+            patch("src.server.repositories.base_repository.BaseRepository.execute_query", return_value=(True, {"data": []})) as ex_sleep,
+        ):
+            await patrol.run_model_verification()
+            assert ex_sleep.call_count == 1
+
+        with (
+            patch.object(patrol, "is_hf_awake", return_value=True),
+            patch.dict("src.server.config.model_ssot.SYSTEM_MODELS", {"DEFAULT_PRO": "gemini-lite", "DEFAULT_TEXT": "gemini-lite"}),
+            patch("src.server.repositories.base_repository.BaseRepository.execute_query", return_value=(True, {"data": []})) as ex_awake,
+        ):
+            await patrol.run_model_verification()
+            assert ex_awake.call_count == 1
+
+    async def test_sentinel_api_deprecation_scan(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from src.server.services.scheduler.jobs import sentinel_patrol
+
+        monkeypatch.setattr(sentinel_patrol, "get_supabase_client", lambda: MagicMock())
+        monkeypatch.setattr("src.server.services.prompt_service.prompt_service.get_prompt", lambda _k: "Scan docs")
+        monkeypatch.setattr("src.server.services.scheduler.utils.get_default_project_id", lambda *_a: "p1")
+
+        task_svc = MagicMock()
+        task_svc.create_task = AsyncMock(return_value=(True, {"task": {"id": "t-scan", "assignee_id": "lib-1"}}))
+        monkeypatch.setattr("src.server.services.projects.task_service.task_service", task_svc)
+
+        agent_svc = MagicMock()
+        agent_svc.run_agent_task = AsyncMock()
+        monkeypatch.setattr("src.server.services.agent_service.agent_service", agent_svc)
+
+        with patch("src.server.repositories.base_repository.BaseRepository.execute_query", return_value=(True, {"data": []})) as ex_mock:
+            await sentinel_patrol.run_api_deprecation_scan()
+
+        agent_svc.run_agent_task.assert_awaited_once()
+        assert ex_mock.call_count == 1
+
+    async def test_tech_debt_audit_ssot_audit_and_retrospective(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        from src.server.services.scheduler.jobs import tech_debt_patrol
+
+        monkeypatch.setattr("src.server.utils.get_supabase_client", lambda: MagicMock())
+        monkeypatch.setattr("src.server.services.scheduler.utils.get_default_project_id", lambda *_a: "p1")
+        monkeypatch.setattr("src.server.services.prompt_service.prompt_service.get_prompt", lambda _k, default="": default or "{warnings_str}")
+
+        task_svc = MagicMock()
+        task_svc.create_task = AsyncMock(return_value=(True, {"task": {"id": "t-td", "assignee_id": "dev-1"}}))
+        monkeypatch.setattr("src.server.services.projects.task_service.task_service", task_svc)
+
+        agent_svc = MagicMock()
+        agent_svc.run_agent_task = AsyncMock()
+        monkeypatch.setattr("src.server.services.agent_service.agent_service", agent_svc)
+
+        prps_dir = tmp_path / "PRPs"
+        prps_dir.mkdir()
+        for i in range(5):
+            (prps_dir / f"Phase_{i}.md").write_text("done")
+
+        monkeypatch.setattr("src.server.services.scheduler.utils.resolve_project_root", lambda _hint: tmp_path)
+        monkeypatch.setattr(
+            "src.server.services.scheduler.jobs.script_audit_helper.find_unreferenced_scripts",
+            lambda _root: (["scripts/old.py"], ["scripts/archive/old2.py"]),
+        )
+        await tech_debt_patrol.run_tech_debt_audit()
+        assert task_svc.create_task.await_count == 1
+
+        # SSOT audit finds hardcoded host in python/src/sample.py
+        src_dir = tmp_path / "python" / "src"
+        src_dir.mkdir(parents=True)
+        (src_dir / "sample.py").write_text('URL = "http://archon-mcp:8051"\n')
+        await tech_debt_patrol.run_ssot_audit()
+        assert task_svc.create_task.await_count == 2
+
+        # Engineering retrospective with DB fallback
+        beta_mock = MagicMock()
+        beta_mock.run = AsyncMock(return_value=MagicMock(output="Retro summary"))
+        monkeypatch.setattr("src.agents.workflow.engine_beta_graph.beta_graph", beta_mock)
+        monkeypatch.setattr("src.server.config.config.get_config", lambda: MagicMock(weekly_engineering_retro_lookback_days=7))
+
+        with (
+            patch("subprocess.check_output", side_effect=RuntimeError("no git")),
+            patch(
+                "src.server.repositories.base_repository.BaseRepository.execute_query",
+                side_effect=[
+                    (True, {"data": [{"updated_at": "2026-12-01", "status": "done", "title": "Fix", "assignee": "dev"}]}),
+                    (True, {"data": [{"created_at": "2026-12-01", "level": "INFO", "source": "api", "message": "ok"}]}),
+                ],
+            ),
+        ):
+            await tech_debt_patrol.run_engineering_retrospective()
+        assert task_svc.create_task.await_count == 3
+

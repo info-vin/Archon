@@ -76,10 +76,10 @@ export default defineConfig(({ mode }) => {
           reportsDirectory: './coverage',
           exclude: ['node_modules/**', 'tests/**', 'test/**', '**/*.d.ts', '**/*.config.*', 'public/**'],
           thresholds: {
-            statements: 21,
-            branches: 60,
-            functions: 48,
-            lines: 21,
+            statements: 24,
+            branches: 62,
+            functions: 51,
+            lines: 24,
           },
         },
       }

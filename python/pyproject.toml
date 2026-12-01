@@ -201,3 +201,4 @@ relative_files = true
 skip_empty = false
 show_missing = false
 include_namespace_packages = true
+fail_under = 64

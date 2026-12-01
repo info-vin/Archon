@@ -89,3 +89,66 @@ class TestLibrarianTools:
         ok_msg = await web_crawl_tool(ctx, "https://example.com")  # type: ignore[arg-type]
         assert "Crawled Content: Example" in ok_msg
         assert "content truncated for length" in ok_msg
+
+
+class TestDocumentAndRagAgents:
+    def test_document_agent_init_prompt_and_blocks(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from src.agents.document_agent import DocumentAgent
+        from src.server.config.model_ssot import SYSTEM_MODELS
+
+        test_model = SYSTEM_MODELS["DEFAULT_TEXT"]
+        with (
+            patch("src.agents.base_agent.BaseAgent.__init__", return_value=None),
+            patch("src.server.services.prompt_service.prompt_service.get_prompt", return_value="Doc prompt"),
+        ):
+            agent = DocumentAgent(model=test_model, supabase_client=MagicMock())
+            agent.model = test_model
+            assert agent.get_system_prompt() == "Doc prompt"
+
+        with patch("src.server.services.prompt_service.prompt_service.get_prompt", side_effect=RuntimeError("no db")):
+            assert "Document Management Assistant" in agent.get_system_prompt()
+
+        fake_pydantic_agent = MagicMock()
+        fake_pydantic_agent.system_prompt = lambda fn: fn
+        fake_pydantic_agent.tool = lambda fn: fn
+        with patch("src.agents.document_agent.Agent", return_value=fake_pydantic_agent):
+            built = agent._create_agent()
+            assert built is fake_pydantic_agent
+
+        blk = agent._create_block("paragraph", "hello")
+        assert blk["type"] == "paragraph"
+        assert blk["content"] == "hello"
+        assert blk["properties"] == {"text": "hello"}
+        assert isinstance(blk["id"], str) and len(blk["id"]) > 10
+
+    async def test_rag_agent_init_prompt_and_run_conversation(self) -> None:
+        from src.agents.rag_agent import RagAgent
+        from src.server.config.model_ssot import SYSTEM_MODELS
+
+        test_model = SYSTEM_MODELS["DEFAULT_TEXT"]
+        with patch("src.agents.base_agent.BaseAgent.__init__", return_value=None):
+            agent = RagAgent(model=test_model)
+            agent.model = test_model
+            agent.logger = MagicMock()
+
+        with patch("src.server.services.prompt_service.prompt_service.get_prompt", return_value="RAG prompt"):
+            assert agent.get_system_prompt() == "RAG prompt"
+        with patch("src.server.services.prompt_service.prompt_service.get_prompt", side_effect=RuntimeError("no db")):
+            assert "RAG assistant" in agent.get_system_prompt()
+
+        fake_pydantic_agent = MagicMock()
+        with patch("src.agents.rag_agent.Agent", return_value=fake_pydantic_agent):
+            assert agent._create_agent() is fake_pydantic_agent
+
+        agent.run = AsyncMock(return_value="Found 3 results in available sources.\nSource: guide.md")  # type: ignore[method-assign]
+        res = await agent.run_conversation("how to deploy", project_id="p1")
+        assert res.success is True
+        assert res.results_found == 3
+        assert res.query_type == "list_sources"
+        assert "guide.md" in res.sources
+
+        agent.run = AsyncMock(side_effect=RuntimeError("model timeout"))  # type: ignore[method-assign]
+        err_res = await agent.run_conversation("fail query")
+        assert err_res.success is False
+        assert err_res.query_type == "error"
+
