@@ -129,3 +129,23 @@ class TestBenchmarkLeadModels:
         reports = await run_benchmark(models=["m1"], cases=cases, dry_run=True)
         assert len(reports) == 1
         assert reports[0].agreement_rate == 1.0
+
+    @pytest.mark.asyncio
+    async def test_default_predictor_delegates_to_lead_evaluator(self) -> None:
+        from scripts.benchmark_lead_models import _default_predictor
+
+        mock_eval_result = MagicMock(category="A")
+        mock_evaluator = MagicMock()
+        mock_evaluator.evaluate_lead_structured = AsyncMock(return_value=mock_eval_result)
+
+        case = BenchmarkCase("1", "AI Eng", "Acme", "LLM Agents", "A")
+        with patch(
+            "src.server.services.crawling.lead_evaluator.LeadEvaluator",
+            return_value=mock_evaluator,
+        ):
+            pred = await _default_predictor("models/gemini-decision-1", case)
+
+        assert pred.schema_valid is True
+        assert pred.predicted_grade == "A"
+        assert pred.error is None
+        mock_evaluator.evaluate_lead_structured.assert_awaited_once()

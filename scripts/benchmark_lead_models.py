@@ -25,7 +25,7 @@ if str(_PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(_PYTHON_DIR))
 
 from src.server.config.model_ssot import get_model_path  # noqa: E402
-from src.server.prompts import ALICE_LEAD_ICP_CRITERIA  # noqa: E402
+from src.server.services.crawling.clients.job104_client import JobData  # noqa: E402
 
 VALID_GRADES = frozenset({"A", "B", "C", "X"})
 
@@ -154,18 +154,18 @@ PredictorFn = Callable[[str, BenchmarkCase], Awaitable[ModelPrediction]]
 
 
 async def _default_predictor(model: str, case: BenchmarkCase) -> ModelPrediction:
-    from src.server.services.llm.decisions_client import decide_with_gemini
+    from src.server.services.crawling.lead_evaluator import LeadEvaluator
 
-    prompt = f"職缺：{case.title}\n公司：{case.company}\n內容：{case.description}"
+    job = JobData(
+        title=case.title,
+        company=case.company,
+        description=case.description,
+    )
     started = time.perf_counter()
     try:
-        grade = await decide_with_gemini(
-            prompt=prompt,
-            criteria=ALICE_LEAD_ICP_CRITERIA,
-            model_override=model,
-        )
+        result = await LeadEvaluator().evaluate_lead_structured(job)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
-        normalized = str(grade).strip().upper() if grade else None
+        normalized = str(result.category).strip().upper() if result.category else None
         is_valid = normalized in VALID_GRADES
         return ModelPrediction(
             predicted_grade=normalized if is_valid else None,

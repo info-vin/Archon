@@ -55,6 +55,16 @@ class TestInternalLeadsIngestEndpoint:
 
         assert response.status_code == 401
 
+    def test_missing_internal_token_with_empty_body_still_returns_401(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ARCHON_INTERNAL_TOKEN", "expected-secret-token")
+        client = _create_test_client()
+
+        response = client.post("/internal/leads/ingest", json={"jobs": []})
+
+        assert response.status_code == 401
+
     def test_wrong_internal_token_returns_403(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("ARCHON_INTERNAL_TOKEN", "expected-secret-token")
         client = _create_test_client()

@@ -11,7 +11,7 @@ from typing import Any
 
 import aiofiles
 import httpx
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ..auth.internal_auth import INTERNAL_HEADER, internal_header_decision
@@ -338,15 +338,21 @@ async def proxy_gemini_v1beta(path: str, request: Request) -> Response:
                 raise HTTPException(status_code=502, detail=f"Bad Gateway: {str(exc)}") from exc
 
 
-@router.post("/leads/ingest", response_model=LeadsIngestResponse)
-async def ingest_external_leads(payload: LeadsIngestRequest, request: Request) -> LeadsIngestResponse:
-    """Receive raw job listings from an edge harvester (e.g. Grok Cloud VM) and run Gemini lead triage."""
+def _require_internal_token(request: Request) -> None:
+    """Fail-closed dependency verifying X-Archon-Internal-Token before body parsing."""
     decision = internal_header_decision(request.headers.get(INTERNAL_HEADER))
     if decision == "absent":
         raise HTTPException(status_code=401, detail="Missing internal authentication token")
     if decision != "accepted":
         raise HTTPException(status_code=403, detail="Invalid internal authentication token")
 
+
+@router.post("/leads/ingest", response_model=LeadsIngestResponse)
+async def ingest_external_leads(
+    payload: LeadsIngestRequest,
+    _: None = Depends(_require_internal_token),
+) -> LeadsIngestResponse:
+    """Receive raw job listings from an edge harvester (e.g. Grok Cloud VM) and run Gemini lead triage."""
     from ..services.job_board_service import JobBoardService
 
     saved_count = await JobBoardService().identify_leads_and_save(payload.jobs)

@@ -75,17 +75,6 @@ db-reset:
 		echo "Cancelled"; \
 	fi
 
-# Verify database seed data
-verify-data:
-	@echo "Verifying database state inside docker container..."
-	@docker exec -i archon-server /venv/bin/python - < scripts/archive/verify_seed.py
-
-# Run Librarian Probe (Diagnostics)
-# --- 5-Persona Physical Health Gate ---
-persona-audit:
-	@echo "🔍 Performing Global Persona Physical Audit (Alice, Bob, Charlie, David, Agents)..."
-	@docker exec -i archon-server /venv/bin/python scripts/archive/persona_smoke_test.py
-
 # --- Automated Quality Gateway (Milestone 5) ---
 phase-audit-offline:
 	@python/.venv/bin/python scripts/phase_audit.py --offline
