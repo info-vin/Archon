@@ -306,68 +306,84 @@ class TelegramService:
                 await asyncio.sleep(0.5)  # 合法
         return overall_success
 
-    async def send_voice(
-        self,
-        voice_bytes: bytes,
-        caption: str | None = None,
-        filename: str = "briefing.wav",
-        parse_mode: str = "Markdown",
+    async def _send_media(
+        self, *, endpoint: str, field_name: str, proxy_b64_key: str, mime_type: str,
+        media_bytes: bytes, filename: str, caption: str | None = None,
+        parse_mode: str = "Markdown", reply_markup: dict[str, Any] | None = None,
     ) -> bool:
-        """Sends a native Telegram voice bubble (sendVoice) with proxy-first and direct fallback."""
+        """Shared proxy-first + direct-fallback media uploader for sendVoice / sendPhoto."""
         config = await self._get_config_async()
         bot_token, chat_id = config.telegram_token, config.telegram_chat_id
         if not bot_token or not chat_id:
-            msg = "TelegramService: TELEGRAM_TOKEN or TELEGRAM_TO not configured. Skipping voice dispatch."
+            msg = f"TelegramService: TELEGRAM_TOKEN or TELEGRAM_TO not configured. Skipping {endpoint}."
             logger.warning(msg)
             await self._log_to_db("ERROR", msg)
             return False
 
-        direct_url = f"{config.telegram_api_base_url.rstrip('/')}/bot{bot_token}/sendVoice"
+        direct_url = f"{config.telegram_api_base_url.rstrip('/')}/bot{bot_token}/{endpoint}"
         proxy_url = config.telegram_proxy_url
+        short_cap = caption[:1024] if caption else None
         for attempt in range(config.telegram_retries):
             try:
                 async with httpx.AsyncClient(timeout=config.telegram_timeout) as client:
                     if proxy_url:
                         try:
-                            proxy_payload: dict[str, str] = {
-                                "bot_token": bot_token,
-                                "chat_id": str(chat_id),
-                                "voice_base64": base64.b64encode(voice_bytes).decode("ascii"),
-                                "filename": filename,
-                            }
-                            if caption:
-                                proxy_payload["caption"] = caption[:1024]
+                            p_body: dict[str, Any] = {"bot_token": bot_token, "chat_id": str(chat_id), proxy_b64_key: base64.b64encode(media_bytes).decode("ascii"), "filename": filename}
+                            if short_cap:
+                                p_body["caption"] = short_cap
                             if parse_mode:
-                                proxy_payload["parse_mode"] = parse_mode
-                            p_resp = await client.post(proxy_url, json=proxy_payload)
+                                p_body["parse_mode"] = parse_mode
+                            if reply_markup:
+                                p_body["reply_markup"] = reply_markup
+                            p_resp = await client.post(proxy_url, json=p_body)
                             if p_resp.status_code == 400 and parse_mode:
-                                proxy_payload.pop("parse_mode", None)
-                                p_resp = await client.post(proxy_url, json=proxy_payload)
+                                p_body.pop("parse_mode", None)
+                                p_resp = await client.post(proxy_url, json=p_body)
                             p_resp.raise_for_status()
                             return True
                         except (httpx.RequestError, httpx.HTTPStatusError) as proxy_err:
-                            logger.warning(f"TelegramService: Proxy sendVoice failed ({proxy_err}), falling back to Direct...")
+                            logger.warning(f"TelegramService: Proxy {endpoint} failed ({proxy_err}), falling back to Direct...")
 
-                    form_data: dict[str, str] = {"chat_id": str(chat_id)}
-                    if caption:
-                        form_data["caption"] = caption[:1024]
+                    form: dict[str, str] = {"chat_id": str(chat_id)}
+                    if short_cap:
+                        form["caption"] = short_cap
                         if parse_mode:
-                            form_data["parse_mode"] = parse_mode
-                    resp = await client.post(direct_url, data=form_data, files={"voice": (filename, voice_bytes, "audio/wav")})
+                            form["parse_mode"] = parse_mode
+                    if reply_markup:
+                        form["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+                    resp = await client.post(direct_url, data=form, files={field_name: (filename, media_bytes, mime_type)})
                     if resp.status_code == 400 and parse_mode:
-                        form_data.pop("parse_mode", None)
-                        resp = await client.post(direct_url, data=form_data, files={"voice": (filename, voice_bytes, "audio/wav")})
+                        form.pop("parse_mode", None)
+                        resp = await client.post(direct_url, data=form, files={field_name: (filename, media_bytes, mime_type)})
                     resp.raise_for_status()
                     return True
             except Exception as e:
-                logger.warning(f"TelegramService: Failed to send voice bubble (Attempt {attempt + 1}/{config.telegram_retries}): {repr(e)}")
+                logger.warning(f"TelegramService: Failed {endpoint} (Attempt {attempt + 1}/{config.telegram_retries}): {repr(e)}")
                 if attempt < config.telegram_retries - 1:
                     await asyncio.sleep(2)  # 合法
-
-        await self._log_to_db("ERROR", "TelegramService: Exhausted retries for send_voice.")
+        await self._log_to_db("ERROR", f"TelegramService: Exhausted retries for {endpoint}.")
         if caption:
             await self.send_message(caption, parse_mode=parse_mode)
         return False
+
+    async def send_voice(
+        self, voice_bytes: bytes, caption: str | None = None, filename: str = "briefing.wav", parse_mode: str = "Markdown"
+    ) -> bool:
+        """Sends a native Telegram voice bubble (sendVoice) with proxy-first and direct fallback."""
+        return await self._send_media(
+            endpoint="sendVoice", field_name="voice", proxy_b64_key="voice_base64", mime_type="audio/wav",
+            media_bytes=voice_bytes, filename=filename, caption=caption, parse_mode=parse_mode,
+        )
+
+    async def send_photo(
+        self, photo_bytes: bytes, caption: str | None = None, filename: str = "executive_card.png",
+        parse_mode: str = "Markdown", reply_markup: dict[str, Any] | None = None,
+    ) -> bool:
+        """Sends a PNG photo card (sendPhoto) with optional inline keyboard buttons."""
+        return await self._send_media(
+            endpoint="sendPhoto", field_name="photo", proxy_b64_key="photo_base64", mime_type="image/png",
+            media_bytes=photo_bytes, filename=filename, caption=caption, parse_mode=parse_mode, reply_markup=reply_markup,
+        )
 
 
 telegram_service = TelegramService()

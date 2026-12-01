@@ -35,6 +35,7 @@ export default async function handler(req, res) {
       parse_mode,
       reply_markup,
       voice_base64,
+      photo_base64,
       caption,
       filename,
       callback_query_id,
@@ -48,13 +49,14 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Missing bot_token' });
     }
 
-    // 1. Voice bubble upload (sendVoice)
-    if (voice_base64) {
+    // 1. Media upload (sendVoice / sendPhoto)
+    if (voice_base64 || photo_base64) {
       if (!chat_id) {
         return res.status(400).json({ error: 'Missing chat_id' });
       }
-      const url = `https://api.telegram.org/bot${bot_token}/sendVoice`;
-      const audioBuffer = Buffer.from(voice_base64, 'base64');
+      const isPhoto = Boolean(photo_base64);
+      const url = `https://api.telegram.org/bot${bot_token}/${isPhoto ? 'sendPhoto' : 'sendVoice'}`;
+      const mediaBuffer = Buffer.from(isPhoto ? photo_base64 : voice_base64, 'base64');
       const formData = new FormData();
       formData.append('chat_id', String(chat_id));
       if (caption) {
@@ -63,8 +65,11 @@ export default async function handler(req, res) {
       if (parse_mode) {
         formData.append('parse_mode', String(parse_mode));
       }
-      const blob = new Blob([audioBuffer], { type: 'audio/wav' });
-      formData.append('voice', blob, filename || 'briefing.wav');
+      if (reply_markup) {
+        formData.append('reply_markup', typeof reply_markup === 'string' ? reply_markup : JSON.stringify(reply_markup));
+      }
+      const blob = new Blob([mediaBuffer], { type: isPhoto ? 'image/png' : 'audio/wav' });
+      formData.append(isPhoto ? 'photo' : 'voice', blob, filename || (isPhoto ? 'report_card.png' : 'briefing.wav'));
 
       const response = await fetch(url, { method: 'POST', body: formData });
       const data = await response.json();

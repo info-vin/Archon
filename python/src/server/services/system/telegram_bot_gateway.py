@@ -25,6 +25,7 @@ from src.server.services.settings_service import SettingsService
 from src.server.services.shared_constants import AI_AGENT_ROLES, AgentNames, AgentUUIDs
 from src.server.utils import get_supabase_client
 
+from .telegram_executive_card import handle_executive_decision_callback, is_executive_decision_callback
 from .telegram_lead_handlers import build_lead_card_payload, handle_lead_callback_query, is_lead_callback
 from .telegram_service import telegram_service
 
@@ -165,6 +166,15 @@ class TelegramBotGateway:
             return await handle_lead_callback_query(
                 action_raw=action_raw,
                 lead_id=item_id,
+                chat_id=chat_id,
+                callback_id=callback_id,
+                config=config,
+                post_api_fn=self._post_telegram_api,
+            )
+        if is_executive_decision_callback(data):
+            return await handle_executive_decision_callback(
+                action_raw=action_raw,
+                decision_id=item_id,
                 chat_id=chat_id,
                 callback_id=callback_id,
                 config=config,
