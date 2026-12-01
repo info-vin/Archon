@@ -73,6 +73,64 @@ async def create_info_request_task_logic(
         return False, {"error": str(e)}
 
 
+def _resolve_assignee_name(
+    task_service_instance: "TaskService", assignee: str, assignee_id: str | None
+) -> str:
+    if assignee not in ("User", DEFAULT_ASSIGNEE) and assignee:
+        return assignee
+
+    if assignee_id:
+        for name, uuid in AI_AGENT_ROLES.items():
+            if uuid == assignee_id:
+                return name
+        try:
+            p_query = task_service_instance.supabase_client.table("profiles").select("name").eq("id", assignee_id).limit(1)
+            success, p_res = task_service_instance.execute_query(
+                p_query, "Get human profile name", require_data=False
+            )
+            if success and p_res.get("data"):
+                name_val = p_res["data"][0].get("name")
+                if name_val:
+                    return str(name_val)
+        except Exception as ex:
+            logger.warning(f"Failed to fetch profile name for human user: {ex}")
+
+    return DEFAULT_ASSIGNEE
+
+
+def _reorder_tasks_if_needed(
+    task_service_instance: "TaskService", project_id: str, task_status: str, task_order: int
+) -> None:
+    if task_order <= 0:
+        return
+    try:
+        success, rpc_res = task_service_instance.execute_query(
+            task_service_instance.supabase_client.rpc(
+                "increment_task_orders",
+                {
+                    "p_project_id": project_id,
+                    "p_status": task_status,
+                    "p_start_order": task_order,
+                },
+            ),
+            error_context="Reordering tasks failed via RPC",
+        )
+        if not success:
+            raise Exception(rpc_res.get("error", "Unknown RPC error"))
+        logger.info(f"Reordered tasks in project {project_id} starting from order {task_order}")
+    except Exception as e:
+        logger.warning(f"Reordering tasks failed via RPC: {e}. Proceeding with task creation.")
+
+
+def _find_ai_agent_id(assignee: str, assignee_id: str | None) -> str | None:
+    if assignee_id in AI_AGENT_ROLES.values():
+        return assignee_id
+    for name, aid in AI_AGENT_ROLES.items():
+        if assignee and (name.startswith(assignee) or assignee in name):
+            return aid
+    return None
+
+
 async def create_task_logic(
     task_service_instance: "TaskService",
     project_id: str,
@@ -92,76 +150,27 @@ async def create_task_logic(
     crawler_target_id: str | None = None,
     schedule_config: dict[str, Any] | None = None,
 ) -> tuple[bool, dict[str, Any]]:
-    """
-    Create a new task under a project with automatic reordering.
-    """
+    """Create a new task under a project with automatic reordering."""
     try:
-        # Validate inputs
         if not title or not isinstance(title, str) or len(title.strip()) == 0:
             return False, {"error": "Task title is required and must be a non-empty string"}
-
         if not project_id or not isinstance(project_id, str):
             return False, {"error": "Project ID is required and must be a string"}
 
-        # SSOT/DRY: Auto-resolve assignee name from assignee_id if it's the legacy 'User' or DEFAULT_ASSIGNEE
-        if assignee in ("User", DEFAULT_ASSIGNEE) or not assignee:
-            # 1. Check if it's an AI Agent
-            if assignee_id:
-                for name, uuid in AI_AGENT_ROLES.items():
-                    if uuid == assignee_id:
-                        assignee = name
-                        break
-
-            # 2. If it's a human user but has an ID, look up their actual name
-            if assignee in ("User", DEFAULT_ASSIGNEE) and assignee_id:
-                try:
-                    p_query = task_service_instance.supabase_client.table("profiles").select("name").eq("id", assignee_id).limit(1)
-                    success, p_res = task_service_instance.execute_query(p_query, "Get human profile name", require_data=False)
-                    if success and p_res.get("data") and len(p_res["data"]) > 0:
-                        name_val = p_res["data"][0].get("name")
-                        if name_val:
-                            assignee = name_val
-                except Exception as ex:
-                    logger.warning(f"Failed to fetch profile name for human user: {ex}")
-
-            # 3. If it cannot be resolved (or no assignee_id), fallback to SSOT DEFAULT_ASSIGNEE
-            if assignee in ("User", DEFAULT_ASSIGNEE) or not assignee:
-                assignee = DEFAULT_ASSIGNEE
-
-        # Validate assignee
+        assignee = _resolve_assignee_name(task_service_instance, assignee, assignee_id)
         is_valid, error_msg = task_service_instance.validate_assignee(assignee)
         if not is_valid:
             return False, {"error": error_msg}
 
         task_status = "todo"
+        _reorder_tasks_if_needed(task_service_instance, project_id, task_status, task_order)
 
-        # REORDERING LOGIC: If inserting at a specific position, increment existing tasks
-        if task_order > 0:
-            try:
-                success, rpc_res = task_service_instance.execute_query(
-                    task_service_instance.supabase_client.rpc(
-                        "increment_task_orders",
-                        {
-                            "p_project_id": project_id,
-                            "p_status": task_status,
-                            "p_start_order": task_order,
-                        },
-                    ),
-                    error_context="Reordering tasks failed via RPC"
-                )
-                if not success:
-                    raise Exception(rpc_res.get("error", "Unknown RPC error"))
-                logger.info(f"Reordered tasks in project {project_id} starting from order {task_order}")
-            except Exception as e:
-                logger.warning(f"Reordering tasks failed via RPC: {e}. Proceeding with task creation.")
-
-        # Process knowledge_source_ids if provided
-        final_sources = sources or []
+        final_sources = list(sources or [])
         if knowledge_source_ids:
-            for sid in knowledge_source_ids:
-                final_sources.append({"source_id": sid, "type": "knowledge_item"})
+            final_sources.extend({"source_id": sid, "type": "knowledge_item"} for sid in knowledge_source_ids)
 
-        task_data = {
+        now_iso = datetime.now().isoformat()
+        task_data: dict[str, Any] = {
             "project_id": project_id,
             "title": title,
             "description": description,
@@ -175,59 +184,45 @@ async def create_task_logic(
             "is_recurring": is_recurring,
             "crawler_target_id": crawler_target_id,
             "schedule_config": schedule_config or {},
-            "created_at": datetime.now().isoformat(),
-            "updated_at": datetime.now().isoformat(),
+            "created_at": now_iso,
+            "updated_at": now_iso,
         }
-
         if feature:
             task_data["feature"] = feature
-
         if due_date:
             task_data["due_date"] = due_date.isoformat()
 
         create_query = task_service_instance.supabase_client.table("archon_tasks").insert(task_data)
-
         success_create, create_result = task_service_instance.execute_query(
             query_func=create_query, error_context="Failed to create task"
         )
+        if not success_create:
+            return False, create_result
 
-        if success_create:
-            task = create_result["data"][0]
+        task = create_result["data"][0]
+        agent_id = _find_ai_agent_id(assignee, assignee_id)
+        if agent_id:
+            task_service_instance._notify_ai_agent_of_assignment(task_id=task["id"], agent_id=agent_id)
 
-            # If the assignee is an AI agent (by ID or prefix), notify the MCP
-            agent_id = None
-            if assignee_id in AI_AGENT_ROLES.values():
-                agent_id = assignee_id
-            else:
-                for name, aid in AI_AGENT_ROLES.items():
-                    if assignee and (name.startswith(assignee) or assignee in name):
-                        agent_id = aid
-                        break
-
-            if agent_id:
-                task_service_instance._notify_ai_agent_of_assignment(task_id=task["id"], agent_id=agent_id)
-
-            return True, {
-                "task": {
-                    "id": task["id"],
-                    "project_id": task["project_id"],
-                    "title": task["title"],
-                    "description": task["description"],
-                    "status": task["status"],
-                    "assignee": task["assignee"],
-                    "assignee_id": task.get("assignee_id"),
-                    "collaborator_agent_ids": task.get("collaborator_agent_ids", []),
-                    "task_order": task["task_order"],
-                    "priority": task.get("priority"),
-                    "created_at": task["created_at"],
-                    "due_date": task.get("due_date"),
-                    "is_recurring": task.get("is_recurring"),
-                    "crawler_target_id": task.get("crawler_target_id"),
-                    "schedule_config": task.get("schedule_config"),
-                }
+        return True, {
+            "task": {
+                "id": task["id"],
+                "project_id": task["project_id"],
+                "title": task["title"],
+                "description": task["description"],
+                "status": task["status"],
+                "assignee": task["assignee"],
+                "assignee_id": task.get("assignee_id"),
+                "collaborator_agent_ids": task.get("collaborator_agent_ids", []),
+                "task_order": task["task_order"],
+                "priority": task.get("priority"),
+                "created_at": task["created_at"],
+                "due_date": task.get("due_date"),
+                "is_recurring": task.get("is_recurring"),
+                "crawler_target_id": task.get("crawler_target_id"),
+                "schedule_config": task.get("schedule_config"),
             }
-        return False, create_result
-
+        }
     except Exception as e:
         logger.error(f"Error creating task: {e}")
         return False, {"error": f"Error creating task: {str(e)}"}

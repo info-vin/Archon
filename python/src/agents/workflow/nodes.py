@@ -23,6 +23,106 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 
+_SUPERVISOR_NODE_ALIASES: dict[str, str] = {  # 合法
+    "bob": "marketbot",
+    "MarketBot": "marketbot",
+    "DevBot": "devbot",
+    "Summary": "summary",
+    "Librarian": "librarian",
+    "David": "david",
+}
+_DAILY_SUMMARY_ROLES = frozenset({"marketbot", "devbot", "summary", "librarian", "david", "bob"})  # 合法
+_DAILY_HISTORY_ROLES = frozenset({"MarketBot", "DevBot", "Summary", "Bob"})  # 合法
+
+
+def _resolve_supervisor_model() -> str:
+    model_name = os.getenv("SUPERVISOR_AGENT_MODEL")
+    if model_name:
+        return model_name
+    from src.server.config.model_ssot import SYSTEM_MODELS
+
+    return SYSTEM_MODELS.get("SUPERVISOR_MODEL", SYSTEM_MODELS["DEFAULT_PRO"]).replace("models/", "")
+
+
+def _load_workflow_routing(task_type: str | None) -> tuple[str, dict[str, str]]:
+    prompt_key = PromptNameEnum.WORKFLOW_SUPERVISOR_GENERAL
+    node_routing = {
+        "marketbot": "MarketBotNode",
+        "librarian": "LibrarianNode",
+        "summary": "SummaryNode",
+        "devbot": "DevBotNode",
+        "david": "DavidNode",
+    }
+    try:
+        from src.server.repositories.base_repository import BaseRepository
+        from src.server.utils import get_supabase_client
+
+        supabase = get_supabase_client()
+        repo = BaseRepository(supabase)
+        success, res = repo.execute_query(
+            supabase.table("archon_workflow_flows").select("*"),
+            "Failed to load workflow config",
+        )
+        if success and res.get("data"):
+            target_key = (task_type or "").lower().replace(" ", "").replace("_", "")
+            for flow in res["data"]:
+                wf_type = str(flow.get("workflow_type", "")).lower().replace(" ", "").replace("_", "")
+                if wf_type == target_key:
+                    prompt_key = flow.get("supervisor_prompt_name", prompt_key)
+                    db_routing = flow.get("node_routing")
+                    if isinstance(db_routing, dict):
+                        node_routing.update(db_routing)
+                    break
+    except Exception as e:
+        logger.warning(f"Failed to load dynamic workflow config from DB: {e}")
+    return prompt_key, node_routing
+
+
+def _apply_daily_anti_recursion(next_step: str, state: SharedState) -> str | None:
+    is_daily = (state.task_type or "").lower().replace(" ", "").replace("_", "") == "dailyexecutivesummary"
+    if not is_daily or not state.messages or next_step not in _DAILY_SUMMARY_ROLES:
+        return next_step
+    last_role = state.messages[-1].get("role")
+    if last_role != next_step and last_role not in _DAILY_HISTORY_ROLES:
+        return next_step
+    logger.warning(
+        f"⚠️ [Supervisor] Detected consecutive routing to '{next_step}' in Daily Summary. Auto-advancing workflow..."
+    )
+    if next_step in ("marketbot", "bob"):
+        return "devbot"
+    if next_step == "devbot":
+        return "summary"
+    if next_step == "summary":
+        return None
+    return next_step
+
+
+def _build_supervisor_target(
+    next_step: str, node_routing: dict[str, str], state: SharedState
+) -> MarketBotNode | LibrarianNode | SummaryNode | DevBotNode | DavidNode | End[str]:
+    if next_step == "end":
+        state.final_result = "Workflow completed successfully."
+        return End(state.final_result)
+    if next_step == "human":
+        state.final_result = "Escalated to human review."
+        return End(state.final_result)
+
+    normalized = _SUPERVISOR_NODE_ALIASES.get(next_step, next_step)
+    target_node_name = node_routing.get(normalized)
+    node_factories: dict[str, type[MarketBotNode | LibrarianNode | SummaryNode | DevBotNode | DavidNode]] = {
+        "MarketBotNode": MarketBotNode,
+        "LibrarianNode": LibrarianNode,
+        "SummaryNode": SummaryNode,
+        "DevBotNode": DevBotNode,
+        "DavidNode": DavidNode,
+    }
+    factory = node_factories.get(target_node_name or "")
+    if factory:
+        return factory()
+    state.final_result = f"Error: Unknown decision {normalized} or unmapped node {target_node_name}"
+    return End(state.final_result)
+
+
 # --- 2. Supervisor Node (The Brain) ---
 class SupervisorNode(BaseNode[SharedState, None, str]):
     async def run(
@@ -36,56 +136,14 @@ class SupervisorNode(BaseNode[SharedState, None, str]):
             ctx.state.final_result = "Circuit Breaker Tripped: Needs Human Review"
             return End(ctx.state.final_result)
 
-        model_name = os.getenv("SUPERVISOR_AGENT_MODEL")
-        if not model_name:
-            from src.server.config.model_ssot import SYSTEM_MODELS
-
-            model_name = SYSTEM_MODELS.get("SUPERVISOR_MODEL", SYSTEM_MODELS["DEFAULT_PRO"]).replace("models/", "")
-
         from src.server.services.prompt_service import prompt_service
-        from src.server.utils import get_supabase_client
 
-        task_type = ctx.state.task_type
+        model_name = _resolve_supervisor_model()
+        prompt_key, node_routing = _load_workflow_routing(ctx.state.task_type)
 
-        # 1. Try to load routing and prompt configuration from database dynamically
-        prompt_key = PromptNameEnum.WORKFLOW_SUPERVISOR_GENERAL
-        node_routing = {
-            "marketbot": "MarketBotNode",
-            "librarian": "LibrarianNode",
-            "summary": "SummaryNode",
-            "devbot": "DevBotNode",
-            "david": "DavidNode"
-        }
-
-        try:
-            from src.server.repositories.base_repository import BaseRepository
-
-            supabase = get_supabase_client()
-            repo = BaseRepository(supabase)
-            query = supabase.table("archon_workflow_flows").select("*")
-            success, res = repo.execute_query(query, "Failed to load workflow config")
-
-            if success and res.get("data"):
-                # Normalized matching ignoring case, spaces, and underscores
-                target_key = (task_type or "").lower().replace(" ", "").replace("_", "")
-                matched_flow = None
-                for flow in res["data"]:
-                    wf_type = str(flow.get("workflow_type", "")).lower().replace(" ", "").replace("_", "")
-                    if wf_type == target_key:
-                        matched_flow = flow
-                        break
-
-                if matched_flow:
-                    prompt_key = matched_flow.get("supervisor_prompt_name", prompt_key)
-                    db_routing = matched_flow.get("node_routing")
-                    if isinstance(db_routing, dict):
-                        node_routing.update(db_routing)
-        except Exception as e:
-            logger.warning(f"Failed to load dynamic workflow config from DB: {e}")
-
-        default_supervisor_prompt = "You are Charlie, the Supervisor. Please answer." # Kept minimal as SSOT is the source
-
-        system_prompt = prompt_service.get_prompt(prompt_key, default_supervisor_prompt)
+        system_prompt = prompt_service.get_prompt(
+            prompt_key, "You are Charlie, the Supervisor. Please answer."
+        )
 
         history_text = _build_pruned_history(ctx.state.messages)
         try:
@@ -102,61 +160,11 @@ class SupervisorNode(BaseNode[SharedState, None, str]):
             )
             logger.info(f"🧠 [Supervisor] Decision: {decision.next_node} (Reason: {decision.reasoning})")
 
-            next_step = decision.next_node
-
-            # Anti-recursion safeguard: prevent routing back-to-back to the exact same worker in Daily Summary
-            is_daily = (ctx.state.task_type or "").lower().replace(" ", "").replace("_", "") == "dailyexecutivesummary"
-            if is_daily:
-                if (
-                    ctx.state.messages
-                    and next_step in ["marketbot", "devbot", "summary", "librarian", "david", "bob"]
-                    and ctx.state.messages[-1].get("role") in [next_step, "MarketBot", "DevBot", "Summary", "Bob"]
-                ):
-                    logger.warning(
-                        f"⚠️ [Supervisor] Detected consecutive routing to '{next_step}' in Daily Summary. Auto-advancing workflow..."
-                    )
-                    if next_step in ["marketbot", "bob"]:
-                        next_step = "devbot"
-                    elif next_step == "devbot":
-                        next_step = "summary"
-                    elif next_step == "summary":
-                        ctx.state.final_result = "Workflow completed successfully."
-                        return End(ctx.state.final_result)
-
-            if next_step == "end":
+            guarded_step = _apply_daily_anti_recursion(decision.next_node, ctx.state)
+            if guarded_step is None:
                 ctx.state.final_result = "Workflow completed successfully."
                 return End(ctx.state.final_result)
-            elif next_step == "human":
-                ctx.state.final_result = "Escalated to human review."
-                return End(ctx.state.final_result)
-
-            # Node alias normalization (e.g. "bob" or "MarketBot" -> "marketbot")
-            if next_step in ["bob", "MarketBot"]:
-                next_step = "marketbot"
-            elif next_step in ["DevBot"]:
-                next_step = "devbot"
-            elif next_step in ["Summary"]:
-                next_step = "summary"
-            elif next_step in ["Librarian"]:
-                next_step = "librarian"
-            elif next_step in ["David"]:
-                next_step = "david"
-
-            # Map the next node routing name from database to static Class Node return signatures
-            target_node_name = node_routing.get(next_step)
-            if target_node_name == "MarketBotNode":
-                return MarketBotNode()
-            elif target_node_name == "LibrarianNode":
-                return LibrarianNode()
-            elif target_node_name == "SummaryNode":
-                return SummaryNode()
-            elif target_node_name == "DevBotNode":
-                return DevBotNode()
-            elif target_node_name == "DavidNode":
-                return DavidNode()
-            else:
-                ctx.state.final_result = f"Error: Unknown decision {next_step} or unmapped node {target_node_name}"
-                return End(ctx.state.final_result)
+            return _build_supervisor_target(guarded_step, node_routing, ctx.state)
 
         except Exception as e:
             logger.error(f"Supervisor error: {e}", exc_info=True)

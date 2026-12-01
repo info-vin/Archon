@@ -23,6 +23,7 @@ SYSTEM_MODELS = {
     # Tier-2/3 Fallback Models (SSOT for ResilientCompletions)
     "HF_FALLBACK_MODEL": "google/gemma-2-2b-it",
     "OLLAMA_FALLBACK_MODEL": "gemma3",
+    "OFFLINE_EMBEDDING": "all-MiniLM-L6-v2",
 }
 
 DEFAULT_MODEL_LATENCY_MS = 150
