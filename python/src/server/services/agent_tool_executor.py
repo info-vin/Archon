@@ -37,8 +37,16 @@ class AgentToolExecutor:
             # 1. Fetch unified XP rankings
             rankings = await stats_service.get_agent_xp_stats()
 
-            # 2. Extract level for the specific agent using slug (agent_id)
-            agent_xp_info = next((r for r in rankings if r.get("agent_id") == agent_id), None)
+            # 2. Extract level for the specific agent (supports both 'dev-bot' and 'ai-dev-bot' slugs)
+            norm_id = agent_id.lower().removeprefix("ai-").replace("_", "-")
+            agent_xp_info = next(
+                (
+                    r
+                    for r in rankings
+                    if str(r.get("agent_id") or "").lower().removeprefix("ai-").replace("_", "-") == norm_id
+                ),
+                None,
+            )
 
             if not agent_xp_info:
                 get_logger(__name__).warning(

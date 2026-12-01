@@ -153,7 +153,9 @@ async def run_monthly_agent_rules_compaction(
         stats["entries_after"] += after_cnt
 
         if compacted_text != original_text:
-            md_file.write_text(compacted_text, encoding="utf-8")
+            # Stateless containers (e.g. HF Space) must not mutate ephemeral local .agents/rules/ files.
+            if rules_dir is not None or jules_dir is not None:
+                md_file.write_text(compacted_text, encoding="utf-8")
             stats["files_modified"] += 1
 
     summary_msg = (

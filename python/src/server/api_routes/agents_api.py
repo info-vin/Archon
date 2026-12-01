@@ -51,7 +51,9 @@ async def get_assignable_agents(
 # Phase 5.9.13: Agent DB State Checkpointing & HITL Endpoints
 
 @router.get("/approvals/pending", response_model=list[ApprovalRequestResponse])
-async def get_pending_approvals() -> list[ApprovalRequestResponse]:
+async def get_pending_approvals(
+    current_user: UserProfileDTO = Depends(get_current_user),
+) -> list[ApprovalRequestResponse]:
     """
     Get all active PENDING human approval requests for sensitive agent tool calls.
     """
@@ -107,15 +109,28 @@ async def review_approval(
 
 
 @router.post("/tasks/{conversation_id}/resume", response_model=ResumeExecutionResult)
-async def resume_agent_task(conversation_id: str) -> ResumeExecutionResult:
+async def resume_agent_task(
+    conversation_id: str,
+    current_user: UserProfileDTO = Depends(get_current_user),
+) -> ResumeExecutionResult:
     """
-    Resume an agent task execution from its latest checkpoint.
+    Resume an agent task execution from its latest checkpoint via WorkflowEngine.
     """
     try:
-        from src.agents.execution_engine import AgentExecutionEngine
-        engine = AgentExecutionEngine()
-        res = await engine.resume_execution(conversation_id=conversation_id)
-        return res
+        from src.agents.workflow.engine import WorkflowEngine
+
+        engine = WorkflowEngine()
+        res = await engine.resume_from_checkpoint(conversation_id=conversation_id)
+        if not res.get("success", True) and "No checkpoint found" in str(res.get("error", "")):
+            raise ValueError(str(res["error"]))
+        return ResumeExecutionResult(
+            status="COMPLETED" if res.get("success", True) else "FAILED",
+            conversation_id=conversation_id,
+            step_index=int(res.get("step_count", 0)),
+            message=str(res.get("error") or "Resumed via WorkflowEngine"),
+            state_snapshot={"messages": res.get("messages", [])},
+            agent_role=res.get("agent_role"),
+        )
     except ValueError as ve:
         raise HTTPException(status_code=404, detail=str(ve)) from ve
     except Exception as e:
@@ -124,7 +139,10 @@ async def resume_agent_task(conversation_id: str) -> ResumeExecutionResult:
 
 
 @router.get("/checkpoints/{conversation_id}", response_model=list[AgentCheckpointResponse])
-async def list_agent_checkpoints(conversation_id: str) -> list[AgentCheckpointResponse]:
+async def list_agent_checkpoints(
+    conversation_id: str,
+    current_user: UserProfileDTO = Depends(get_current_user),
+) -> list[AgentCheckpointResponse]:
     """
     Get all state checkpoints for a given agent conversation.
     """

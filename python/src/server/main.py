@@ -89,6 +89,7 @@ from .api_routes.marketing_api import router as marketing_router  # NEW IMPORT
 from .api_routes.mcp_api import router as mcp_api_router  # NEW IMPORT
 from .api_routes.migration_api import router as migration_router
 from .api_routes.ollama import router as ollama_router
+from .api_routes.pages_api import router as pages_router
 from .api_routes.progress_api import router as progress_router
 from .api_routes.projects import router as projects_router
 from .api_routes.prompts_api import router as prompts_router  # MISSING
@@ -181,6 +182,7 @@ app.include_router(agent_chat_router)
 app.include_router(audio_router)
 app.include_router(progress_router)
 app.include_router(knowledge_router)
+app.include_router(pages_router)
 app.include_router(agents_router)
 app.include_router(prompts_router)
 app.include_router(ollama_router)

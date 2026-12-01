@@ -102,17 +102,11 @@ class MetaTwinService(BaseRepository):
                     "issue": "RATE_LIMIT_RISK",
                     "reason": f"Detected {rate_limit_hits} rate limit errors in the last hour."
                 })
-
-                # Apply Actuator: Switch to fallback model from SSOT
-                from src.server.config.model_ssot import SYSTEM_MODELS
-
-                fallback_success = await self.switch_model_to_fallback(agent_name, SYSTEM_MODELS["DEFAULT_TEXT"])
-                if fallback_success:
-                    corrections.append({
-                        "agent": agent_name,
-                        "action": "MODEL_SWAP",
-                        "details": "Swapped DEFAULT_PRO model to DEFAULT_TEXT (Lite) fallback."
-                    })
+                corrections.append({
+                    "agent": agent_name,
+                    "action": "ALERT_LOGGED",
+                    "details": "Recorded rate-limit anomaly in archon_logs for operator review."
+                })
 
             # Scenario B: Stuck in loop / Infinite calls (High error count)
             elif error_count >= 5:
@@ -121,24 +115,20 @@ class MetaTwinService(BaseRepository):
                     "issue": "STUCK_IN_LOOP",
                     "reason": f"Detected high error frequency ({error_count} errors) suggesting execution loop."
                 })
-
-                # Apply Actuator: Throttle concurrency / Cooldown
-                throttle_success = await self.throttle_concurrency(agent_name, 1)
-                if throttle_success:
-                    corrections.append({
-                        "agent": agent_name,
-                        "action": "THROTTLE_CONCURRENCY",
-                        "details": "Conformed execution rate limit to 1 concurrent request."
-                    })
+                corrections.append({
+                    "agent": agent_name,
+                    "action": "ALERT_LOGGED",
+                    "details": "Recorded high-error-frequency anomaly in archon_logs for operator review."
+                })
 
         # Log audit outcomes to archon_logs as system trace
-        if corrections:
+        if diagnoses:
             try:
                 query = self.supabase_client.table("archon_logs").insert({ # 合法
-                    "level": "INFO",
+                    "level": "WARNING",
                     "source": "MetaTwinService",
                     "type": "system",
-                    "message": f"Self-healing executed: {len(corrections)} corrections applied.",
+                    "message": f"Telemetry audit detected {len(diagnoses)} agent anomalies.",
                     "details": {"diagnoses": diagnoses, "corrections": corrections}
                 })
                 self.execute_query(query, "Failed to insert audit outcome log", require_data=False)
@@ -152,45 +142,6 @@ class MetaTwinService(BaseRepository):
             "diagnoses": diagnoses,
             "corrections": corrections
         }
-
-    async def switch_model_to_fallback(self, agent_name: str, fallback_model: str) -> bool:
-        """
-        Actuator: Swaps active system models dynamically to prevent further rate limits.
-        """
-        logger.info(f"MetaTwin: Swapping agent {agent_name} model to {fallback_model}")
-        try:
-            from ...config.model_ssot import SYSTEM_MODELS
-            # Update physical models mapping in memory
-            SYSTEM_MODELS["DEFAULT_PRO"] = fallback_model
-
-            # Persist setting to DB so it propagates
-            query = self.supabase_client.table("archon_settings").upsert({ # 合法
-                "key": f"MODEL_OVERRIDE_{agent_name.upper()}",
-                "value": fallback_model,
-                "description": f"Auto-Healing Model Override by MetaTwin at {datetime.now(UTC).isoformat()}"
-            }, on_conflict="key")
-            self.execute_query(query, "Model override failed", require_data=False)
-            return True
-        except Exception as e:
-            logger.error(f"MetaTwin: Model override failed for {agent_name}: {e}")
-            return False
-
-    async def throttle_concurrency(self, agent_name: str, new_limit: int) -> bool:
-        """
-        Actuator: Dynamically scales down concurrency limits for the specified agent.
-        """
-        logger.info(f"MetaTwin: Throttling agent {agent_name} concurrency limit to {new_limit}")
-        try:
-            query = self.supabase_client.table("archon_settings").upsert({ # 合法
-                "key": f"CRAWL_CONCURRENT_MAX_{agent_name.upper()}",
-                "value": str(new_limit),
-                "description": f"Auto-Healing Concurrency Limit by MetaTwin at {datetime.now(UTC).isoformat()}"
-            }, on_conflict="key")
-            self.execute_query(query, "Throttling failed", require_data=False)
-            return True
-        except Exception as e:
-            logger.error(f"MetaTwin: Throttling failed for {agent_name}: {e}")
-            return False
 
 
 # Singleton Instance

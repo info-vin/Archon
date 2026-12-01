@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -50,39 +50,30 @@ async def test_run_telemetry_audit_rate_limit_risk(service, mock_supabase):
     mock_supabase.table.return_value.select.return_value.gt.return_value = mock_query
     service.execute_query = MagicMock(return_value=(True, {"data": mock_logs}))
 
-    service.switch_model_to_fallback = AsyncMock(return_value=True)
-
     result = await service.run_telemetry_audit()
 
     assert result["status"] == "completed"
     assert result["diagnoses_count"] == 1
     assert result["corrections_count"] == 1
     assert result["diagnoses"][0]["issue"] == "RATE_LIMIT_RISK"
-    assert result["corrections"][0]["action"] == "MODEL_SWAP"
+    assert result["corrections"][0]["action"] == "ALERT_LOGGED"
 
 
 @pytest.mark.asyncio
-async def test_switch_model_to_fallback(service, mock_supabase):
-    from src.server.config.model_ssot import SYSTEM_MODELS
+async def test_run_telemetry_audit_stuck_in_loop(service, mock_supabase):
+    mock_logs = [
+        {"source": "loop_agent", "level": "ERROR", "message": f"Unhandled failure {i}", "created_at": "2026-01-01T00:00:00Z"}
+        for i in range(5)
+    ]
 
-    orig_pro = SYSTEM_MODELS.get("DEFAULT_PRO")
-    try:
-        mock_upsert = MagicMock()
-        mock_supabase.table.return_value.upsert.return_value = mock_upsert
-        service.execute_query = MagicMock(return_value=(True, {}))
+    mock_query = MagicMock()
+    mock_supabase.table.return_value.select.return_value.gt.return_value = mock_query
+    service.execute_query = MagicMock(return_value=(True, {"data": mock_logs}))
 
-        success = await service.switch_model_to_fallback("test_agent", "models/gemini-3.1-flash-lite")
-        assert success is True
-    finally:
-        if orig_pro:
-            SYSTEM_MODELS["DEFAULT_PRO"] = orig_pro
+    result = await service.run_telemetry_audit()
 
-
-@pytest.mark.asyncio
-async def test_throttle_concurrency(service, mock_supabase):
-    mock_upsert = MagicMock()
-    mock_supabase.table.return_value.upsert.return_value = mock_upsert
-    service.execute_query = MagicMock(return_value=(True, {}))
-
-    success = await service.throttle_concurrency("test_agent", 1)
-    assert success is True
+    assert result["status"] == "completed"
+    assert result["diagnoses_count"] == 1
+    assert result["corrections_count"] == 1
+    assert result["diagnoses"][0]["issue"] == "STUCK_IN_LOOP"
+    assert result["corrections"][0]["action"] == "ALERT_LOGGED"

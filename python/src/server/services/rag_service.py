@@ -4,7 +4,7 @@ from typing import Any
 import httpx
 
 from src.server.repositories.base_repository import BaseRepository
-from src.server.services.credential_service import CredentialService
+from src.server.services.embeddings.embedding_service import create_embedding
 from src.server.utils import get_supabase_client
 
 logger = logging.getLogger(__name__)
@@ -13,31 +13,8 @@ logger = logging.getLogger(__name__)
 class RagService:
     @staticmethod
     async def get_hf_embedding(text: str) -> list[float]:
-        # SSOT: Model from environment variable
-        from src.server.services.settings_service import SettingsService
-        hf_model_id = SettingsService().get_setting("HF_EMBEDDING_MODEL") or "sentence-transformers/all-mpnet-base-v2"
-        hf_api_url = f"https://router.huggingface.co/hf-inference/models/{hf_model_id}/pipeline/feature-extraction"
-
-        credential_service = CredentialService()
-        hf_token = await credential_service.get_credential("HF_TOKEN")
-
-        if not hf_token:
-            raise ValueError("HF_TOKEN is missing")
-
-        headers = {"Authorization": f"Bearer {hf_token}"}
-        payload = {"inputs": text}
-
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(hf_api_url, headers=headers, json=payload)
-            if response.status_code != 200:
-                raise RuntimeError(f"HF API Error: {response.status_code} - {response.text}")
-
-            vector = response.json()
-            if isinstance(vector, list) and len(vector) > 0 and isinstance(vector[0], list):
-                vector = vector[0]
-
-            from typing import cast
-            return cast(list[float], vector)
+        """Generate query embedding via the unified embedding SSOT (no hardcoded HF model)."""
+        return await create_embedding(text)
 
     @staticmethod
     async def hybrid_search(

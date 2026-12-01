@@ -38,15 +38,11 @@ async def test_run_log_patrol_creates_task():
 
     mock_agent_service = AsyncMock()
 
-    mock_self_tuning_service = AsyncMock()
-    mock_self_tuning_service.tune_prompt_from_error.return_value = {"success": True, "proposal_id": "prop-1"}
-
     # We patch ALL possible paths to be absolutely sure
     with (
         patch("src.server.utils.get_supabase_client", return_value=mock_supabase),
         patch("src.server.services.projects.task_service.task_service", mock_task_service),
         patch("src.server.services.agent_service.agent_service", mock_agent_service),
-        patch("src.server.services.system.self_tuning_service.self_tuning_service", mock_self_tuning_service),
     ):
         # Execute
         await scheduler_service._run_log_patrol()
@@ -61,8 +57,6 @@ async def test_run_log_patrol_creates_task():
         _, call_kwargs = mock_agent_service.run_agent_task.call_args
         assert call_kwargs.get("task_id") == "task-repair-1"
         assert call_kwargs.get("agent_id") == "bcb00484-30bd-46fb-9e39-84b2ec4ced31"
-
-        mock_self_tuning_service.tune_prompt_from_error.assert_called_once_with("log-1")
 
 
 @pytest.mark.asyncio
