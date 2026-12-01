@@ -13,6 +13,122 @@ from .base import MockLLMClient, UsageTrackingClient
 logger = get_logger(__name__)
 
 
+async def _resolve_provider_settings(
+    provider: str | None,
+    use_embedding_provider: bool,
+    resolved_api_key: str | None,
+) -> tuple[str, str | None, str | None]:
+    from ..credentials.provider_configs import _get_provider_api_key, _get_provider_base_url, get_active_provider
+    from ..llm_provider_service import credential_service, get_cached_settings, set_cached_settings
+
+    if provider:
+        if not resolved_api_key:
+            resolved_api_key = await _get_provider_api_key(credential_service, provider)
+        cache_key = "rag_strategy_settings"
+        rag_settings = get_cached_settings(cache_key)
+        if rag_settings is None:
+            rag_settings = await credential_service.get_credentials_by_category("rag_strategy")
+            if isinstance(rag_settings, dict):
+                set_cached_settings(cache_key, rag_settings)
+        resolved_base_url = _get_provider_base_url(provider, rag_settings) if provider != "ollama" else None
+        return provider, resolved_api_key, resolved_base_url
+
+    service_type = "embedding" if use_embedding_provider else "llm"
+    cache_key = f"provider_config_{service_type}"
+    config = get_cached_settings(cache_key)
+    if config is None:
+        config = await get_active_provider(credential_service, service_type)
+        if isinstance(config, dict):
+            set_cached_settings(cache_key, config)
+    provider_name = config["provider"]
+    if not resolved_api_key:
+        resolved_api_key = config["api_key"]
+    resolved_base_url = config["base_url"] if provider_name != "ollama" else None
+    return provider_name, resolved_api_key, resolved_base_url
+
+
+def _validate_api_key(resolved_api_key: str | None) -> str | None:
+    if not resolved_api_key:
+        return None
+    if len(resolved_api_key.strip()) == 0:
+        return None
+    if len(resolved_api_key) > 500:
+        raise ValueError("API key length exceeds security limits")
+    if any(char in resolved_api_key for char in ["\n", "\r", "\t", "\0"]):
+        raise ValueError("API key contains invalid characters")
+    return resolved_api_key
+
+
+async def _build_provider_client(
+    provider_name: str,
+    resolved_api_key: str | None,
+    base_url: str | None,
+    instance_type: str | None,
+    use_embedding_provider: bool,
+) -> openai.AsyncOpenAI:
+    from ..llm_provider_service import credential_service
+
+    if provider_name == "openai":
+        return openai.AsyncOpenAI(api_key=resolved_api_key)
+    if provider_name == "ollama":
+        url = await _get_optimal_ollama_instance(instance_type, use_embedding_provider, base_url)
+        return openai.AsyncOpenAI(api_key="ollama", base_url=url)
+    if provider_name == "google":
+        if not resolved_api_key:
+            raise ValueError("Google API key not found")
+        return openai.AsyncOpenAI(
+            api_key=resolved_api_key,
+            base_url=NetworkConfig().google_base_url,
+            default_headers={"x-goog-api-key": resolved_api_key.strip()},
+        )
+    if provider_name == "grok":
+        if not resolved_api_key:
+            raise ValueError("Grok API key not found - set GROK_API_KEY environment variable")
+        return openai.AsyncOpenAI(api_key=resolved_api_key, base_url=base_url or "https://api.x.ai/v1")  # 合法
+    if provider_name == "openrouter":
+        if not resolved_api_key:
+            raise ValueError("OpenRouter API key not found")
+        return openai.AsyncOpenAI(
+            api_key=resolved_api_key,
+            base_url=base_url or NetworkConfig().openrouter_base_url,
+            default_headers={
+                "HTTP-Referer": "https://github.com/info-vin/Archon",  # 合法
+                "X-Title": "Archon AI",
+            },
+        )
+    if provider_name == "anthropic":
+        if not resolved_api_key:
+            raise ValueError("Anthropic API key not found")
+        return openai.AsyncOpenAI(
+            api_key=resolved_api_key,
+            base_url=base_url or NetworkConfig().anthropic_base_url,
+        )
+    if provider_name == "huggingface":
+        if not resolved_api_key:
+            resolved_api_key = await credential_service.get_credential("HF_TOKEN")
+        if not resolved_api_key:
+            raise ValueError("Hugging Face API token (HF_TOKEN) not found")
+        return openai.AsyncOpenAI(
+            api_key=resolved_api_key,
+            base_url=base_url or NetworkConfig().hf_base_url,
+        )
+    return openai.AsyncOpenAI(api_key=resolved_api_key or "unused", base_url=base_url)
+
+
+async def _close_client_safely(client: Any) -> None:
+    if not client:
+        return
+    close_method = getattr(client, "aclose", getattr(client, "close", None))
+    if not callable(close_method):
+        return
+    if inspect.iscoroutinefunction(close_method):
+        await close_method()
+    else:
+        res = close_method()
+        if inspect.isawaitable(res):
+            await res
+
+
 @asynccontextmanager
 async def get_llm_client(
     provider: str | None = None,
@@ -24,63 +140,21 @@ async def get_llm_client(
     api_key: str | None = None,
 ) -> AsyncIterator[Any]:
     """Create an async OpenAI-compatible client based on the configured provider."""
-    # LATE IMPORT to ensure physical identity with test patches in Facade
-    from ..credentials.provider_configs import _get_provider_api_key, _get_provider_base_url, get_active_provider
-    from ..llm_provider_service import (
-        credential_service,
-        get_cached_settings,
-        is_valid_provider,
-        sanitize_for_log,
-        set_cached_settings,
-    )
+    from ..llm_provider_service import is_valid_provider, sanitize_for_log
 
-    resolved_api_key = api_key
-    client = None
-    provider_name = provider
-
+    client: Any = None
     try:
-        if provider:
-            provider_name = provider
-            if not resolved_api_key:
-                resolved_api_key = await _get_provider_api_key(credential_service, provider)
-            cache_key = "rag_strategy_settings"
-            rag_settings = get_cached_settings(cache_key)
-            if rag_settings is None:
-                rag_settings = await credential_service.get_credentials_by_category("rag_strategy")
-                if isinstance(rag_settings, dict):
-                    set_cached_settings(cache_key, rag_settings)
-            if provider != "ollama":
-                base_url = _get_provider_base_url(provider, rag_settings)
-            else:
-                base_url = None
-        else:
-            service_type = "embedding" if use_embedding_provider else "llm"
-            cache_key = f"provider_config_{service_type}"
-            config = get_cached_settings(cache_key)
-            if config is None:
-                config = await get_active_provider(credential_service, service_type)
-                if isinstance(config, dict):
-                    set_cached_settings(cache_key, config)
-            provider_name = config["provider"]
-            if not resolved_api_key:
-                resolved_api_key = config["api_key"]
-            if provider_name != "ollama":
-                base_url = config["base_url"]
-            else:
-                base_url = None
+        provider_name, resolved_api_key, resolved_base_url = await _resolve_provider_settings(
+            provider, use_embedding_provider, api_key
+        )
+        base_url = resolved_base_url if base_url is None else base_url
 
         if not is_valid_provider(provider_name):
             raise ValueError(f"Unsupported LLM provider: {provider_name}")
 
-        if resolved_api_key:
-            if len(resolved_api_key.strip()) == 0:
-                resolved_api_key = None
-            elif len(resolved_api_key) > 500:
-                raise ValueError("API key length exceeds security limits")
-            if resolved_api_key and any(char in resolved_api_key for char in ["\n", "\r", "\t", "\0"]):
-                raise ValueError("API key contains invalid characters")
+        resolved_api_key = _validate_api_key(resolved_api_key)
 
-        if not resolved_api_key and provider_name in ["openai", "google", "anthropic", "grok", "openrouter"]: # 合法
+        if not resolved_api_key and provider_name in ["openai", "google", "anthropic", "grok", "openrouter"]:  # 合法
             if provider_name == "openai":
                 try:
                     url = await _get_optimal_ollama_instance("chat", False, base_url)
@@ -92,6 +166,7 @@ async def get_llm_client(
                     raise ValueError("OpenAI API key not found and Ollama fallback failed") from None
             else:
                 from ...config.config import get_config
+
                 if not get_config().is_testing:
                     raise ValueError(
                         f"CRITICAL: {provider_name.capitalize()} API key not found in environment or database. "
@@ -104,71 +179,17 @@ async def get_llm_client(
         safe_p = sanitize_for_log(provider_name) if provider_name else "unknown"
         logger.info(f"Creating LLM client for provider: {safe_p}")
 
-        if provider_name == "openai" and not client:
-            client = openai.AsyncOpenAI(api_key=resolved_api_key)
-        elif provider_name == "ollama":
-            url = await _get_optimal_ollama_instance(instance_type, use_embedding_provider, base_url)
-            client = openai.AsyncOpenAI(api_key="ollama", base_url=url)
-        elif provider_name == "google":
-            if not resolved_api_key:
-                raise ValueError("Google API key not found")
-            google_url = NetworkConfig().google_base_url
-            client = openai.AsyncOpenAI(
-                api_key=resolved_api_key,
-                base_url=google_url,
-                default_headers={"x-goog-api-key": resolved_api_key.strip()},
+        if not client:
+            client = await _build_provider_client(
+                provider_name, resolved_api_key, base_url, instance_type, use_embedding_provider
             )
-        elif provider_name == "grok":
-            if not resolved_api_key:
-                raise ValueError("Grok API key not found - set GROK_API_KEY environment variable")
-            client = openai.AsyncOpenAI(api_key=resolved_api_key, base_url=base_url or "https://api.x.ai/v1") # 合法
-        elif provider_name == "openrouter":
-            if not resolved_api_key:
-                raise ValueError("OpenRouter API key not found")
-            client = openai.AsyncOpenAI(
-                api_key=resolved_api_key,
-                base_url=base_url or NetworkConfig().openrouter_base_url,
-                default_headers={
-                    "HTTP-Referer": "https://github.com/info-vin/Archon", # 合法
-                    "X-Title": "Archon AI",
-                },
-            )
-        elif provider_name == "anthropic":
-            # Anthropic uses a different SDK typically, but many proxies support OpenAI-compatible access
-            if not resolved_api_key:
-                raise ValueError("Anthropic API key not found")
-            client = openai.AsyncOpenAI(
-                api_key=resolved_api_key, base_url=base_url or NetworkConfig().anthropic_base_url
-            )
-        elif provider_name == "huggingface":
-            if not resolved_api_key:
-                from ..llm_provider_service import credential_service
-                resolved_api_key = await credential_service.get_credential("HF_TOKEN")
-            if not resolved_api_key:
-                raise ValueError("Hugging Face API token (HF_TOKEN) not found")
-            client = openai.AsyncOpenAI(
-                api_key=resolved_api_key,
-                base_url=base_url or NetworkConfig().hf_base_url
-            )
-        else:
-            if not client:
-                client = openai.AsyncOpenAI(api_key=resolved_api_key or "unused", base_url=base_url)
 
         if client and hasattr(client, "chat") and hasattr(client.chat, "completions"):
             yield UsageTrackingClient(client, user_id, request_id or str(uuid.uuid4()), provider_name or "unknown")
         else:
             yield client
-
     finally:
-        if client:
-            close_method = getattr(client, "aclose", getattr(client, "close", None))
-            if callable(close_method):
-                if inspect.iscoroutinefunction(close_method):
-                    await close_method()
-                else:
-                    res = close_method()
-                    if inspect.isawaitable(res):
-                        await res
+        await _close_client_safely(client)
 
 
 async def create_embedding_client(config: dict[str, Any]) -> openai.AsyncOpenAI:

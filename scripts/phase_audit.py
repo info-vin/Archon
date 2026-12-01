@@ -518,16 +518,26 @@ def duplication_and_complexity_audit(
         except SyntaxError:
             continue
 
+        def _calc_fn_cc(fn_node: ast.AST) -> int:
+            cc = 1
+            stack = list(ast.iter_child_nodes(fn_node))
+            while stack:
+                child = stack.pop()
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    # Do not fold nested function/class complexity into the outer wrapper.
+                    continue
+                if isinstance(child, cc_nodes):
+                    cc += 1
+                elif isinstance(child, ast.BoolOp):
+                    cc += max(0, len(child.values) - 1)
+                elif isinstance(child, ast.comprehension):
+                    cc += len(child.ifs)
+                stack.extend(ast.iter_child_nodes(child))
+            return cc
+
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                cc = 1
-                for child in ast.walk(node):
-                    if isinstance(child, cc_nodes):
-                        cc += 1
-                    elif isinstance(child, ast.BoolOp):
-                        cc += max(0, len(child.values) - 1)
-                    elif isinstance(child, ast.comprehension):
-                        cc += len(child.ifs)
+                cc = _calc_fn_cc(node)
                 if cc > cc_warn_threshold:
                     high_cc.append((str(file_path), node.name, cc))
 

@@ -68,8 +68,21 @@ async def test_scheduler_jobs_configuration():
     assert str(token_hour_field) == str(config.dynamic_token_analysis_hour)
     assert str(token_minute_field) == str(config.dynamic_token_analysis_minute)
 
-    # Verify monthly_agent_rules_compaction monthly cron schedule (day=1, hour=9, minute=30)
-    agent_rules_trigger = job_triggers.get("monthly_agent_rules_compaction_recurring")
+    # By default (enable_engineering_audit_jobs=False), low-ROI engineering audit jobs are skipped
+    assert "meta_twin_audit_recurring" not in job_triggers
+    assert "monthly_agent_rules_compaction_recurring" not in job_triggers
+    assert "infrastructure_audit_recurring" not in job_triggers
+    assert len(job_triggers) == 26
+
+    # When explicitly enabled via ENABLE_ENGINEERING_AUDIT_JOBS=True, verify monthly_agent_rules_compaction
+    with patch(
+        "src.server.services.settings_service.SettingsService.get_all_settings",
+        return_value={"ENABLE_ENGINEERING_AUDIT_JOBS": True},
+    ):
+        await scheduler_service._schedule_jobs()
+        enabled_triggers = {job.id: job.trigger for job in scheduler_service._scheduler.get_jobs()}
+
+    agent_rules_trigger = enabled_triggers.get("monthly_agent_rules_compaction_recurring")
     assert isinstance(agent_rules_trigger, CronTrigger)
     assert str(agent_rules_trigger.timezone) == "Asia/Taipei"
     rules_day_field = next(f for f in agent_rules_trigger.fields if f.name == "day")

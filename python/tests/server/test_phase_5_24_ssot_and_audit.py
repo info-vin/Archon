@@ -55,10 +55,12 @@ class TestPhaseAuditOfflineMode:
     def test_duplication_and_complexity_audit_detects_metrics(self, tmp_path: Path) -> None:
         sample = tmp_path / "sample.py"
         sample.write_text(
-            "def complex_fn(a: int, b: int) -> int:\n"
-            "    if a > 0 and b > 0:\n"
-            "        return a + b\n"
-            "    return 0\n",
+            "def outer(x: int) -> int:\n"
+            "    def inner(a: int, b: int) -> int:\n"
+            "        if a > 0 and b > 0:\n"
+            "            return a + b\n"
+            "        return 0\n"
+            "    return inner(x, 1)\n",
             encoding="utf-8",
         )
         dup_pct, high_cc = phase_audit.duplication_and_complexity_audit(
@@ -67,7 +69,7 @@ class TestPhaseAuditOfflineMode:
             cc_warn_threshold=2,
         )
         assert dup_pct == 0.0
-        assert high_cc == [(str(sample), "complex_fn", 3)]
+        assert high_cc == [(str(sample), "inner", 3)]
 
 
 class TestModelSsotFallback:
