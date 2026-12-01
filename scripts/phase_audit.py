@@ -464,6 +464,93 @@ def fragmentation_check():
                 print(f"   - {p}: {cnt} lines")
 
 
+def duplication_and_complexity_audit(
+    target_dir: str = "python/src",
+    dup_threshold_pct: float = 4.5,
+    cc_warn_threshold: int = 15,
+) -> tuple[float, list[tuple[str, str, int]]]:
+    """Measure normalized 6-line duplication density and AST cyclomatic complexity."""
+    import ast
+    import hashlib
+    from pathlib import Path
+
+    print_header("Step 12: Code Duplication Density & Cyclomatic Complexity Audit")
+    files = sorted(Path(target_dir).rglob("*.py"))
+    code_lines = 0
+    seen: dict[str, list[tuple[str, int]]] = {}
+    dup_coords: set[tuple[str, int]] = set()
+    high_cc: list[tuple[str, str, int]] = []
+
+    cc_nodes = (
+        ast.If,
+        ast.While,
+        ast.For,
+        ast.AsyncFor,
+        ast.ExceptHandler,
+        ast.With,
+        ast.AsyncWith,
+        ast.IfExp,
+    )
+
+    for file_path in files:
+        text = file_path.read_text(encoding="utf-8", errors="ignore")
+        norm: list[tuple[int, str]] = []
+        for idx, raw_line in enumerate(text.splitlines(), 1):
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#") or stripped.startswith(('"""', "'''")):
+                continue
+            code_lines += 1
+            norm.append((idx, stripped))
+
+        window = 6
+        for i in range(len(norm) - window + 1):
+            chunk = "\n".join(x[1] for x in norm[i : i + window])
+            digest = hashlib.md5(chunk.encode("utf-8")).hexdigest()
+            coords = [(str(file_path), norm[j][0]) for j in range(i, i + window)]
+            if digest in seen:
+                dup_coords.update(seen[digest])
+                dup_coords.update(coords)
+            else:
+                seen[digest] = coords
+
+        try:
+            tree = ast.parse(text, filename=str(file_path))
+        except SyntaxError:
+            continue
+
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                cc = 1
+                for child in ast.walk(node):
+                    if isinstance(child, cc_nodes):
+                        cc += 1
+                    elif isinstance(child, ast.BoolOp):
+                        cc += max(0, len(child.values) - 1)
+                    elif isinstance(child, ast.comprehension):
+                        cc += len(child.ifs)
+                if cc > cc_warn_threshold:
+                    high_cc.append((str(file_path), node.name, cc))
+
+    dup_pct = (len(dup_coords) / code_lines * 100.0) if code_lines else 0.0
+    status_icon = "✅" if dup_pct <= dup_threshold_pct else "❌"
+    print(
+        f"{status_icon} Duplication Density ({target_dir}): "
+        f"{len(dup_coords)}/{code_lines} lines = {dup_pct:.2f}% "
+        f"(gate <= {dup_threshold_pct:.1f}%, enterprise target <= 3.0%)"
+    )
+    high_cc.sort(key=lambda x: x[2], reverse=True)
+    if high_cc:
+        print(f"⚠️  Found {len(high_cc)} functions with Cyclomatic Complexity > {cc_warn_threshold} (top 8):")
+        for fpath, fname, cc in high_cc[:8]:
+            print(f"   - {fpath}:{fname}() CC={cc}")
+    else:
+        print(f"✅ All functions have Cyclomatic Complexity <= {cc_warn_threshold}.")
+
+    if dup_pct > dup_threshold_pct:
+        sys.exit(1)
+    return dup_pct, high_cc
+
+
 def main() -> None:
     import argparse
 
@@ -487,6 +574,7 @@ def main() -> None:
     os_getenv_audit()
     repository_bypass_audit()
     agent_rules_audit()
+    duplication_and_complexity_audit()
     print_header("Audit Complete")
 
 
