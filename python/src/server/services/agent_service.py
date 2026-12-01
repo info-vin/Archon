@@ -161,8 +161,6 @@ class AgentService:
 
         import httpx
 
-        from ..services.projects.task_service import task_service
-
         logger = get_logger(__name__)
 
         # 1. Determine task_type for dynamic prompt routing
@@ -205,58 +203,27 @@ class AgentService:
                 data = response.json()
 
                 if data.get("success"):
-                    await task_service.update_task(task_id, {"status": "done"})
-
-                    # Milestone 2: Save the entire JSON state, not just final_result
-                    messages = data.get("metadata", {}).get("messages", [])
-                    final_result = data.get("result", "")
-
-                    save_payload = {
-                        "content": final_result,
-                        "messages": messages,
-                        "step_count": data.get("metadata", {}).get("step_count", 0),
-                    }
-                    await task_service.save_agent_output(task_id, save_payload, agent_id)
-                    await self._award_agent_xp(agent_id, task_data, str(final_result))
-
-                    if task_type == TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY.value:
-                        from .report_service import report_service
-
-                        logger.info(
-                            f"ReportService: Dispatching finished Daily Executive Summary to Telegram for task {task_id}"
-                        )
-                        await report_service.send_summary_telegram(
-                            title_prefix="Daily",
-                            content=str(final_result),
-                            task_id=task_id,
-                        )
-                    else:
-                        from .system.telegram_bot_gateway import telegram_bot_gateway
-
-                        await telegram_bot_gateway.notify_task_completion(
-                            task_id=task_id, task_title=task_title, content=str(final_result), success=True
-                        )
+                    meta = data.get("metadata", {})
+                    await self._handle_workflow_success(
+                        task_id=task_id,
+                        agent_id=agent_id,
+                        task_type=task_type,
+                        task_title=task_title,
+                        task_data=task_data,
+                        final_result=data.get("result", ""),
+                        messages=meta.get("messages", []),
+                        step_count=meta.get("step_count", 0),
+                    )
                 else:
                     err_msg = data.get("error", "Unknown workflow error")
                     logger.error(f"WorkflowEngine failed: {err_msg}")
-                    await task_service.update_task(task_id, {"status": "failed"})
-
-                    if task_type == TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY.value:
-                        from .report_service import report_service
-
-                        logger.warning(
-                            f"WorkflowEngine failed for Daily Summary. Dispatching fallback summary to Telegram for task {task_id}"
-                        )
-                        fallback_content = (
-                            f"⚠️ **【注意】多 Agent 協同討論未能在時限內收斂 (Fallback 降級報告)**\n\n"
-                            f"以下為今日系統收集之原始指標與運營摘要：\n\n"
-                            f"{task_data.get('description', '無可用描述')}"
-                        )
-                        await report_service.send_summary_telegram(
-                            title_prefix="Daily (Fallback)",
-                            content=fallback_content,
-                            task_id=task_id,
-                        )
+                    await self._handle_workflow_failure(
+                        task_id=task_id,
+                        task_type=task_type,
+                        task_data=task_data,
+                        log_label="WorkflowEngine failed for Daily Summary",
+                        fallback_header="⚠️ **【注意】多 Agent 協同討論未能在時限內收斂 (Fallback 降級報告)**",
+                    )
 
         except httpx.RequestError as net_err:
             logger.warning(
@@ -273,98 +240,112 @@ class AgentService:
                 )
 
                 if wf_result.get("success"):
-                    await task_service.update_task(task_id, {"status": "done"})
-
-                    messages = wf_result.get("messages", [])
-                    final_result = wf_result.get("final_result", "")
-
-                    save_payload = {
-                        "content": final_result,
-                        "messages": messages,
-                        "step_count": wf_result.get("step_count", 0),
-                    }
-                    await task_service.save_agent_output(task_id, save_payload, agent_id)
-                    await self._award_agent_xp(agent_id, task_data, str(final_result))
-
-                    if task_type == TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY.value:
-                        from .report_service import report_service
-
-                        logger.info(
-                            f"ReportService: Dispatching finished Daily Executive Summary (In-Process Fallback) to Telegram for task {task_id}"
-                        )
-                        await report_service.send_summary_telegram(
-                            title_prefix="Daily",
-                            content=str(final_result),
-                            task_id=task_id,
-                        )
-                    else:
-                        from .system.telegram_bot_gateway import telegram_bot_gateway
-
-                        await telegram_bot_gateway.notify_task_completion(
-                            task_id=task_id, task_title=task_title, content=str(final_result), success=True
-                        )
+                    await self._handle_workflow_success(
+                        task_id=task_id,
+                        agent_id=agent_id,
+                        task_type=task_type,
+                        task_title=task_title,
+                        task_data=task_data,
+                        final_result=wf_result.get("final_result", ""),
+                        messages=wf_result.get("messages", []),
+                        step_count=wf_result.get("step_count", 0),
+                        source_label=" (In-Process Fallback)",
+                    )
                     return
-                else:
-                    err_msg = wf_result.get("error", "Unknown in-process workflow error")
-                    logger.error(f"In-process WorkflowEngine failed: {err_msg}")
-                    await task_service.update_task(task_id, {"status": "failed"})
-
-                    if task_type == TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY.value:
-                        from .report_service import report_service
-
-                        logger.warning(
-                            f"In-process WorkflowEngine failed for Daily Summary. Dispatching fallback summary to Telegram for task {task_id}"
-                        )
-                        fallback_content = (
-                            f"⚠️ **【注意】多 Agent 協同討論未能在時限內收斂 (Fallback 降級報告)**\n\n"
-                            f"以下為今日系統收集之原始指標與運營摘要：\n\n"
-                            f"{task_data.get('description', '無可用描述')}"
-                        )
-                        await report_service.send_summary_telegram(
-                            title_prefix="Daily (Fallback)",
-                            content=fallback_content,
-                            task_id=task_id,
-                        )
-                    return
+                err_msg = wf_result.get("error", "Unknown in-process workflow error")
+                logger.error(f"In-process WorkflowEngine failed: {err_msg}")
+                await self._handle_workflow_failure(
+                    task_id=task_id,
+                    task_type=task_type,
+                    task_data=task_data,
+                    log_label="In-process WorkflowEngine failed for Daily Summary",
+                    fallback_header="⚠️ **【注意】多 Agent 協同討論未能在時限內收斂 (Fallback 降級報告)**",
+                )
+                return
             except Exception as in_proc_err:
                 logger.error(f"In-process WorkflowEngine execution failed: {in_proc_err}")
-                await task_service.update_task(task_id, {"status": "failed"})
-                if task_type == TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY.value:
-                    from .report_service import report_service
-
-                    logger.warning(
-                        f"In-process WorkflowEngine exception. Dispatching fallback summary to Telegram for task {task_id}"
-                    )
-                    fallback_content = (
-                        f"⚠️ **【注意】多 Agent 服務執行異常 (Fallback 降級報告)**\n\n"
-                        f"以下為今日系統收集之原始指標與運營摘要：\n\n"
-                        f"{task_data.get('description', '無可用描述')}"
-                    )
-                    await report_service.send_summary_telegram(
-                        title_prefix="Daily (Fallback)",
-                        content=fallback_content,
-                        task_id=task_id,
-                    )
-                    return
+                await self._handle_workflow_failure(
+                    task_id=task_id,
+                    task_type=task_type,
+                    task_data=task_data,
+                    log_label="In-process WorkflowEngine exception",
+                    fallback_header="⚠️ **【注意】多 Agent 服務執行異常 (Fallback 降級報告)**",
+                )
+                return
         except Exception as e:
             logger.error(f"Unexpected error in WorkflowEngine execution: {e}")
-            await task_service.update_task(task_id, {"status": "failed"})
-            if task_type == TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY.value:
-                from .report_service import report_service
+            await self._handle_workflow_failure(
+                task_id=task_id,
+                task_type=task_type,
+                task_data=task_data,
+                log_label="WorkflowEngine unexpected error",
+                fallback_header="⚠️ **【注意】系統執行異常 (Fallback 降級報告)**",
+            )
 
-                logger.warning(
-                    f"WorkflowEngine unexpected error. Dispatching fallback summary to Telegram for task {task_id}"
-                )
-                fallback_content = (
-                    f"⚠️ **【注意】系統執行異常 (Fallback 降級報告)**\n\n"
-                    f"以下為今日系統收集之原始指標與運營摘要：\n\n"
-                    f"{task_data.get('description', '無可用描述')}"
-                )
-                await report_service.send_summary_telegram(
-                    title_prefix="Daily (Fallback)",
-                    content=fallback_content,
-                    task_id=task_id,
-                )
+    async def _handle_workflow_success(
+        self,
+        *,
+        task_id: str,
+        agent_id: str,
+        task_type: str | None,
+        task_title: str,
+        task_data: dict[str, Any],
+        final_result: Any,
+        messages: list[Any],
+        step_count: int,
+        source_label: str = "",
+    ) -> None:
+        from ..services.projects.task_service import task_service
+        from ..services.shared_constants import TaskFeatureEnum
+
+        logger = get_logger(__name__)
+        await task_service.update_task(task_id, {"status": "done"})
+        save_payload = {"content": final_result, "messages": messages, "step_count": step_count}
+        await task_service.save_agent_output(task_id, save_payload, agent_id)
+        await self._award_agent_xp(agent_id, task_data, str(final_result))
+
+        if task_type == TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY.value:
+            from .report_service import report_service
+
+            logger.info(
+                f"ReportService: Dispatching finished Daily Executive Summary{source_label} to Telegram for task {task_id}"
+            )
+            await report_service.send_summary_telegram(
+                title_prefix="Daily", content=str(final_result), task_id=task_id
+            )
+        else:
+            from .system.telegram_bot_gateway import telegram_bot_gateway
+
+            await telegram_bot_gateway.notify_task_completion(
+                task_id=task_id, task_title=task_title, content=str(final_result), success=True
+            )
+
+    async def _handle_workflow_failure(
+        self,
+        *,
+        task_id: str,
+        task_type: str | None,
+        task_data: dict[str, Any],
+        log_label: str,
+        fallback_header: str,
+    ) -> None:
+        from ..services.projects.task_service import task_service
+        from ..services.shared_constants import TaskFeatureEnum
+
+        logger = get_logger(__name__)
+        await task_service.update_task(task_id, {"status": "failed"})
+        if task_type == TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY.value:
+            from .report_service import report_service
+
+            logger.warning(f"{log_label}. Dispatching fallback summary to Telegram for task {task_id}")
+            fallback_content = (
+                f"{fallback_header}\n\n"
+                f"以下為今日系統收集之原始指標與運營摘要：\n\n"
+                f"{task_data.get('description', '無可用描述')}"
+            )
+            await report_service.send_summary_telegram(
+                title_prefix="Daily (Fallback)", content=fallback_content, task_id=task_id
+            )
 
     async def _run_general_agent_task(self, task_id: str, agent_id: str) -> None:
         from ..services.projects.task_service import task_service

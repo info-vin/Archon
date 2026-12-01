@@ -7,6 +7,7 @@ from typing import Any
 from src.agents.document.templates.generators import (
     generate_document_blocks,
     generate_erd_content,
+    generate_feature_plan_content,
 )
 from src.agents.mcp_client import get_mcp_client
 from src.server.repositories.base_repository import BaseRepository
@@ -224,29 +225,7 @@ async def create_feature_plan_logic(
 ) -> str:
     """Logic for creating a feature plan with React Flow data."""
     try:
-        nodes = [
-            {
-                "id": "start",
-                "type": "input",
-                "position": {"x": 100, "y": 100},
-                "data": {"label": f"Start: {feature_name}"},
-            }
-        ]
-        edges: list[dict[str, Any]] = []
-
-        content = {
-            "feature_overview": {
-                "name": feature_name,
-                "description": feature_description,
-                "priority": "high",
-            },
-            "user_stories": user_stories.split("\n") if user_stories else [],
-            "react_flow_diagram": {
-                "nodes": nodes,
-                "edges": edges,
-                "viewport": {"x": 0, "y": 0, "zoom": 1},
-            },
-        }
+        content = generate_feature_plan_content(feature_name, feature_description, user_stories)
 
         mcp_client = await get_mcp_client(agent_type="document")
         new_feature = {
