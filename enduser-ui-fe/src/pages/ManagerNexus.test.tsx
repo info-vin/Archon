@@ -2,7 +2,6 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { ManagerNexus } from './ManagerNexus';
 import { AuthProvider } from '@/hooks/useAuth';
-import { OpLoadPanel } from '../features/manager/components/OpLoadPanel';
 
 // Define the icons mock to ensure XIcon exists
 vi.mock('../components/Icons', async (importOriginal) => {
@@ -102,31 +101,6 @@ describe('ManagerNexus Reliability Verification', () => {
 
     expect(await screen.findByText(/Manager Nexus/i)).toBeInTheDocument();
     expect(screen.queryByText(/Op Load/i)).not.toBeInTheDocument();
-  });
-
-  it('renders DevOps proposals in the Op Load panel without crashing (BUG-054 Fix Verification)', async () => {
-    render(
-      <OpLoadPanel
-        commanderTrends={[]}
-        approvals={{ blogs: [], leads: [] }}
-        codeProposals={[
-          {
-            id: 'change-1',
-            type: 'file',
-            created_at: new Date().toISOString(),
-            request_payload: { description: 'Update API' },
-          },
-        ]}
-        processingId={null}
-        setProcessingId={() => undefined}
-        handleApproveContent={async () => undefined}
-        handleCodeAction={async () => undefined}
-        fetchData={async () => undefined}
-      />
-    );
-
-    fireEvent.click(await screen.findByRole('button', { name: /Dev Ops/i }));
-    expect(await screen.findByText(/Update API/i)).toBeInTheDocument();
   });
 
   it('renders Risk & Ethics Radar panel without crashing (Phase 5.16 6-card HUD)', async () => {

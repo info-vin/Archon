@@ -60,9 +60,8 @@ description: 數位雙生 (Digital Twin) 整合驗證與模擬器技能。涵蓋
 * 腳本執行後會產出 `scenario_screenshot.png` 截圖，並與 `.twin/baselines/` 的基準圖進行 RGB 影像逐像素相減。
 * **自癒與分流**：
   * **變更率 <= 5%**：判定為細微網頁渲染噪訊，直接通過。
-  * **變更率 > 5%**：自動執行 `scripts/vision_judge.py`（Gemini Vision），讓 AI 當作眼睛審查有無「文字重疊、元件遮擋、頭像變色錯誤」。
+  * **變更率 > 5%**：自動執行 `scripts/archive/vision_judge.py`（若已歸檔則依 `simulator_runner.py` 報錯紀錄處理），審查有無「文字重疊、元件遮擋、頭像變色錯誤」。
   * **更新基準**：若為正常改版，將新截圖覆蓋 `.twin/baselines/` 的對應 baseline 圖片即可更新基準。
 
 ### 3. 沙盒錯峰資料庫隔離 (Sandbox Isolation)
-* 關卡 Pre-hook `setup_level_sandbox.py` 在寫入測試數據時，會以 `level_id` 進行數據隔離。
-* 併發啟動時加入隨機 `0.1s-0.5s` 的時間差 (Jitter)，防止 Supabase 連線池過載與 row-level 死鎖。
+* 併發啟動時加入隨機 `0.1s-0.5s` 的時間差 (Jitter)，防止 Supabase 連線池過載與 row-level 死鎖（獨立 `setup_level_sandbox.py` 已退場）。

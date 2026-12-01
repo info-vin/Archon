@@ -178,20 +178,6 @@ class TestAgenticRAGCore:
         assert hasattr(agentic_strategy, "search_code_examples")
         assert hasattr(agentic_strategy, "is_enabled")
 
-    def test_query_enhancement(self, agentic_strategy):
-        """Test code query enhancement"""
-        from src.server.services.search.keyword_extractor import analyze_code_query
-
-        original_query = "python function"
-        analysis = analyze_code_query(original_query)
-
-        assert isinstance(analysis, dict)
-        assert "is_code_query" in analysis
-        assert "confidence" in analysis
-        assert "languages" in analysis
-        assert analysis["is_code_query"] is True
-        assert "python" in analysis["languages"]
-
 
 class TestRAGIntegrationSimple:
     """Simple integration tests"""

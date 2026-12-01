@@ -105,7 +105,7 @@ description: Strict code generation, architecture design, headless compilation c
 
 ### 3.2 繞過 Headless 進行視覺公證 (Visual Proof)
 - **問題**：`--headless` 下 dummy 渲染器不渲染視區，截圖會返回 `null`。
-- **解決方案**：必須透過 Python 橋接腳本（`capture_proof.py`）拉起帶 GUI 的實體 Godot進程執行 `capture_ui.gd`，在場景載入後使用 `await create_timer(1.0).timeout` 緩衝幀，再儲存為 `proof_refactor_success.png` 物理圖檔。
+- **解決方案**：必須拉起帶 GUI 的實體 Godot 進程執行場景截圖驗證，在場景載入後使用 `await create_timer(1.0).timeout` 緩衝幀，再儲存為實體圖檔（原 `capture_proof.py` 已退場）。
 
 ### 3.3 WASM 匯出發布
 修改遊戲後，必須呼叫以下命令將 WASM 包體導出至前端靜態目錄以供託管：
