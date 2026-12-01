@@ -122,15 +122,6 @@ def _reorder_tasks_if_needed(
         logger.warning(f"Reordering tasks failed via RPC: {e}. Proceeding with task creation.")
 
 
-def _find_ai_agent_id(assignee: str, assignee_id: str | None) -> str | None:
-    if assignee_id in AI_AGENT_ROLES.values():
-        return assignee_id
-    for name, aid in AI_AGENT_ROLES.items():
-        if assignee and (name.startswith(assignee) or assignee in name):
-            return aid
-    return None
-
-
 async def create_task_logic(
     task_service_instance: "TaskService",
     project_id: str,
@@ -199,8 +190,10 @@ async def create_task_logic(
         if not success_create:
             return False, create_result
 
+        from src.server.services.agent_registry import resolve_ai_agent_id
+
         task = create_result["data"][0]
-        agent_id = _find_ai_agent_id(assignee, assignee_id)
+        agent_id = resolve_ai_agent_id(assignee, assignee_id)
         if agent_id:
             task_service_instance._notify_ai_agent_of_assignment(task_id=task["id"], agent_id=agent_id)
 

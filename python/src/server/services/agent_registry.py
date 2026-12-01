@@ -116,6 +116,20 @@ PROMPT_NAME_MAP: dict[str, str] = {
 }
 
 
+def resolve_ai_agent_id(assignee: str | None, assignee_id: str | None = None) -> str | None:
+    """Resolve an AI agent UUID from explicit assignee_id or fuzzy assignee display name."""
+    from src.server.services.shared_constants import AI_AGENT_ROLES
+
+    if assignee_id and assignee_id in AI_AGENT_ROLES.values():
+        return assignee_id
+    if not assignee:
+        return None
+    for name, aid in AI_AGENT_ROLES.items():
+        if name.startswith(assignee) or assignee in name:
+            return aid
+    return None
+
+
 @lru_cache(maxsize=20)
 def get_agent_uuid(agent_key: str) -> str | None:
     """

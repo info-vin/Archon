@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from src.server.config.logfire_config import get_logger
-from src.server.services.shared_constants import AI_AGENT_ROLES
+from src.server.services.agent_registry import resolve_ai_agent_id
 from src.server.utils.sse_manager import sse_manager
 
 if TYPE_CHECKING:
@@ -58,15 +58,6 @@ _TRANSITION_SKIP_STATUSES = frozenset({"dispatched", "processing", "doing", "don
 
 def _serialize_datetime_field(value: Any) -> Any:
     return value.isoformat() if hasattr(value, "isoformat") else value
-
-
-def _resolve_ai_agent_id_by_name(assignee_name: str | None) -> str | None:
-    if not assignee_name:
-        return None
-    for name, aid in AI_AGENT_ROLES.items():
-        if name.startswith(assignee_name) or assignee_name in name:
-            return aid
-    return None
 
 
 def _build_update_payload(
@@ -130,7 +121,7 @@ async def update_task_logic(
 
         task = update_result["data"][0]
         if "assignee" in update_fields and update_fields.get("status") not in _TRANSITION_SKIP_STATUSES:
-            agent_id = _resolve_ai_agent_id_by_name(update_fields["assignee"])
+            agent_id = resolve_ai_agent_id(update_fields["assignee"])
             if agent_id:
                 task_service_instance._notify_ai_agent_of_assignment(task_id=task_id, agent_id=agent_id)
 

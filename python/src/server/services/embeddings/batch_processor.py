@@ -3,7 +3,6 @@ Batch processing logic for embedding services.
 """
 
 import asyncio
-import inspect
 from typing import Any, cast
 
 import httpx
@@ -12,6 +11,7 @@ import openai
 from ...config.logfire_config import safe_span, search_logger
 from ..credential_service import credential_service
 from ..credentials.provider_configs import get_embedding_provider_configs
+from ..llm.clients import close_async_client_safely
 from ..llm_provider_service import create_embedding_client
 from ..threading_service import get_threading_service
 from .embedding_exceptions import (
@@ -69,22 +69,6 @@ def _normalize_texts(texts: list[str]) -> list[str]:
             search_logger.error(f"Failed to convert text at index {i} to string: {e}", exc_info=True)
             validated_texts.append("")
     return validated_texts
-
-
-async def _close_embedding_client(client: openai.AsyncOpenAI | None) -> None:
-    if not client:
-        return
-    try:
-        close_method = getattr(client, "close", None)
-        if callable(close_method):
-            if inspect.iscoroutinefunction(close_method) or inspect.isawaitable(close_method):
-                await close_method()
-            else:
-                close_method()
-        elif hasattr(client, "aclose"):
-            await client.aclose()
-    except Exception as cleanup_err:
-        search_logger.warning(f"Error closing client: {cleanup_err}")
 
 
 async def _call_embedding_api(
@@ -240,7 +224,7 @@ async def _embed_with_provider(
             raise EmbeddingAPIError(f"Provider {provider_name} failed on one or more batches.")
         return result
     finally:
-        await _close_embedding_client(client)
+        await close_async_client_safely(client)
 
 
 async def create_embeddings_batch(

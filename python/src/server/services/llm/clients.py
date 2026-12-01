@@ -115,18 +115,22 @@ async def _build_provider_client(
     return openai.AsyncOpenAI(api_key=resolved_api_key or "unused", base_url=base_url)
 
 
-async def _close_client_safely(client: Any) -> None:
+async def close_async_client_safely(client: Any) -> None:
+    """Safely close an async or sync OpenAI-compatible client (including mocks)."""
     if not client:
         return
-    close_method = getattr(client, "aclose", getattr(client, "close", None))
-    if not callable(close_method):
-        return
-    if inspect.iscoroutinefunction(close_method):
-        await close_method()
-    else:
-        res = close_method()
-        if inspect.isawaitable(res):
-            await res
+    try:
+        close_method = getattr(client, "close", None) or getattr(client, "aclose", None)
+        if not callable(close_method):
+            return
+        if inspect.iscoroutinefunction(close_method):
+            await close_method()
+        else:
+            res = close_method()
+            if inspect.isawaitable(res):
+                await res
+    except Exception as cleanup_err:
+        logger.warning(f"Error closing client: {cleanup_err}")
 
 
 @asynccontextmanager
@@ -189,7 +193,7 @@ async def get_llm_client(
         else:
             yield client
     finally:
-        await _close_client_safely(client)
+        await close_async_client_safely(client)
 
 
 async def create_embedding_client(config: dict[str, Any]) -> openai.AsyncOpenAI:
