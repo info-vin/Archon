@@ -24,7 +24,8 @@ INSERT INTO public.archon_settings (key, value, is_encrypted, category, descript
 VALUES
     ('TELEGRAM_PROXY_URL', 'https://archon-enduser.vercel.app/api/telegram', false, 'system', 'Vercel Proxy URL for Telegram Egress Firewall bypass', false, NOW()),
     ('STORAGE_PODCAST_TTL_DAYS', '14', false, 'storage', 'Supabase Storage 歷史 Podcast 音檔過期清理天數 (TTL in days)', false, NOW()),
-    ('TASK_ARCHIVE_RETENTION_DAYS', '14', false, 'scheduler', 'Auto-archive completed (done) tasks older than N days', false, NOW())
+    ('TASK_ARCHIVE_RETENTION_DAYS', '14', false, 'scheduler', 'Auto-archive completed (done) tasks older than N days', false, NOW()),
+    ('LOG_PATROL_COOLDOWN_MINS', '120', false, 'scheduler', 'Cooldown window (minutes) between Auto-Repair log patrol tasks to prevent ticket storms', false, NOW())
 ON CONFLICT (key) DO UPDATE
 SET value = EXCLUDED.value,
     description = EXCLUDED.description,
@@ -38,7 +39,14 @@ SET description = EXCLUDED.description,
     updated_at = NOW();
 
 DELETE FROM public.archon_settings
-WHERE key IN ('CRAWLER_104_SEARCH_API', 'CRAWLER_104_DETAIL_API');
+WHERE key IN (
+    'CRAWLER_104_SEARCH_API',
+    'CRAWLER_104_DETAIL_API',
+    'SCHEDULER_SENTINEL_INTERVAL_HOURS',
+    'SCHEDULER_PROBE_INTERVAL_MINS',
+    'SCHEDULER_PATROL_INTERVAL_MINS',
+    'LAST_RUN_MONTHLY_JULES_COMPACTION'
+);
 
 INSERT INTO public.schema_migrations (version)
 VALUES ('2026_02_settings_consolidated')

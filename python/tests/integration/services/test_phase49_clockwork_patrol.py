@@ -25,9 +25,21 @@ async def test_run_log_patrol_creates_task():
     mock_proj_chain = MagicMock()
     mock_proj_chain.select.return_value.limit.return_value.execute.return_value.data = [{"id": "proj-1"}]
 
+    # Setup precise chain for archon_tasks (no recent auto-repair tasks)
+    mock_tasks_chain = MagicMock()
+    mock_tasks_chain.select.return_value.ilike.return_value.gt.return_value.limit.return_value.execute.return_value.data = []
+
+    # Setup chain for archon_settings
+    mock_settings_chain = MagicMock()
+    mock_settings_chain.select.return_value.execute.return_value.data = []
+
     def table_side_effect(table_name):
         if table_name == "archon_logs":
             return mock_logs_chain
+        if table_name == "archon_tasks":
+            return mock_tasks_chain
+        if table_name == "archon_settings":
+            return mock_settings_chain
         return mock_proj_chain
 
     mock_supabase.table.side_effect = table_side_effect
@@ -79,6 +91,50 @@ async def test_run_log_patrol_no_errors():
         await scheduler_service._run_log_patrol()
 
         mock_task_service.create_task.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_run_log_patrol_skips_during_cooldown():
+    """
+    Test that Clockwork skips creating duplicate Auto-Repair tasks during cooldown.
+    """
+    mock_supabase = MagicMock()
+
+    mock_logs_chain = MagicMock()
+    mock_logs_chain.select.return_value.eq.return_value.gt.return_value.limit.return_value.execute.return_value.data = [
+        {"id": "log-1", "source": "api", "message": "500 Error", "level": "ERROR"}
+    ]
+
+    mock_tasks_chain = MagicMock()
+    mock_tasks_chain.select.return_value.ilike.return_value.gt.return_value.limit.return_value.execute.return_value.data = [
+        {"id": "existing-repair-1", "created_at": "2026-12-02T01:00:00Z"}
+    ]
+
+    mock_settings_chain = MagicMock()
+    mock_settings_chain.select.return_value.execute.return_value.data = [
+        {"key": "LOG_PATROL_COOLDOWN_MINS", "value": "120"}
+    ]
+
+    def table_side_effect(table_name):
+        if table_name == "archon_logs":
+            return mock_logs_chain
+        if table_name == "archon_tasks":
+            return mock_tasks_chain
+        return mock_settings_chain
+
+    mock_supabase.table.side_effect = table_side_effect
+    mock_task_service = AsyncMock()
+    mock_agent_service = AsyncMock()
+
+    with (
+        patch("src.server.utils.get_supabase_client", return_value=mock_supabase),
+        patch("src.server.services.projects.task_service.task_service", mock_task_service),
+        patch("src.server.services.agent_service.agent_service", mock_agent_service),
+    ):
+        await scheduler_service._run_log_patrol()
+
+        mock_task_service.create_task.assert_not_called()
+        mock_agent_service.run_agent_task.assert_not_called()
 
 
 @pytest.mark.asyncio

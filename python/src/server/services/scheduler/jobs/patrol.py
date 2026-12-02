@@ -4,11 +4,26 @@ Handles system health, log monitoring, and cleanup.
 """
 
 from datetime import UTC, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from src.server.config.logfire_config import get_logger
 
 logger = get_logger(__name__)
+
+AUTO_REPAIR_TITLE_PREFIX = "Auto-Repair: System Errors Detected"
+
+
+def _get_log_patrol_cooldown_mins(supabase: Any) -> int:
+    """Resolve Auto-Repair cooldown window (minutes) from SettingsService / SchedulerConfig SSOT."""
+    from src.server.schemas.settings import SchedulerConfig
+    from src.server.services.settings_service import SettingsService
+
+    try:
+        raw_settings = SettingsService(supabase).get_all_settings()
+        return max(1, SchedulerConfig.model_validate(raw_settings).log_patrol_cooldown_mins)
+    except Exception:
+        return SchedulerConfig().log_patrol_cooldown_mins
 
 
 async def run_system_probe() -> None:
@@ -20,7 +35,6 @@ async def run_system_probe() -> None:
         from src.server.utils import get_supabase_client
 
         supabase = get_supabase_client()
-        repo = BaseRepository(supabase)
         repo = BaseRepository(supabase)
 
         health_service = HealthService()
@@ -93,10 +107,27 @@ async def run_log_patrol() -> None:
             logger.debug("👮 Clockwork: No recent errors found. All systems nominal.")
             return
 
+        cooldown_mins = _get_log_patrol_cooldown_mins(supabase)
+        cooldown_cutoff = (datetime.now(UTC) - timedelta(minutes=cooldown_mins)).isoformat()
+        cooldown_ok, recent_res = repo.execute_query(
+            supabase.table("archon_tasks")  # 合法
+            .select("id,created_at")
+            .ilike("title", f"{AUTO_REPAIR_TITLE_PREFIX}%")
+            .gt("created_at", cooldown_cutoff)
+            .limit(1),
+            "Check recent auto-repair tasks",
+        )
+        recent_tasks = recent_res.get("data", []) if cooldown_ok and isinstance(recent_res, dict) else []
+        if isinstance(recent_tasks, list) and len(recent_tasks) > 0:
+            logger.info(
+                f"⏭️ Clockwork: Skipping Auto-Repair task (cooldown {cooldown_mins}m active, existing task {recent_tasks[0].get('id')})."
+            )
+            return
+
         logger.info(f"👮 Clockwork: Detected {len(errors)} errors. Analyzing...")
         error_summary = "\n".join([f"- [{e['source']}] {e['message']}" for e in errors])
         cst = ZoneInfo("Asia/Taipei")
-        task_title = f"Auto-Repair: System Errors Detected ({datetime.now(cst).strftime('%H:%M')})"
+        task_title = f"{AUTO_REPAIR_TITLE_PREFIX} ({datetime.now(cst).strftime('%H:%M')})"
 
         from src.server.services.prompt_service import prompt_service
         prompt_template = prompt_service.get_prompt("SYS_ERROR_PATROL_PROMPT")

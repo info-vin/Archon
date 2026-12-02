@@ -176,12 +176,21 @@ class TestPatrolSentinelAndTechDebtBatch9:
             side_effect=[
                 (True, {"data": []}),
                 (True, {"data": [{"source": "api", "message": "boom"}]}),
+                (True, {"data": [{"key": "LOG_PATROL_COOLDOWN_MINS", "value": "120"}]}),
+                (True, {"data": []}),
+                (True, {"data": [{"source": "api", "message": "boom again"}]}),
+                (True, {"data": [{"key": "LOG_PATROL_COOLDOWN_MINS", "value": "120"}]}),
+                (True, {"data": [{"id": "t1", "created_at": "2026-12-02T01:00:00Z"}]}),
             ],
         ):
             await patrol.run_log_patrol()
             agent_svc.run_agent_task.assert_not_awaited()
             await patrol.run_log_patrol()
             agent_svc.run_agent_task.assert_awaited_once()
+            # During active cooldown window, subsequent error logs must NOT create duplicate repair tasks
+            await patrol.run_log_patrol()
+            assert task_svc.create_task.await_count == 1
+            assert agent_svc.run_agent_task.await_count == 1
 
         with (
             patch.object(patrol, "is_hf_awake", return_value=False),
