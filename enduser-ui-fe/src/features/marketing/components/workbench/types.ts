@@ -26,6 +26,7 @@ export interface ContentWorkbenchProps {
   isGeneratingImage: boolean;
   title: string;
   content: string;
+  imageUrl?: string;
   onTitleChange: (value: string) => void;
   onContentChange: (value: string) => void;
   previousContent?: string;

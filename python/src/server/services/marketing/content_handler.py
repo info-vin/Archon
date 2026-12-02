@@ -171,7 +171,11 @@ class ContentHandler:
     async def generate_visual_asset(self, style: str) -> dict:
         return await self.visual_generator.generate_visual_asset(style)
 
-    async def draft_blog(self, topic: str, industry: list[str] | None, keywords: str | None) -> tuple[bool, dict]:
+    async def draft_blog(
+        self, topic: str, industry: list[str] | None, keywords: str | None, preview_only: bool = False
+    ) -> tuple[bool, dict]:
+        if preview_only:
+            return await self.blog_generator.draft_blog(topic, industry, keywords, preview_only=True)
         return await self.blog_generator.draft_blog(topic, industry, keywords)
 
     async def draft_from_leads(self, lead_ids: list[str]) -> tuple[bool, dict]:

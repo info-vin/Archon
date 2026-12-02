@@ -18,6 +18,7 @@ const BrandPage: React.FC = () => {
         isSidebarOpen, setIsSidebarOpen,
         workbenchTitle, setWorkbenchTitle,
         workbenchContent, setWorkbenchContent,
+        workbenchImageUrl,
         previousContent, dmVariant, isGeneratingDm,
         handleSelectSource, handleMagicDraft, handleRegenerateWithInstruction, handleGenerateDmVariant,
         handleSaveWorkbench, handlePublishWorkbench,
@@ -115,6 +116,7 @@ const BrandPage: React.FC = () => {
                             setWorkbenchTitle={setWorkbenchTitle}
                             workbenchContent={workbenchContent}
                             setWorkbenchContent={setWorkbenchContent}
+                            workbenchImageUrl={workbenchImageUrl}
                             previousContent={previousContent}
                             dmVariant={dmVariant}
                             isGeneratingDm={isGeneratingDm}

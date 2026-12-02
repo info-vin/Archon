@@ -26,6 +26,7 @@ export const ContentWorkbench: React.FC<ContentWorkbenchProps> = ({
   isGeneratingImage,
   title,
   content,
+  imageUrl,
   onTitleChange,
   onContentChange,
   previousContent,
@@ -52,7 +53,8 @@ export const ContentWorkbench: React.FC<ContentWorkbenchProps> = ({
   } = useWorkbenchLogic({
     activeSource,
     usedPrompt,
-    content
+    content,
+    imageUrl,
   });
 
   const handleDraftExecute = () => {

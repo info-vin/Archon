@@ -32,6 +32,7 @@ interface BrandWorkbenchViewProps {
     setWorkbenchTitle: (val: string) => void;
     workbenchContent: string;
     setWorkbenchContent: (val: string) => void;
+    workbenchImageUrl?: string;
     previousContent?: string;
     dmVariant?: string;
     isGeneratingDm?: boolean;
@@ -51,7 +52,7 @@ export const BrandWorkbenchView: React.FC<BrandWorkbenchViewProps> = ({
     isLoadingSources, isLoadingContext, isDrafting,
     isSidebarOpen, setIsSidebarOpen,
     workbenchTitle, setWorkbenchTitle, workbenchContent, setWorkbenchContent,
-    previousContent, dmVariant, isGeneratingDm,
+    workbenchImageUrl, previousContent, dmVariant, isGeneratingDm,
     handleSelectSource, handleMagicDraft, handleRegenerateWithInstruction, handleGenerateDmVariant,
     handleNewPost, handleSaveWorkbench, handlePublishWorkbench,
     handleGenerateImage, isGeneratingLogo
@@ -146,6 +147,7 @@ export const BrandWorkbenchView: React.FC<BrandWorkbenchViewProps> = ({
                     onPublish={handlePublishWorkbench}
                     title={workbenchTitle}
                     content={workbenchContent}
+                    imageUrl={workbenchImageUrl}
                     onTitleChange={setWorkbenchTitle}
                     onContentChange={setWorkbenchContent}
                     previousContent={previousContent}

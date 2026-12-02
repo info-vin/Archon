@@ -2,6 +2,21 @@ import { BlogPost } from '../../../types';
 import { ContentSource } from '../components/VictoryFeedList';
 
 export const PLACEHOLDER_IMAGE = '/placeholder-blog.jpg';
+export const DEFAULT_DM_ROLE = 'Target Decision Maker';
+export const DEFAULT_DM_COMPANY = 'Target Account';
+
+export function resolveCoverImageUrl(content: string, fallbackUrl?: string | null): string | null {
+  if (content) {
+    const match = content.match(/!\[.*?\]\((.*?)\)/);
+    if (match && match[1]) {
+      return match[1];
+    }
+  }
+  if (fallbackUrl && fallbackUrl !== PLACEHOLDER_IMAGE) {
+    return fallbackUrl;
+  }
+  return null;
+}
 
 export function mapBlogPostsToSources(posts: BlogPost[]): ContentSource[] {
   return posts.map((post) => ({

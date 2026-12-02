@@ -207,11 +207,14 @@ class MarketingService(BaseRepository):
         return await ContentHandler(self.supabase_client).generate_visual_asset(style)
 
     async def draft_blog(
-        self, topic: str, industry: list[str] | None, keywords: str | None
+        self, topic: str, industry: list[str] | None, keywords: str | None, preview_only: bool = False
     ) -> tuple[bool, BlogDraftResultDict | ErrorDict | dict[str, Any]]:
         from .marketing.content_handler import ContentHandler
 
-        return await ContentHandler(self.supabase_client).draft_blog(topic, industry, keywords)
+        handler = ContentHandler(self.supabase_client)
+        if preview_only:
+            return await handler.draft_blog(topic, industry, keywords, preview_only=True)
+        return await handler.draft_blog(topic, industry, keywords)
 
     async def draft_from_leads(
         self, lead_ids: list[str]

@@ -87,7 +87,7 @@ export const BrandDashboardView: React.FC<BrandDashboardViewProps> = ({
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'logo-eciton.svg';
+        link.download = 'archon-brand-logo.svg';
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);

@@ -135,7 +135,10 @@ async def generate_pitch(req: PitchRequest, current_user: UserProfileDTO = Depen
         raise HTTPException(status_code=403, detail=f"Role '{role}' is unauthorized to generate pitches")
 
     service = MarketingService()
-    res = await service.generate_pitch(req.company, req.job_title)
+    if req.description:
+        res = await service.generate_pitch(req.company, req.job_title, context={"identified_need": req.description})
+    else:
+        res = await service.generate_pitch(req.company, req.job_title)
     if isinstance(res, dict) and "error_code" in res:
         res_dict = cast(dict[str, Any], res)
         raise HTTPException(status_code=int(res_dict.get("error_code", 500)), detail=str(res_dict.get("message", "Pitch generation failed")))
@@ -147,7 +150,10 @@ async def draft_blog_post(
     req: DraftBlogRequest, current_user: dict = Depends(requires_permission(AGENT_TRIGGER_MKT))
 ) -> DraftBlogResponse:
     service = MarketingService()
-    success, res = await service.draft_blog(req.topic, req.industry, req.keywords)
+    if req.preview_only:
+        success, res = await service.draft_blog(req.topic, req.industry, req.keywords, preview_only=True)
+    else:
+        success, res = await service.draft_blog(req.topic, req.industry, req.keywords)
     if not success:
         res_dict = cast(dict[str, Any], res)
         err_code = res_dict.get("error_code", 500)

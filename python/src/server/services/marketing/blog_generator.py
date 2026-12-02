@@ -25,7 +25,9 @@ class BlogGenerator(BaseRepository):
     def __init__(self, supabase_client: Any) -> None:
         super().__init__(supabase_client)
 
-    async def draft_blog(self, topic: str, industry: list[str] | None, keywords: str | None) -> tuple[bool, dict]:
+    async def draft_blog(
+        self, topic: str, industry: list[str] | None, keywords: str | None, preview_only: bool = False
+    ) -> tuple[bool, dict]:
         is_valid, err = GuardrailService.validate_input(f"{topic} {keywords or ''}")
         if not is_valid:
             return False, {"error_code": 400, "message": f"Guardrail Violation: {err}"}
@@ -93,7 +95,8 @@ class BlogGenerator(BaseRepository):
                 "ai_score": self.calculate_ai_score(str(result.get("content", ""))),
                 "image_url": "https://picsum.photos/seed/market/1024/1024", # 合法
             }
-            self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert new post") # 合法
+            if not preview_only:
+                self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert new post") # 合法
             return True, {
                 "title": new_post["title"],
                 "content": new_post["content"],

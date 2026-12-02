@@ -5,6 +5,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { ContentSource } from '../components/VictoryFeedList';
 import {
     PLACEHOLDER_IMAGE,
+    DEFAULT_DM_ROLE,
+    DEFAULT_DM_COMPANY,
     mapBlogPostsToSources,
     cleanAIImageReference,
     readDraftStorage,
@@ -115,7 +117,7 @@ export const useBrandLogic = () => {
         setWorkbenchContent('');
         setPreviousContent('');
         setDmVariant('');
-        setWorkbenchImageUrl('/placeholder-blog.jpg');
+        setWorkbenchImageUrl(PLACEHOLDER_IMAGE);
         setContextData(null);
         
         const sourceData = { ...source };
@@ -130,7 +132,7 @@ export const useBrandLogic = () => {
             setIsLoadingContext(true);
             try {
                 const blogRes = await api.getBlogPost(source.id);
-                const finalImage = blogRes.imageUrl || '/placeholder-blog.jpg';
+                const finalImage = blogRes.imageUrl || PLACEHOLDER_IMAGE;
                 setWorkbenchTitle(blogRes.title);
                 setWorkbenchContent(blogRes.content || '');
                 setWorkbenchImageUrl(finalImage);
@@ -172,7 +174,7 @@ export const useBrandLogic = () => {
     const handleNewPost = () => {
         setWorkbenchTitle('');
         setWorkbenchContent('');
-        setWorkbenchImageUrl('/placeholder-blog.jpg');
+        setWorkbenchImageUrl(PLACEHOLDER_IMAGE);
         setActivePostId(null);
         setActiveTaskId(null);
         setContextData(null);
@@ -195,6 +197,7 @@ export const useBrandLogic = () => {
                 context_source_id: activeSource.id,
                 context_type: activeSource.type,
                 tone: 'professional',
+                preview_only: true,
                 ...config
             });
             setWorkbenchTitle(result.title);
@@ -215,6 +218,7 @@ export const useBrandLogic = () => {
             const result = await api.draftBlogPost({
                 topic: workbenchTitle || activeSource?.title || 'Marketing Asset',
                 keywords: trimmed,
+                preview_only: true,
             });
             setWorkbenchTitle(result.title);
             setWorkbenchContent(result.content);
@@ -228,8 +232,8 @@ export const useBrandLogic = () => {
     const handleGenerateDmVariant = async () => {
         setIsGeneratingDm(true);
         try {
-            const role = activeSource?.title || 'Decision Maker';
-            const company = workbenchTitle || activeSource?.title || 'Enterprise Prospect';
+            const company = activeSource?.metadata?.company_name || activeSource?.title || workbenchTitle || DEFAULT_DM_COMPANY;
+            const role = activeSource?.metadata?.job_title || (activeSource?.type === 'blog' ? DEFAULT_DM_ROLE : activeSource?.title || DEFAULT_DM_ROLE);
             const summary = (workbenchContent || activeSource?.summary || '').slice(0, 400);
             const res = await api.generatePitch(role, company, summary);
             setDmVariant(res.content || '');

@@ -156,6 +156,7 @@ class LeadActionResponse(BaseModel):
 class PitchRequest(BaseModel):
     company: str
     job_title: str
+    description: str | None = None
 
 
 class PitchResponse(BaseModel):
@@ -217,6 +218,7 @@ class DraftBlogRequest(BaseModel):
     topic: str
     industry: list[str] | None = None
     keywords: str | None = None
+    preview_only: bool = False
 
 
 class DraftBlogResponse(BaseModel):

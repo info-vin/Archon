@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { ContentSource } from '../VictoryFeedList';
+import { resolveCoverImageUrl } from '../../hooks/brandAssetUtils';
 
 export const INDUSTRIES = ["製造業", "高科技", "零售業", "生技醫療", "金融科技"];
 export const CHARTS = ["柱狀圖", "趨勢圖", "數據表格", "Sankey 圖", "漏斗圖"];
@@ -17,9 +18,10 @@ interface UseWorkbenchLogicProps {
   activeSource: ContentSource | null;
   usedPrompt?: string;
   content: string;
+  imageUrl?: string;
 }
 
-export const useWorkbenchLogic = ({ activeSource, usedPrompt, content }: UseWorkbenchLogicProps) => {
+export const useWorkbenchLogic = ({ activeSource, usedPrompt, content, imageUrl }: UseWorkbenchLogicProps) => {
   const [promptTab, setPromptTab] = useState<'config' | 'inspect'>('config');
 
   // Advanced Config State
@@ -56,12 +58,8 @@ export const useWorkbenchLogic = ({ activeSource, usedPrompt, content }: UseWork
     return `針對「${indStr}」的「${lenStr}」文章。風格「${styleStr}」。${chartStr}${searchStr}`;
   };
 
-  // Helper to extract image from content for Visual Header
-  const getPreviewImage = () => {
-    if (!content) return null;
-    const match = content.match(/!\[.*?\]\((.*?)\)/);
-    return match ? match[1] : null;
-  };
+  // Helper to resolve cover image from Markdown content or persisted imageUrl
+  const getPreviewImage = () => resolveCoverImageUrl(content, imageUrl);
 
   return {
     promptTab,

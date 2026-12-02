@@ -124,8 +124,8 @@ test.describe('Cross-Persona Workflow: Alice (Leads) -> Bob (Brand) -> Charlie (
     // It will automatically trigger handleSelectSource(sources[0]) which fetches the content.
     // Clicking it while React is re-rendering causes "element was detached from the DOM".
     
-    // Wait for the editor to load the content from the auto-selection
-    await expect(page.getByPlaceholder('Article Title...')).toHaveValue(`Draft for ${mockCompany}`);
+    // Wait for the asset hub preview to load the content from auto-selection
+    await expect(page.getByRole('heading', { name: `Draft for ${mockCompany}` })).toBeVisible();
     
     // Click "Submit"
     await page.getByRole('button', { name: /submit/i }).click();
