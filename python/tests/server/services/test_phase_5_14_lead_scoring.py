@@ -42,11 +42,11 @@ class TestPhase514QuotaAndG1G3G4:
 
         # 3 A leads + 4 B leads + 1 C rejected lead
         jobs = [
-            JobData(title=f"A Job {i}", company=f"A Corp {i}", url=f"https://104/a{i}") for i in range(3)
+            JobData(title=f"A Job {i}", company=f"A Corp {i}", location="台北市信義區", url=f"https://104/a{i}") for i in range(3)
         ] + [
-            JobData(title=f"B Job {i}", company=f"B Corp {i}", url=f"https://104/b{i}") for i in range(4)
+            JobData(title=f"B Job {i}", company=f"B Corp {i}", location="新北市板橋區", url=f"https://104/b{i}") for i in range(4)
         ] + [
-            JobData(title="SI Eng", company="SI Competitor", url="https://104/c1")
+            JobData(title="SI Eng", company="SI Competitor", location="台北市大安區", url="https://104/c1")
         ]
 
         async def _fake_judge(job: JobData) -> LeadJudgeResult:
@@ -77,9 +77,10 @@ class TestPhase514QuotaAndG1G3G4:
         # Leads payload: 3 A qualified + floor(3 * 40 / 60) = 2 B qualified; remaining 2 B demoted to archived
         leads_payload = next(p for p in insert_payloads if isinstance(p, list) and p and "company_name" in p[0])
         assert all(row["status"] in ("qualified", "archived") for row in leads_payload)  # Never 'discarded'
-        qual_a = [r for r in leads_payload if r["status"] == "qualified" and "[A類" in r["identified_need"]]
-        qual_b = [r for r in leads_payload if r["status"] == "qualified" and "[B類" in r["identified_need"]]
-        arch_b = [r for r in leads_payload if r["status"] == "archived" and "[B類" in r["identified_need"]]
+        assert all("[A類" not in row["identified_need"] and "[B類" not in row["identified_need"] for row in leads_payload)
+        qual_a = [r for r in leads_payload if r["status"] == "qualified" and r["company_name"].startswith("A Corp")]
+        qual_b = [r for r in leads_payload if r["status"] == "qualified" and r["company_name"].startswith("B Corp")]
+        arch_b = [r for r in leads_payload if r["status"] == "archived" and r["company_name"].startswith("B Corp")]
         assert len(qual_a) == 3
         assert len(qual_b) == 2
         assert len(arch_b) == 2

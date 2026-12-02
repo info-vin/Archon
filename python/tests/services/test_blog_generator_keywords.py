@@ -112,7 +112,10 @@ async def test_draft_daily_market_report_physical_sends_telegram_card_on_success
     mock_sb = MagicMock()
     generator = BlogGenerator(mock_sb)
     fake_response = SimpleNamespace(
-        text='{"title": "Market Daily", "content": "### Insight", "excerpt": "Summary"}'
+        text=(
+            '{"title": "Market Daily", "content": "### Insight", "excerpt": "Summary", '
+            '"key_points": ["Point 1", "Point 2"], "used_references": ["Acme"]}'
+        )
     )
     mock_send_card = AsyncMock(return_value=True)
 
@@ -125,12 +128,21 @@ async def test_draft_daily_market_report_physical_sends_telegram_card_on_success
         res = await generator.draft_daily_market_report_physical("task-1", {"description": "Leads"})
 
     assert res.startswith("Successfully")
-    mock_send_card.assert_awaited_once_with(post_id="post-uuid-1", title="Market Daily", excerpt="Summary")
+    mock_send_card.assert_awaited_once_with(
+        post_id="post-uuid-1",
+        title="Market Daily",
+        excerpt="Summary",
+        content="### Insight",
+        ai_score=30,
+        key_points=["Point 1", "Point 2"],
+        used_references=["Acme"],
+    )
 
 
 @pytest.mark.asyncio
 async def test_telegram_blog_approval_callbacks() -> None:
     from src.server.schemas.settings import NotificationConfig
+    from src.server.services.guardrail_service import GuardrailService
     from src.server.services.system.telegram_lead_handlers import (
         build_blog_card_payload,
         handle_blog_callback_query,
@@ -139,10 +151,32 @@ async def test_telegram_blog_approval_callbacks() -> None:
 
     assert is_blog_callback("bg_ok:post-123") is True
     assert is_blog_callback("bg_no:post-123") is True
+    assert is_blog_callback("bg_exp:post-123") is True
     assert is_blog_callback("approve:post-123") is False
 
-    payload = build_blog_card_payload("post-123", "Market Daily", "Short excerpt", "chat-1")
-    assert payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "bg_ok:post-123"
+    flags = GuardrailService.find_red_flags("急需 Decisions API 並附上求職建議")
+    assert flags == ["Decisions API", "求職"]
+
+    payload = build_blog_card_payload(
+        "post-123",
+        "Market Daily",
+        "Short excerpt",
+        "chat-1",
+        ai_score=85,
+        word_count=1114,
+        key_points=["重點一", "重點二"],
+        used_references=["Acme"],
+        red_flags=flags,
+        preview_url="https://telegra.ph/test-12-02",
+        edit_url="https://example.test/brand",
+    )
+    assert payload["disable_web_page_preview"] is False
+    assert "紅旗警示" in payload["text"]
+    assert "重點一" in payload["text"]
+    kb = payload["reply_markup"]["inline_keyboard"]
+    assert kb[0][0]["callback_data"] == "bg_exp:post-123"
+    assert kb[0][1]["url"] == "https://example.test/brand"
+    assert kb[1][0]["callback_data"] == "bg_ok:post-123"
 
     post_api_fn = AsyncMock(return_value={"ok": True})
     mock_process = AsyncMock(return_value=True)
@@ -163,4 +197,51 @@ async def test_telegram_blog_approval_callbacks() -> None:
     mock_process.assert_awaited_once_with(
         item_type="blog", item_id="post-123", action="approve", notes="Approved via Telegram"
     )
+
+
+@pytest.mark.asyncio
+async def test_telegram_blog_expand_and_telegraph_degradation() -> None:
+    from src.server.schemas.settings import NotificationConfig
+    from src.server.services.system.telegram_bot_gateway import TelegramBotGateway
+    from src.server.services.system.telegram_lead_handlers import handle_blog_callback_query
+
+    post_api_fn = AsyncMock(return_value={"ok": True})
+    mock_sb = MagicMock()
+    with (
+        patch("src.server.services.system.telegram_lead_handlers.get_supabase_client", return_value=mock_sb),
+        patch(
+            "src.server.repositories.base_repository.BaseRepository.execute_query",
+            return_value=(True, {"data": [{"title": "Title A", "content": "Paragraph 1\nParagraph 2"}]}),
+        ),
+    ):
+        exp_res = await handle_blog_callback_query(
+            action_raw="bg_exp",
+            post_id="post-123",
+            chat_id="chat-1",
+            callback_id="cb-2",
+            config=NotificationConfig(),
+            post_api_fn=post_api_fn,
+        )
+    assert exp_res["status"] == "processed"
+    assert exp_res["chunks"] == 1
+    assert "Paragraph 1" in post_api_fn.await_args_list[-1].args[1]["text"]
+
+    # Telegraph failure must degrade gracefully and still send card
+    gw = TelegramBotGateway()
+    cfg = NotificationConfig(
+        TELEGRAM_TOKEN="t",
+        TELEGRAM_TO="10001",
+        TELEGRAPH_ACCESS_TOKEN="tg-token",
+    )
+    with (
+        patch.object(gw, "get_config", new=AsyncMock(return_value=cfg)),
+        patch(
+            "src.server.services.system.telegram_bot_gateway.create_telegraph_preview",
+            new=AsyncMock(return_value=None),
+        ),
+        patch.object(gw, "_post_telegram_api", new=AsyncMock(return_value={"ok": True})) as mock_post,
+    ):
+        ok = await gw.send_blog_approval_card("post-1", "Clean B2B Title", "Summary", content="Clean body", ai_score=80)
+    assert ok is True
+    assert mock_post.await_args.args[1]["disable_web_page_preview"] is True
 

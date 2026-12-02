@@ -198,10 +198,17 @@ class BlogGenerator(BaseRepository):
                 try:
                     from ..system.telegram_bot_gateway import telegram_bot_gateway
 
+                    raw_score = new_post.get("ai_score")
+                    raw_points = result.get("key_points")
+                    raw_refs = result.get("used_references")
                     await telegram_bot_gateway.send_blog_approval_card(
                         post_id=post_id,
                         title=str(new_post["title"]),
                         excerpt=str(new_post["excerpt"]),
+                        content=str(new_post["content"]),
+                        ai_score=raw_score if isinstance(raw_score, int) else None,
+                        key_points=[str(p) for p in raw_points] if isinstance(raw_points, list) else None,
+                        used_references=[str(r) for r in raw_refs] if isinstance(raw_refs, list) else None,
                     )
                 except Exception as tg_err:
                     logger.warning(f"BlogGenerator: Failed to send Telegram blog approval card: {tg_err}")

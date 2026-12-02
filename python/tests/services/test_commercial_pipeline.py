@@ -30,7 +30,13 @@ async def test_job_board_service_persists_qualified_score():
         mock_supabase.table.return_value.insert.return_value.execute.return_value = MagicMock(data=[{"id": "lead_1"}])
 
         jobs = [
-            JobData(title="AI Engineer", company="Taipei Tech Corp", url="https://job104/1", description="Build RAG system")
+            JobData(
+                title="AI Engineer",
+                company="Taipei Tech Corp",
+                location="台北市中山區",
+                url="https://job104/1",
+                description="Build RAG system",
+            )
         ]
 
         count = await service.identify_leads_and_save(jobs)

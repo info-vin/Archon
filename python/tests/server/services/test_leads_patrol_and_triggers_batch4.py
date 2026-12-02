@@ -62,16 +62,23 @@ class TestLeadsPatrol:
         assert "SENSITIVE_ERR" not in caplog.text
         assert events[-1][1]["details"] == {"error_type": "ValueError"}
 
-    def test_generate_lead_outreach_draft(self) -> None:
-        long_need = "x" * 150
-        draft = leads_patrol.generate_lead_outreach_draft(
-            {"company_name": "Acme", "job_title": "AI Eng", "identified_need": long_need}
-        )
+    async def test_build_lead_outreach_draft(self) -> None:
+        mock_pitch = AsyncMock(return_value={"content": "[結論] 建議協助自動化整合"})
+        with patch("src.server.services.marketing.sales_pitch.SalesPitchGenerator.generate_pitch", mock_pitch):
+            draft = await leads_patrol.build_lead_outreach_draft(
+                {"company_name": "Acme", "job_title": "AI Eng", "identified_need": "ERP sync"},
+                supabase_client=MagicMock(),
+            )
         assert "Acme" in draft
-        assert "..." in draft
+        assert "[結論]" in draft
 
-        fallback_draft = leads_patrol.generate_lead_outreach_draft({})
-        assert "內部系統與業務自動化整合" in fallback_draft
+        with patch(
+            "src.server.services.marketing.sales_pitch.SalesPitchGenerator.generate_pitch",
+            new=AsyncMock(return_value={"error_code": 401, "message": "missing"}),
+        ):
+            fallback_draft = await leads_patrol.build_lead_outreach_draft({}, supabase_client=MagicMock())
+        assert "破冰信模板" not in fallback_draft
+        assert "待補充具體業務痛點分析" in fallback_draft
 
     async def test_run_market_report_success_and_error(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture

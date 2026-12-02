@@ -1,6 +1,6 @@
 # Phase 5.28: 104 爬蟲預先去重、Bob 文章 Telegram 閉環、TaskDispatcher 回收重派與排程精簡
 
-> **狀態**：已實作並通過本機品質門禁（待執行雲端 SQL 與 Commit/Push）
+> **狀態**：已完成（本機品質門禁與雲端 Supabase 實體對帳皆已通過）
 > **目標分支**：`dev/twins`
 > **核心原則**：嚴守 SSOT、DRY、不造輪子、不硬編碼、不改 A 壞 B、拒絕虛假開發與驗證。
 
@@ -79,4 +79,4 @@
 - [x] `cd python && .venv/bin/mypy src`（0 errors）
 - [x] `HOME=/tmp python/.venv/bin/pytest python/tests/server/services/test_job_board_service.py python/tests/server/services/test_credentials_and_patrol_batch7_9.py python/tests/unit/services/test_scheduler_service.py -v`（全數通過、0 skipped）
 - [x] `python/.venv/bin/python scripts/phase_audit.py --offline`（0 monoliths `>400L`、0 repository bypasses、SSOT 通過）
-- [ ] 雲端 Supabase 執行更新後的 `migration/2026_01_schema_and_security.sql` 與 `migration/2026_02_settings_consolidated.sql` 並實測對帳
+- [x] 雲端 Supabase 執行更新後的 `migration/2026_01_schema_and_security.sql` 與 `migration/2026_02_settings_consolidated.sql` 並實測對帳（2026-12-02 實查：`schema_migrations` 就位、`Auto-Repair` `todo` 殘留 0 筆、`MAX_RECLAIM_RETRIES=2`、`LOG_PATROL_COOLDOWN_MINS=120`）

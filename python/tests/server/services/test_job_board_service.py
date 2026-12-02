@@ -63,7 +63,15 @@ async def test_identify_leads_and_save(mock_supabase):
     Test that identify_leads_and_save attempts to insert new leads into Supabase.
     """
     service = JobBoardService()
-    jobs = [JobData(title="Data Scientist", company="Test Corp", url="http://test/1", identified_need="Need AI")]
+    jobs = [
+        JobData(
+            title="Data Scientist",
+            company="Test Corp",
+            url="http://test/1",
+            location="台北市大安區",
+            identified_need="Need AI",
+        )
+    ]
 
     mock_select_builder = Mock()
     mock_select_builder.in_.return_value.execute.return_value = Mock(data=[])  # No existing lead
@@ -102,8 +110,9 @@ async def test_identify_leads_and_save(mock_supabase):
     mock_table.insert.assert_called_once()
     inserted_data = mock_table.insert.call_args[0][0]
     assert inserted_data[0]["company_name"] == "Test Corp"
-    assert "[A類 | 信心 90%]" in inserted_data[0]["identified_need"]
-    assert "Need AI" in inserted_data[0]["identified_need"]
+    assert "[A類" not in inserted_data[0]["identified_need"]
+    assert "Decisions API" not in inserted_data[0]["identified_need"]
+    assert inserted_data[0]["identified_need"] == "Need AI"
 
 
 @pytest.mark.asyncio
@@ -361,17 +370,27 @@ def test_classify_dual_track_rules():
         "A",
     ) == "both"
 
-    # Neihu -> excluded from David, kept for Alice B2B consulting
+    # Neihu -> excluded from David, kept for Alice B2B consulting (within Taipei)
     assert classify_dual_track(
         JobData(title="AI 經理", company="Neihu Corp", location="台北市內湖區瑞光路", salary="待遇面議"),
         "A",
     ) == "alice"
 
-    # Outer county -> excluded from David, kept for Alice B2B consulting
+    # New Taipei -> excluded from David, kept for Alice dual-Taipei consulting
+    assert classify_dual_track(
+        JobData(title="數位轉型顧問", company="Banqiao Mfg", location="新北市板橋區", salary="待遇面議"),
+        "A",
+    ) == "alice"
+
+    # Outer county (non-remote) -> rejected for both David and Alice
     assert classify_dual_track(
         JobData(title="數位轉型顧問", company="Taichung Mfg", location="台中市大甲區", salary="待遇面議"),
         "A",
-    ) == "alice"
+    ) == "rejected"
+    assert classify_dual_track(
+        JobData(title="AI應用整合專員", company="Changhua Mfg", location="彰化縣線西鄉", salary="待遇面議"),
+        "A",
+    ) == "rejected"
 
     # Remote -> eligible for both David and Alice
     assert classify_dual_track(
@@ -402,12 +421,27 @@ def test_classify_dual_track_respects_ssot_config_overrides():
         JobData(title="AI 架構師", company="Hsinchu Co", location="新竹市東區", salary="待遇面議"),
         "A",
         config=custom_cfg,
-    ) == "both"
+    ) == "david"
     assert classify_dual_track(
         JobData(title="AI 架構師", company="Taipei Co", location="台北市大安區", salary="待遇面議"),
         "A",
         config=custom_cfg,
     ) == "alice"
+
+    alice_override_cfg = CrawlerJobConfig.model_validate({
+        "DAVID_ALLOWED_REGIONS": "新竹市",
+        "ALICE_ALLOWED_REGIONS": "新竹市",
+    })
+    assert classify_dual_track(
+        JobData(title="AI 架構師", company="Hsinchu Co", location="新竹市東區", salary="待遇面議"),
+        "A",
+        config=alice_override_cfg,
+    ) == "both"
+    assert classify_dual_track(
+        JobData(title="AI 架構師", company="Taichung Co", location="台中市西屯區", salary="待遇面議"),
+        "A",
+        config=alice_override_cfg,
+    ) == "rejected"
 
 
 def test_build_linkedin_xray_url():
@@ -495,6 +529,22 @@ async def test_job104_crawler_skips_existing_urls_before_detail_sleep():
     # Only the 1 new job reaches detail fetch, so i == 0 does not trigger inter-job sleep
     mock_sleep.assert_not_called()
     crawler._fetch_job_detail_payload_sync.assert_called_once_with(mock_session, "new1", "https://www.104.com.tw/job/new1")
+
+
+def test_job104_crawler_passes_area_codes_param():
+    """Verify 104 search API receives configured SSOT area codes."""
+    from src.server.services.crawling.clients.job104_client import Job104Crawler
+
+    crawler = Job104Crawler(area_codes="6001001000,6001002000")
+    mock_client = MagicMock()
+    mock_client.get.return_value = MagicMock(
+        status_code=200,
+        headers={"content-type": "application/json"},
+        json=lambda: {"data": []},
+    )
+    crawler._fetch_from_104_sync(mock_client, "AI", limit=5, page=1)
+    passed_params = mock_client.get.call_args.kwargs["params"]
+    assert passed_params["area"] == "6001001000,6001002000"
 
 
 

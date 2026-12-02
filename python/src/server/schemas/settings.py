@@ -108,6 +108,12 @@ class NotificationConfig(BaseModel):
     telegram_timeout: float = Field(default=30.0, alias="TELEGRAM_TIMEOUT")
     telegram_retries: int = Field(default=3, alias="TELEGRAM_RETRIES")
     telegram_snippet_length: int = Field(default=150, alias="TELEGRAM_SNIPPET_LENGTH")
+    blog_forbidden_terms: str = Field(
+        default="Decisions API,A類,B類,C類,信心,求職,應徵,面試,履歷",
+        alias="BLOG_FORBIDDEN_TERMS",
+    )
+    telegraph_api_url: str = Field(default="https://api.telegra.ph", alias="TELEGRAPH_API_URL")
+    telegraph_access_token: str | None = Field(default=None, alias="TELEGRAPH_ACCESS_TOKEN")
 
     @model_validator(mode="before")
     @classmethod
@@ -121,6 +127,8 @@ class NotificationConfig(BaseModel):
             "TELEGRAM_TO",
             "TELEGRAM_WEBHOOK_SECRET",
             "TELEGRAM_ALLOWED_CHAT_IDS",
+            "TELEGRAPH_API_URL",
+            "TELEGRAPH_ACCESS_TOKEN",
         ):
             val = os.getenv(key)
             if val is not None and not data.get(key):
@@ -247,8 +255,11 @@ class CrawlerJobConfig(BaseModel):
     lead_qualify_min_score: int = Field(default=50, alias="LEAD_QUALIFY_MIN_SCORE")
     crawler_waf_delay_min: float = Field(default=6.0, alias="CRAWLER_WAF_DELAY_MIN")
     crawler_waf_delay_max: float = Field(default=17.0, alias="CRAWLER_WAF_DELAY_MAX")
+    crawler_104_area_codes: str = Field(default="6001001000,6001002000", alias="CRAWLER_104_AREA_CODES")
     david_allowed_regions: str = Field(default="台北市,臺北市", alias="DAVID_ALLOWED_REGIONS")
     david_excluded_regions: str = Field(default="內湖", alias="DAVID_EXCLUDED_REGIONS")
+    alice_allowed_regions: str = Field(default="台北市,臺北市,新北市", alias="ALICE_ALLOWED_REGIONS")
+    alice_excluded_regions: str = Field(default="", alias="ALICE_EXCLUDED_REGIONS")
     dual_track_remote_keywords: str = Field(default="遠端,remote,wfh,居家辦公,在家工作", alias="DUAL_TRACK_REMOTE_KEYWORDS")
     dual_track_exclude_title_keywords: str = Field(default="實習,工讀,兼職,intern,儲備人才", alias="DUAL_TRACK_EXCLUDE_TITLE_KEYWORDS")
     dual_track_exclude_salary_keywords: str = Field(default="時薪", alias="DUAL_TRACK_EXCLUDE_SALARY_KEYWORDS")

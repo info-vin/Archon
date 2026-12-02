@@ -46,13 +46,18 @@ Instructions:
 3. If the context contains 'Test Corp' or specific sales pitches, subtly weave them in as examples.
 
 Format:
-- Title: Catchy and relevant
+- Title: Catchy and relevant for B2B decision-makers / technical leaders
 - Content: Markdown formatted. Introduction -> Key Points -> Conclusion. Include relevant emojis.
-- Excerpt: A 2-sentence summary.
-- Hashtags: A string of 3-5 relevant tags (e.g., "#AI #Marketing #Automation")
-- Used References: A list of source names you actually used/referenced from the context.
+- Excerpt: A 2-sentence executive summary.
+- Key Points: Exactly 3 concise bullet takeaways for fast executive review.
+- Hashtags: A string of 3-5 relevant tags (e.g., "#AI #Automation #Enterprise")
+- Used References: A list of company/source names you actually used/referenced from the context.
 
-Return JSON format: { "title": "...", "content": "...", "excerpt": "...", "hashtags": "...", "used_references": ["source1"] }
+Constraints:
+- Write strictly for B2B business owners, CTOs, or operations leaders (NEVER write job-seeker / resume / interview advice).
+- NEVER mention internal scoring or classifier terms (such as "Decisions API", "A類", "B類", "C類", or confidence percentages).
+
+Return JSON format: { "title": "...", "content": "...", "excerpt": "...", "key_points": ["...", "...", "..."], "hashtags": "...", "used_references": ["source1"] }
 Return ONLY raw valid JSON. Do NOT wrap the response in markdown blocks (e.g. no ```json).
 """
 
@@ -74,18 +79,19 @@ SYS_ERROR_PATROL_PROMPT = (
 )
 
 LEADS_PATROL_PROMPT = (
-    "Please write an engaging 800-word daily blog post summarizing today's tech job market movements.\n\n"
+    "Please write an engaging 800-word B2B executive market brief summarizing today's enterprise AI & automation adoption signals.\n\n"
     "Data points ({lead_count} leads):\n{lead_summary}\n\n"
     "Please strictly follow these requirements:\n"
-    "1. Language: Written in Traditional Chinese (繁體中文) for Taiwan market.\n"
-    "2. Structure: \n"
-    "   - Catchy Title: Create a high-converting, attention-grabbing title suitable for social media (e.g., using emojis, highlighting unusual or surprising industry combinations like medical or fragrance with AI).\n"
-    "   - Introduction: Set the market trend context. Explain *why* traditional industries are racing to adopt AI today.\n"
-    "   - Body Paragraphs: Focus on industry trends. Group relevant companies together. For each group, don't just list names—provide 1-2 sentences explaining the underlying business pain point or why this move is significant.\n"
-    "   - Career Advice: Provide concrete, actionable insights for job seekers based on today's data (e.g., matching specific backgrounds like Python or Pre-sales to the open roles).\n"
-    "   - Conclusion & CTA: End with a strong, interactive Call-to-Action. Explicitly invite readers to comment below with their thoughts or directly DM their resumes for a professional review.\n"
-    "3. Persona Consistency: Use the single author persona name \"Archon\" consistently throughout the entire post. (e.g., \"大家好，我是 Archon！\" in the beginning and \"歡迎私訊聯繫 Archon\" in the conclusion). Do NOT switch or mix persona names (e.g., do not use Bob).\n"
-    "4. Tone: Energetic, insightful, empathetic, and professional."
+    "1. Language & Audience: Written in Traditional Chinese (繁體中文) strictly for Taiwan B2B decision-makers, CEOs, and engineering/ops leaders. NEVER include job-seeker advice, interview tips, or resume review CTAs.\n"
+    "2. Grounding & Hygiene: Reference ONLY real industry/business pain points from the provided data. NEVER mention internal system/classifier terms (such as Decisions API, A類/B類/C類, or confidence percentages).\n"
+    "3. Structure:\n"
+    "   - Catchy Title: Executive insight headline suitable for LinkedIn / B2B blog.\n"
+    "   - Introduction: Why Taiwan enterprises are turning to AI workflows and system integration right now.\n"
+    "   - Body Paragraphs: Group companies by operational bottleneck and explain the ROI / architecture implications in 1-2 concrete sentences each.\n"
+    "   - Actionable Consulting Insights: Practical architecture / automation governance takeaways for leaders.\n"
+    "   - Conclusion & CTA: Invite decision-makers to book a 20-minute architecture & automation diagnostic with Archon.\n"
+    "4. Persona Consistency: Use the single author persona name \"Archon\" consistently throughout the post.\n"
+    "5. Output Fields: Return valid JSON with \"title\", \"content\", \"excerpt\", \"key_points\" (3 concise bullets), and \"used_references\" (list of referenced company names)."
 )
 
 API_DEPRECATION_SCAN_PROMPT = (
@@ -220,10 +226,10 @@ ALICE_HYDE_BASELINE_DEFAULT = (
 )
 
 ALICE_LEAD_ICP_CRITERIA: dict[str, str] = {
-    "A": "30–300 人之傳統／非軟體企業（含傳統機械製造、工業電腦／硬體廠、研究機構或醫院），缺乏內部 AI 團隊，有流程自動化或系統整合外包痛點。",
-    "B": "小型潛客（約 30 人以下）或單一部門／媒體／IC 設計等非軟體同業之獨立專案，有明確 AI 導入、自動化或內部培訓需求（可轉介或小案切入）。",
-    "C": "明確排除對象：同業 AI/LLM 軟體顧問公司、接案型 SI／ERP 系統導入商（如資訊／智能科技幫客戶導入 ERP 者）、人力派遣、獵頭顧問、純自動化產線設備商。",
-    "X": "與 AI／自動化／系統整合無關之職缺，或資訊不足無法判斷。",
+    "A": "位於服務區或遠端之 30–300 人非軟體企業（傳統製造、零售電商、生醫、金融服務或研究機構），缺乏內部 AI 團隊且職缺明確需要流程自動化、跨系統串接或顧問級系統導入。",
+    "B": "小型潛客（約 30 人以下）或非軟體企業之獨立數位轉型／自動化／培訓專案（可作為顧問小案切入或轉介）。",
+    "C": "明確排除對象：(1) 同業 AI/LLM 軟體顧問、接案型 SI／ERP 導入商、人力派遣、獵頭顧問、純自動化產線設備商；(2) 本身已有完整研發團隊之高階硬體／網通／IC 設計大廠；(3) 僅徵求內部 MIS / IT Helpdesk / 既有 ERP（如鼎新 Workflow、EasyFlow）維運與資安稽核之職缺；(4) 僅徵求基層行銷美工／電商 N8N 或 ComfyUI 圖文操作員之職缺。",
+    "X": "與 AI／自動化／系統整合顧問商機無關之職缺，或資訊不足無法判斷。",
 }
 
 ALICE_LEAD_JUDGE_DEFAULT = (
@@ -236,9 +242,14 @@ ALICE_LEAD_JUDGE_DEFAULT = (
 )
 
 ALICE_INFER_NEED_DEFAULT = (
-    "你是一位銷售助理。請用繁體中文列出該職缺的：\n"
-    "- **技術棧**\n"
-    "- **痛點預測**\n\n"
+    "你是一位 B2B AI 自動化顧問分析師，正在為我方顧問團隊整理對外提案摘要。\n"
+    "嚴格規範：\n"
+    "1. 禁止開場白（如「你好！我是你的銷售助理」）或結尾寒暄。\n"
+    "2. 禁止站在求職者／應徵／面試角度給建議。\n"
+    "3. 僅用繁體中文精煉輸出以下三點（總長度不超過 300 字）：\n"
+    "- 業務定位：該企業核心業務與為何出現此技術缺口\n"
+    "- 核心技術棧：職缺揭示的系統或工具（純事實列舉）\n"
+    "- 系統整合痛點與顧問切入點：我方 Fractional CTO / AI 自動化顧問可切入的具體價值\n\n"
     "Job: {title} at {company}\n"
     "Desc: {desc}"
 )

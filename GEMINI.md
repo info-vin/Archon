@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-11-29，已完成 [Phase_5.16](PRPs/Phase_5.16_Manager_Nexus_HUD_Consolidation_and_Data_Alignment.md)（`732804ac`）、[Phase_5.17](PRPs/Phase_5.17_Stats_SSOT_and_DRY_Consolidation.md)（`312d54bc`）與 `PRPs/` 目錄整理（方案 B，歷史檔案移至 `PRPs/archive/phase_4.6/`–`phase_5.12/`）。
-*   **今日目標 (Today's Goal)**: 提交 `PRPs/` 整理與 `GEMINI.md` 更新，並續追 `Phase_5.13` 外部平台金鑰輪換。
+*   **當前狀態 (Current Context)**: 2026-12-02，已完成 [Phase_5.28](PRPs/Phase_5.28_Crawler_Dedup_Scheduler_Hardening_and_Blog_Loop.md) 雲端 SQL 實查對帳與 [Phase_5.29](PRPs/Phase_5.29_Telegram_Blog_AB_Card_Battlecard_Sanitization_and_Alice_ICP_Hardening.md)（Blog A+B 審批卡＋Telegraph Instant View、商業雷達去污、Alice 雙北／ICP C 類硬化，並完成雲端 SQL 與 `TELEGRAPH_ACCESS_TOKEN` 寫入實測）。
+*   **今日目標 (Today's Goal)**: 提交並推送 `Phase 5.29` 與 `GEMINI.md` 更新至 `origin/dev/twins`，並續追 `Phase_5.13` 外部平台金鑰輪換。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -114,6 +114,17 @@
 ---
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
+
+### 2026-12-02：Phase 5.29 Telegram Blog A+B 審批卡、商業雷達去污與 Alice 雙北/ICP 硬化
+1.  **Blog A+B 混合審批卡＋紅旗檢查（復用 `GuardrailService`）**：
+    *   擴充 `GuardrailService.find_red_flags` 讀取 SSOT `NotificationConfig.blog_forbidden_terms`，於 `telegram_bot_gateway.py` / `telegram_lead_handlers.py` / `blog_generator.py` 產出含「B2B 受眾、AI 評分、字數、紅旗警示、3 條核心論點、引用來源」之審批卡；僅於紅旗 0 項時建立 Telegraph Instant View（失敗自動降級），並補上 `bg_exp`（Telegram 內展開全文，復用 `split_message_chunks`）與 `NetworkConfig.frontend_url` `/brand` 編輯連結；同步於 `enduser-ui-fe/api/telegram.js` 補齊 `disable_web_page_preview` 轉發。
+    *   已申請 `ArchonBob` Telegraph Token 寫入雲端 `archon_settings.TELEGRAPH_ACCESS_TOKEN`（`is_system_protected=True`）並實測產出 Instant View 預覽頁。
+2.  **商業雷達與 `leads.identified_need` 根源去污（DRY）**：
+    *   移除 `job_board_service.py` 拼入 `leads.identified_need` 的 `[A類 | 信心 XX%] Decisions API (...)` 內部前綴；刪除 `leads_patrol.py` 硬編碼 `generate_lead_outreach_draft` 範本，改由 `build_lead_outreach_draft` 複用 `SalesPitchGenerator.generate_pitch()`。
+3.  **Alice 雙北地區紅線 ＋ ICP C 類排除 ＋ 104 `area` SSOT**：
+    *   於 `CrawlerJobConfig` 新增 `CRAWLER_104_AREA_CODES`（`6001001000,6001002000`）、`ALICE_ALLOWED_REGIONS`（`台北市,臺北市,新北市`）、`ALICE_EXCLUDED_REGIONS`；於 `job104_client.py` 帶入 `params["area"]`、於 `lead_evaluator.py` 抽取共用 `_is_region_eligible` 雙軌套用，並更新 `ALICE_LEAD_ICP_CRITERIA` 排除內部 MIS/Helpdesk/ERP 維運、行銷圖文 N8N 小編與高階硬體大廠；升級 `build_lead_card_payload` 顯示評分與切入點摘要。
+4.  **雲端對帳與本機品質門禁**：
+    *   雲端已執行 `migration/2026_02_settings_consolidated.sql` 與 `migration/20261202_align_lead_icp_and_blog_prompts.sql`，實查 `schema_migrations`、`archon_settings`、`archon_prompts` 與 `Auto-Repair` `todo`（0 筆）皆生效，並以今日雲端舊資料完成唯讀 Dry-Run（省權／優達／怡和 3/3 全數退回 `rejected`）。本機 `ruff`、`mypy`（306 檔 0 錯誤）、`pytest`（91 passed, 0 skipped）與 `phase_audit.py --offline`（0 monoliths）全過。
 
 ### 2026-11-29：Phase 5.17 `stats/` SSOT & DRY 全量收斂與 `PRPs/` 整理
 1.  **Phase 5.17 `stats/` SSOT & DRY 收斂（`312d54bc`）**：

@@ -126,12 +126,21 @@ class Job104Crawler:
         base_url: str = DEFAULT_BASE_URL,
         detail_base_url: str = DEFAULT_DETAIL_BASE_URL,
         skip_urls_fn: Callable[[list[str]], set[str]] | None = None,
+        area_codes: str | None = None,
     ) -> None:
         self.base_url = base_url
         self.detail_base_url = detail_base_url
         self._skip_urls_fn = skip_urls_fn
+        self.area_codes = area_codes
 
-    def _fetch_from_104_sync(self, client: curl_requests.Session, keyword: str, limit: int, page: int = 1) -> list[JobData]:
+    def _fetch_from_104_sync(
+        self,
+        client: curl_requests.Session,
+        keyword: str,
+        limit: int,
+        page: int = 1,
+        area_codes: str | None = None,
+    ) -> list[JobData]:
         params = {
             "ro": "0",
             "kwop": "7",
@@ -142,6 +151,9 @@ class Job104Crawler:
             "mode": "s",
             "jobsource": "2018indexpoc",
         }
+        effective_area = (area_codes if area_codes is not None else self.area_codes) or ""
+        if effective_area.strip():
+            params["area"] = effective_area.strip()
         try:
             search_headers = self.get_headers(referer=f"https://www.104.com.tw/jobs/search/?keyword={quote(keyword)}")  # 合法
             response = client.get(self.base_url, params=params, headers=search_headers)
@@ -238,7 +250,14 @@ class Job104Crawler:
             impersonate="chrome120", timeout=20.0, proxies=proxies  # type: ignore
         )
 
-    async def search_jobs(self, keyword: str, limit: int = 8, client: curl_requests.Session | None = None, page: int = 1) -> list[JobData]:
+    async def search_jobs(
+        self,
+        keyword: str,
+        limit: int = 8,
+        client: curl_requests.Session | None = None,
+        page: int = 1,
+        area_codes: str | None = None,
+    ) -> list[JobData]:
         logger.info(f"Searching jobs (Sync-Thru Mode) | keyword={keyword}")
 
         def _fetch_all(session: curl_requests.Session) -> list[JobData]:
@@ -253,7 +272,7 @@ class Job104Crawler:
                 except Exception as e:
                     logger.warning(f"Warm-up failed: {e}")
 
-                jobs = self._fetch_from_104_sync(session, keyword, limit, page=page)
+                jobs = self._fetch_from_104_sync(session, keyword, limit, page=page, area_codes=area_codes)
                 if not jobs:
                     if warmup_res and warmup_res.status_code == 403:
                         raise CrawlerBlockedException("104 WAF Blocked access.")

@@ -84,9 +84,16 @@ class JobBoardService(BaseRepository):
         except Exception as e:
             logger.error(f"Failed to write to archon_logs: {e}")
 
-    async def search_jobs(self, keyword: str, limit: int = 8, client: Session | None = None, page: int = 1) -> list[JobData]:
+    async def search_jobs(
+        self,
+        keyword: str,
+        limit: int = 8,
+        client: Session | None = None,
+        page: int = 1,
+        area_codes: str | None = None,
+    ) -> list[JobData]:
         # Delegate search to crawler
-        jobs = await self.crawler.search_jobs(keyword, limit, client, page=page)
+        jobs = await self.crawler.search_jobs(keyword, limit, client, page=page, area_codes=area_codes)
         for job in jobs:
             job.keyword = keyword
         return jobs
@@ -99,6 +106,9 @@ class JobBoardService(BaseRepository):
         keywords = [k.strip() for k in config.crawler_job_keywords.split(",")]
         limit = config.crawler_job_limit
         max_pages = getattr(config, "crawler_max_pages", 3)
+        area_codes = getattr(config, "crawler_104_area_codes", None)
+        if isinstance(area_codes, str):
+            self.crawler.area_codes = area_codes
 
         session = self.crawler.create_session()
         try:
@@ -270,9 +280,8 @@ class JobBoardService(BaseRepository):
                     })
                     return None
 
-                # Generate the identified need only if it passes both layers
-                base_need = job.identified_need or await self.evaluator.infer_need(job)
-                identified_need = f"[{judge_result.category}類 | 信心 {judge_result.confidence:.0%}] {judge_result.reason}\n{base_need}"
+                # Generate the identified need only if it passes both layers (clean B2B text, no internal labels)
+                identified_need = (job.identified_need or await self.evaluator.infer_need(job)).strip()
 
                 score = int(round(judge_result.confidence * 100)) if judge_result.confidence > 0 else int(round(sim * 100))
                 # Qualified status for high-intent matches (>= SSOT lead_qualify_min_score), else archived

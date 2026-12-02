@@ -2,32 +2,41 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.services.scheduler.jobs.leads_patrol import generate_lead_outreach_draft, run_market_report
+from src.server.services.scheduler.jobs.leads_patrol import build_lead_outreach_draft, run_market_report
 
 
-def test_generate_lead_outreach_draft_complete():
-    """Verify outreach draft generation with rich lead info."""
+@pytest.mark.asyncio
+async def test_build_lead_outreach_draft_uses_sales_pitch_generator():
+    """Verify outreach draft delegates to SalesPitchGenerator without hardcoded template boilerplate."""
     lead = {
         "company_name": "宏達未來科技",
         "job_title": "AI 系統工程師",
         "identified_need": "需要將地端 ERP 與雲端 LLM 進行 API 整合，面臨併發與逾時問題",
+        "track": "alice",
     }
-    draft = generate_lead_outreach_draft(lead)
+    mock_pitch = AsyncMock(return_value={"content": "[結論] 協助打通地端 ERP 與 LLM 串接"})
+    with patch("src.server.services.marketing.sales_pitch.SalesPitchGenerator.generate_pitch", mock_pitch):
+        draft = await build_lead_outreach_draft(lead, supabase_client=MagicMock())
 
     assert "宏達未來科技" in draft
     assert "AI 系統工程師" in draft
-    assert "ERP 與雲端 LLM" in draft
-    assert "破冰信模板" in draft
+    assert "打通地端 ERP" in draft
+    assert "破冰信模板" not in draft
+    mock_pitch.assert_awaited_once()
 
 
-def test_generate_lead_outreach_draft_fallback():
-    """Verify outreach draft generation with empty fields."""
-    lead = {}
-    draft = generate_lead_outreach_draft(lead)
+@pytest.mark.asyncio
+async def test_build_lead_outreach_draft_fallback():
+    """Verify clean non-boilerplate fallback when SalesPitchGenerator errors."""
+    with patch(
+        "src.server.services.marketing.sales_pitch.SalesPitchGenerator.generate_pitch",
+        new=AsyncMock(return_value={"error_code": 500, "message": "down"}),
+    ):
+        draft = await build_lead_outreach_draft({}, supabase_client=MagicMock())
 
     assert "目標企業" in draft
-    assert "招募職缺" in draft
-    assert "內部系統與業務自動化整合" in draft
+    assert "關鍵職缺" in draft
+    assert "破冰信模板" not in draft
 
 
 @pytest.mark.asyncio

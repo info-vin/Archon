@@ -33,6 +33,7 @@ export default async function handler(req, res) {
       chat_id,
       text,
       parse_mode,
+      disable_web_page_preview,
       reply_markup,
       voice_base64,
       photo_base64,
@@ -89,6 +90,9 @@ export default async function handler(req, res) {
       }
       forwardPayload = { chat_id, text };
       if (parse_mode) forwardPayload.parse_mode = parse_mode;
+      if (typeof disable_web_page_preview === 'boolean') {
+        forwardPayload.disable_web_page_preview = disable_web_page_preview;
+      }
       if (reply_markup) forwardPayload.reply_markup = reply_markup;
     } else if (targetMethod === 'answerCallbackQuery') {
       if (!callback_query_id) {

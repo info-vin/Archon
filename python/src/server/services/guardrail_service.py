@@ -111,3 +111,30 @@ class GuardrailService:
             return GuardrailResultDTO(False, "Output contains generic AI disclosure.")
 
         return GuardrailResultDTO(True, None)
+
+    @classmethod
+    def find_red_flags(cls, text: str, forbidden_terms: str | list[str] | None = None) -> list[str]:
+        """Return deduplicated forbidden/internal terms detected in text (case-insensitive)."""
+        if not text:
+            return []
+        if forbidden_terms is None:
+            from ..schemas.settings import NotificationConfig
+
+            raw_terms: str | list[str] = NotificationConfig().blog_forbidden_terms
+        else:
+            raw_terms = forbidden_terms
+
+        terms = (
+            [t.strip() for t in raw_terms.split(",") if t.strip()]
+            if isinstance(raw_terms, str)
+            else [str(t).strip() for t in raw_terms if str(t).strip()]
+        )
+        text_lower = text.lower()
+        found: list[str] = []
+        seen: set[str] = set()
+        for term in terms:
+            key = term.lower()
+            if key not in seen and key in text_lower:
+                seen.add(key)
+                found.append(term)
+        return found

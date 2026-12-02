@@ -64,14 +64,32 @@ def _split_csv_exact(raw: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in raw.split(",") if item.strip())
 
 
+def _is_region_eligible(
+    location_text: str,
+    is_remote: bool,
+    allowed_regions: tuple[str, ...],
+    excluded_regions: tuple[str, ...],
+) -> bool:
+    """Shared DRY region eligibility check for David and Alice tracks."""
+    if is_remote:
+        return True
+    if excluded_regions and any(r in location_text for r in excluded_regions):
+        return False
+    if allowed_regions:
+        return any(r in location_text for r in allowed_regions)
+    return True
+
+
 def classify_dual_track(job: JobData, category: str, config: CrawlerJobConfig | None = None) -> str:
     """Classify a 104 job into dual-track targets using CrawlerJobConfig SSOT settings."""
     cfg = config or CrawlerJobConfig()
     exclude_titles = _split_csv_lower(cfg.dual_track_exclude_title_keywords)
     exclude_salaries = _split_csv_exact(cfg.dual_track_exclude_salary_keywords)
     remote_keywords = _split_csv_lower(cfg.dual_track_remote_keywords)
-    allowed_regions = _split_csv_exact(cfg.david_allowed_regions)
-    excluded_regions = _split_csv_exact(cfg.david_excluded_regions)
+    david_allowed = _split_csv_exact(cfg.david_allowed_regions)
+    david_excluded = _split_csv_exact(cfg.david_excluded_regions)
+    alice_allowed = _split_csv_exact(cfg.alice_allowed_regions)
+    alice_excluded = _split_csv_exact(cfg.alice_excluded_regions)
 
     title_lower = (job.title or "").lower()
     salary_text = job.salary or ""
@@ -81,12 +99,10 @@ def classify_dual_track(job: JobData, category: str, config: CrawlerJobConfig | 
     location_text = job.location or ""
     combined_remote_text = f"{job.title or ''} {location_text} {job.description or ''}".lower()
     is_remote = any(kw in combined_remote_text for kw in remote_keywords)
-    is_allowed_region = any(r in location_text for r in allowed_regions)
-    is_excluded_region = any(r in location_text for r in excluded_regions)
-    is_david_region = is_allowed_region and not is_excluded_region
-
-    david_eligible = is_david_region or is_remote
-    alice_eligible = category in ("A", "B")
+    david_eligible = _is_region_eligible(location_text, is_remote, david_allowed, david_excluded)
+    alice_eligible = (category in ("A", "B")) and _is_region_eligible(
+        location_text, is_remote, alice_allowed, alice_excluded
+    )
 
     if david_eligible and alice_eligible:
         return LeadTrackEnum.BOTH.value

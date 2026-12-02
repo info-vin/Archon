@@ -18,7 +18,8 @@ import httpx
 from src.agents.approval_manager import AgentApprovalManager
 from src.agents.workflow import WorkflowEngine
 from src.server.config.logfire_config import get_logger
-from src.server.schemas.settings import NotificationConfig
+from src.server.schemas.settings import NetworkConfig, NotificationConfig
+from src.server.services.guardrail_service import GuardrailService
 from src.server.services.settings_service import SettingsService
 from src.server.utils import get_supabase_client
 
@@ -33,6 +34,7 @@ from .telegram_executive_card import handle_executive_decision_callback, is_exec
 from .telegram_lead_handlers import (
     build_blog_card_payload,
     build_lead_card_payload,
+    create_telegraph_preview,
     handle_blog_callback_query,
     handle_lead_callback_query,
     is_blog_callback,
@@ -138,14 +140,41 @@ class TelegramBotGateway:
         res = await self._post_telegram_api("sendMessage", payload, cfg)
         return bool(res.get("ok"))
 
-    async def send_blog_approval_card(self, post_id: str, title: str, excerpt: str = "") -> bool:
-        """Send an interactive Telegram approval card for a newly drafted blog post."""
+    async def send_blog_approval_card(
+        self,
+        post_id: str,
+        title: str,
+        excerpt: str = "",
+        *,
+        content: str = "",
+        ai_score: int | None = None,
+        key_points: list[str] | None = None,
+        used_references: list[str] | None = None,
+    ) -> bool:
+        """Send an A+B hybrid Telegram approval card with red-flag audit and Instant View preview."""
         cfg = await self.get_config()
         target_chat = cfg.telegram_chat_id
         if not target_chat:
             logger.warning("TelegramBotGateway: No target chat_id configured for blog approval card.")
             return False
-        payload = build_blog_card_payload(post_id, title, excerpt, str(target_chat))
+        red_flags = GuardrailService.find_red_flags(f"{title}\n{excerpt}\n{content}", cfg.blog_forbidden_terms)
+        preview_url = (
+            await create_telegraph_preview(title, content, cfg) if (content and not red_flags) else None
+        )
+        edit_url = f"{NetworkConfig().frontend_url.rstrip('/')}/brand"
+        payload = build_blog_card_payload(
+            post_id,
+            title,
+            excerpt,
+            str(target_chat),
+            ai_score=ai_score,
+            word_count=len(content) if content else None,
+            key_points=key_points,
+            used_references=used_references,
+            red_flags=red_flags,
+            preview_url=preview_url,
+            edit_url=edit_url,
+        )
         res = await self._post_telegram_api("sendMessage", payload, cfg)
         return bool(res.get("ok"))
 

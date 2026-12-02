@@ -77,23 +77,37 @@ async def run_prune_stale_leads() -> bool:
         return False
 
 
-def generate_lead_outreach_draft(lead: dict) -> str:
-    """Generates a personalized, concise 1-on-1 cold outreach message tailored to the lead's pain points."""
-    company = lead.get("company_name", "目標企業")
-    title = lead.get("job_title", "招募職缺")
-    need = (lead.get("identified_need") or "").strip()
-    if need and len(need) > 120:
-        need = need[:120] + "..."
-    elif not need:
-        need = "內部系統與業務自動化整合"
+async def build_lead_outreach_draft(lead: dict, supabase_client: Any = None) -> str:
+    """Generate a personalized B2B outreach draft via SalesPitchGenerator SSOT (no hardcoded templates)."""
+    from src.server.services.marketing.sales_pitch import SalesPitchGenerator
+    from src.server.services.shared_constants import LeadTrackEnum
 
-    draft = (
-        f"🏢 **【{company} - 破冰信模板】**\n"
-        f"您好，關注到貴公司正在擴編招募「{title}」，提及「{need}」等關鍵目標。"
-        f"我們在 AI 智能代理人工作流與企業跨系統資料串接有成熟的落地案例，能協助縮短 50% 以上的重構與維運負擔。"
-        f"若方便，希望能向您或技術主管請益 10 分鐘，交流相關架構實踐經驗。"
-    )
-    return draft
+    company = str(lead.get("company_name") or "目標企業")
+    title = str(lead.get("job_title") or "關鍵職缺")
+    track = str(lead.get("track") or LeadTrackEnum.ALICE.value)
+    clean_need = str(lead.get("identified_need") or "").strip()
+
+    try:
+        sb = supabase_client or get_supabase_client()
+        pitch_res = await SalesPitchGenerator(sb).generate_pitch(
+            company=company,
+            job_title=title,
+            track=track,
+            context={
+                "location": lead.get("location"),
+                "salary": lead.get("salary"),
+                "contact_name": lead.get("contact_name"),
+                "identified_need": clean_need or None,
+            },
+        )
+        content = str(pitch_res.get("content") or "").strip() if isinstance(pitch_res, dict) else ""
+        if content and not pitch_res.get("error_code"):
+            return f"🏢 **【{company} — {title}】**\n{content[:700]}"
+    except Exception as err:
+        logger.warning(f"Clockwork: SalesPitchGenerator fallback for {company}: {type(err).__name__}")
+
+    snippet = clean_need[:180] + ("..." if len(clean_need) > 180 else "") if clean_need else "待補充具體業務痛點分析"
+    return f"🏢 **【{company} — {title}】**\n切入摘要：{snippet}"
 
 
 async def run_market_report() -> bool:
@@ -166,11 +180,8 @@ async def run_market_report() -> bool:
             logger.info(f"✍️ Clockwork: Created Market Report task {tr['task']['id']}. Dispatching Bob...")
             await agent_service.run_agent_task(task_id=tr["task"]["id"], agent_id=AgentUUIDs.MARKET_BOT)
 
-            # Generate personalized outreach drafts for Top 1~2 qualified leads
-            outreach_drafts = []
-            for lead in leads[:2]:
-                draft = generate_lead_outreach_draft(lead)
-                outreach_drafts.append(draft)
+            # Generate personalized outreach drafts for Top 1~2 qualified leads via SalesPitchGenerator SSOT
+            outreach_drafts = [await build_lead_outreach_draft(lead, supabase_client=supabase) for lead in leads[:2]]
             outreach_section = "\n\n".join(outreach_drafts)
 
             # Terminal Delivery: Push Qualified Sales Battlecard to Telegram
