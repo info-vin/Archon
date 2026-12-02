@@ -184,9 +184,7 @@ class StatsService(BaseRepository):
                         })
 
                 # Find DB-only jobs that might have completed and been removed from scheduler
-                from ...config.config import get_config
-                env_prefix = get_config().archon_env
-                last_run_prefix = f"{env_prefix}LAST_RUN_"
+                last_run_prefix = scheduler_service.last_run_prefix()
 
                 success_db, db_keys_res = await self.execute_query_async(self.supabase.table("archon_settings").select("key, value").like("key", f"{last_run_prefix}%"), "Get db keys") # 合法
                 for row in (db_keys_res.get("data", []) if success_db else []):

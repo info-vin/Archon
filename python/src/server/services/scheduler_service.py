@@ -73,13 +73,17 @@ class SchedulerService:
             self._scheduler.shutdown()
 
     @staticmethod
-    def _last_run_key(job_id: str) -> str:
+    def last_run_prefix() -> str:
         from src.server.config.config import get_config
 
         env_prefix = get_config().archon_env
         if env_prefix and not env_prefix.endswith("_"):
             env_prefix += "_"
-        return f"{env_prefix}LAST_RUN_{job_id.upper()}"
+        return f"{env_prefix}LAST_RUN_"
+
+    @classmethod
+    def _last_run_key(cls, job_id: str) -> str:
+        return f"{cls.last_run_prefix()}{job_id.upper()}"
 
     async def _update_last_run(self, job_id: str, supabase: Any = None) -> None:
         """Persists the last run timestamp to the database."""
@@ -318,5 +322,31 @@ class SchedulerService:
     async def _run_meta_twin_audit(self) -> None:
         from .system.meta_twin_service import meta_twin_service
         await meta_twin_service.run_telemetry_audit()
+
+    @staticmethod
+    def build_manual_job_map(svc: Any) -> dict[str, Callable[..., Any]]:
+        """SSOT map of manually triggerable Clockwork jobs for admin & internal routes."""
+        return {
+            "system_probe": svc._run_system_probe,
+            "log_patrol": svc._run_log_patrol,
+            "task_dispatcher": svc._run_task_dispatcher,
+            "system_probe_cleanup": svc._cleanup_system_probes,
+            "alice_auto_fetch": svc._run_auto_fetch_leads,
+            "bob_market_report": svc._run_market_report,
+            "prune_stale_leads": svc._run_prune_stale_leads,
+            "whitelist_crawler_patrol": svc._run_whitelist_crawler_patrol,
+            "token_analysis": svc._analyze_token_usage,
+            "business_sentinel": svc._run_business_sentinel,
+            "daily_executive_summary": svc._run_daily_executive_summary,
+            "weekly_executive_summary": svc._run_weekly_executive_summary,
+            "monthly_executive_summary": svc._run_monthly_executive_summary,
+            "tech_debt_audit": svc._run_tech_debt_audit,
+            "api_deprecation_scan": svc._run_api_deprecation_scan,
+            "meta_twin_audit": svc._run_meta_twin_audit,
+            "monthly_agent_rules_compaction": svc._run_monthly_agent_rules_compaction,
+        }
+
+    def get_manual_job_map(self) -> dict[str, Callable[..., Any]]:
+        return self.build_manual_job_map(self)
 
 scheduler_service = SchedulerService()

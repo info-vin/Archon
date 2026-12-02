@@ -215,24 +215,9 @@ async def trigger_cron_jobs(
                 raise HTTPException(status_code=403, detail="Access forbidden")
 
     try:
-        from ..services.scheduler_service import scheduler_service
+        from ..services.scheduler_service import SchedulerService, scheduler_service
 
-        job_map = {
-            "system_probe": scheduler_service._run_system_probe,
-            "log_patrol": scheduler_service._run_log_patrol,
-            "task_dispatcher": scheduler_service._run_task_dispatcher,
-            "system_probe_cleanup": scheduler_service._cleanup_system_probes,
-            "alice_auto_fetch": scheduler_service._run_auto_fetch_leads,
-            "bob_market_report": scheduler_service._run_market_report,
-            "prune_stale_leads": scheduler_service._run_prune_stale_leads,
-            "token_analysis": scheduler_service._analyze_token_usage,
-            "business_sentinel": scheduler_service._run_business_sentinel,
-            "daily_executive_summary": scheduler_service._run_daily_executive_summary,
-            "tech_debt_audit": scheduler_service._run_tech_debt_audit,
-            "api_deprecation_scan": scheduler_service._run_api_deprecation_scan,
-            "meta_twin_audit": scheduler_service._run_meta_twin_audit,
-            "monthly_agent_rules_compaction": scheduler_service._run_monthly_agent_rules_compaction,
-        }
+        job_map = SchedulerService.build_manual_job_map(scheduler_service)
 
         if job_id:
             if job_id not in job_map:

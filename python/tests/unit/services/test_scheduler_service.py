@@ -356,6 +356,21 @@ async def test_should_run_scheduled_job_handles_interval_execution_drift():
     assert reason == ""
 
 
+def test_manual_job_map_and_last_run_prefix_ssot():
+    job_map = scheduler_service.get_manual_job_map()
+    assert "whitelist_crawler_patrol" in job_map
+    assert "weekly_executive_summary" in job_map
+    assert "monthly_executive_summary" in job_map
+    assert "model_verification" not in job_map
+
+    with patch("src.server.config.config.get_config") as mock_cfg:
+        mock_cfg.return_value.archon_env = "HF"
+        assert scheduler_service.last_run_prefix() == "HF_LAST_RUN_"
+        mock_cfg.return_value.archon_env = "HF_"
+        assert scheduler_service.last_run_prefix() == "HF_LAST_RUN_"
+
+
+
 
 
 
