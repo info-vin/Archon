@@ -1,9 +1,13 @@
+from __future__ import annotations
+
 import asyncio
 import random
-from typing import Any, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
-from curl_cffi.requests import Session
 from supabase import Client
+
+if TYPE_CHECKING:
+    from curl_cffi.requests import Session
 
 from ..config.logfire_config import get_logger
 from ..repositories.base_repository import BaseRepository

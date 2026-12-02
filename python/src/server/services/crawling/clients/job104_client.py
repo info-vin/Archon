@@ -1,10 +1,14 @@
+from __future__ import annotations
+
 import asyncio
 import random
-from typing import Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 from urllib.parse import quote
 
-from curl_cffi import requests as curl_requests
 from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from curl_cffi import requests as curl_requests
 
 from ....config.logfire_config import get_logger
 
@@ -217,6 +221,8 @@ class Job104Crawler:
         return await asyncio.to_thread(_with_session)
 
     def create_session(self) -> curl_requests.Session:
+        from curl_cffi import requests as curl_requests
+
         from ....services.settings_service import SettingsService
         proxy_url = SettingsService().get_setting("CRAWLER_PROXY_URL")
         proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
