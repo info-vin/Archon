@@ -101,22 +101,13 @@ async def run_market_report() -> bool:
     logger.info("✍️ Clockwork: Triggering Bob's Market Report...")
     log_patrol_event("bob_market_report", "start", "Bob market report started.")
     try:
-        from src.server.schemas.settings import SchedulerConfig
         from src.server.services.agent_service import agent_service
         from src.server.services.projects.task_service import task_service
-        from src.server.services.scheduler.utils import get_default_project_id
+        from src.server.services.scheduler.utils import get_default_project_id, load_scheduler_config
         from src.server.services.scheduler_service import scheduler_service
-        from src.server.services.settings_service import SettingsService
 
         supabase = get_supabase_client()
-        settings = SettingsService(supabase)
-
-        try:
-            raw_settings = settings.get_all_settings()
-            scheduler_config = SchedulerConfig.model_validate(raw_settings)
-        except Exception as e:
-            logger.warning(f"LeadsPatrol: Failed to load SchedulerConfig, falling back to defaults. Error: {repr(e)}")
-            scheduler_config = SchedulerConfig()
+        scheduler_config = load_scheduler_config(supabase)
 
         fallback_td = timedelta(hours=scheduler_config.market_report_fallback_hours)
         # Resolve LAST_RUN_BOB_MARKET_REPORT dynamically via centralized scheduler_service helper
@@ -244,18 +235,9 @@ async def run_market_report() -> bool:
 
 async def check_and_resume_dag(scheduler: Any) -> None:
     """L2 模組化：檢查今日 leads 相關 DAG 的執行狀態，若遇當機則接力執行未完成的後游任務。"""
-    from src.server.schemas.settings import SchedulerConfig
-    from src.server.services.settings_service import SettingsService
+    from src.server.services.scheduler.utils import get_system_timezone
 
-    settings = SettingsService()
-    try:
-        raw_settings = settings.get_all_settings()
-        scheduler_config = SchedulerConfig.model_validate(raw_settings)
-        tz_str = scheduler_config.system_timezone
-    except Exception:
-        tz_str = "Asia/Taipei"
-
-    tz = ZoneInfo(tz_str)
+    tz = get_system_timezone()
     now_date = datetime.now(tz).date()
 
     alice_dt = await scheduler._get_last_run("alice_auto_fetch")

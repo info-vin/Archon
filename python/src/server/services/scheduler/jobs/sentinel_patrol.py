@@ -4,7 +4,6 @@ Handles Token Usage Analysis (Cost Sentinel), Business Bottlenecks, and API limi
 """
 
 from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 from src.server.config.logfire_config import get_logger
 from src.server.schemas.settings import BudgetConfig
@@ -253,41 +252,24 @@ async def run_api_deprecation_scan() -> None:
     """Bi-weekly scan of Google's Gemini API Docs to check for deprecations and limit changes."""
     logger.info("🔍 Clockwork: Starting API Deprecation & Limit Scan...")
     try:
-        from src.server.services.agent_service import agent_service
-        from src.server.services.projects.task_service import task_service
+        from src.server.repositories.base_repository import BaseRepository
         from src.server.services.prompt_service import prompt_service
+        from src.server.services.scheduler.utils import create_and_dispatch_system_task, get_system_timezone
         from src.server.services.shared_constants import AI_AGENT_ROLES
 
         supabase = get_supabase_client()
-
-        cst = ZoneInfo("Asia/Taipei")
-        task_title = f"Auto-Scan: Gemini API Deprecations & Quotas ({datetime.now(cst).strftime('%Y-%m-%d')})"
-
+        task_title = f"Auto-Scan: Gemini API Deprecations & Quotas ({datetime.now(get_system_timezone(supabase)).strftime('%Y-%m-%d')})"
         task_desc = prompt_service.get_prompt("API_DEPRECATION_SCAN_PROMPT")
 
-        from src.server.repositories.base_repository import BaseRepository
-        from src.server.services.scheduler.utils import get_default_project_id
-
-        repo = BaseRepository(supabase)
-        project_id = get_default_project_id(supabase, "Fetch project for API scan")
-        if not project_id:
-            logger.warning("Clockwork: No projects found to attach API scan task.")
-            return
-
-        success, task_result = await task_service.create_task(
-            project_id=project_id,
+        task_id = await create_and_dispatch_system_task(
             title=task_title,
             description=task_desc,
             assignee_id=AI_AGENT_ROLES.get("Librarian (Knowledge)") or AgentUUIDs.LIBRARIAN,
+            supabase=supabase,
+            error_context="Fetch project for API scan",
         )
-
-        if success:
-            logger.info(f"🔍 Clockwork: Created API scan task {task_result['task']['id']}. Dispatching Librarian...")
-            await agent_service.run_agent_task(
-                task_id=task_result["task"]["id"], agent_id=task_result["task"]["assignee_id"]
-            )
-
-            repo.execute_query(
+        if task_id:
+            BaseRepository(supabase).execute_query(
                 supabase.table("archon_logs").insert( # 合法
                     {
                         "source": "clockwork-scheduler",

@@ -5,9 +5,13 @@ Handles system health, log monitoring, and cleanup.
 
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from src.server.config.logfire_config import get_logger
+from src.server.services.scheduler.utils import (
+    create_and_dispatch_system_task,
+    get_system_timezone,
+    load_scheduler_config,
+)
 
 logger = get_logger(__name__)
 
@@ -16,14 +20,7 @@ AUTO_REPAIR_TITLE_PREFIX = "Auto-Repair: System Errors Detected"
 
 def _get_log_patrol_cooldown_mins(supabase: Any) -> int:
     """Resolve Auto-Repair cooldown window (minutes) from SettingsService / SchedulerConfig SSOT."""
-    from src.server.schemas.settings import SchedulerConfig
-    from src.server.services.settings_service import SettingsService
-
-    try:
-        raw_settings = SettingsService(supabase).get_all_settings()
-        return max(1, SchedulerConfig.model_validate(raw_settings).log_patrol_cooldown_mins)
-    except Exception:
-        return SchedulerConfig().log_patrol_cooldown_mins
+    return max(1, load_scheduler_config(supabase).log_patrol_cooldown_mins)
 
 
 async def run_system_probe() -> None:
@@ -86,8 +83,6 @@ async def run_log_patrol() -> None:
     logger.debug("👮 Clockwork: Starting Log Patrol...")
     try:
         from src.server.repositories.base_repository import BaseRepository
-        from src.server.services.agent_service import agent_service
-        from src.server.services.projects.task_service import task_service
         from src.server.services.shared_constants import AI_AGENT_ROLES
         from src.server.utils import get_supabase_client
 
@@ -126,32 +121,19 @@ async def run_log_patrol() -> None:
 
         logger.info(f"👮 Clockwork: Detected {len(errors)} errors. Analyzing...")
         error_summary = "\n".join([f"- [{e['source']}] {e['message']}" for e in errors])
-        cst = ZoneInfo("Asia/Taipei")
-        task_title = f"{AUTO_REPAIR_TITLE_PREFIX} ({datetime.now(cst).strftime('%H:%M')})"
+        task_title = f"{AUTO_REPAIR_TITLE_PREFIX} ({datetime.now(get_system_timezone(supabase)).strftime('%H:%M')})"
 
         from src.server.services.prompt_service import prompt_service
         prompt_template = prompt_service.get_prompt("SYS_ERROR_PATROL_PROMPT")
         task_desc = prompt_template.format(error_summary=error_summary)
 
-        from src.server.services.scheduler.utils import get_default_project_id
-
-        project_id = get_default_project_id(supabase, "Get project ID")
-        if not project_id:
-            logger.warning("Clockwork: No projects found to attach repair task.")
-            return
-
-        success, task_result = await task_service.create_task(
-            project_id=project_id,
+        await create_and_dispatch_system_task(
             title=task_title,
             description=task_desc,
             assignee_id=AI_AGENT_ROLES.get("DevBot (Engineering)") or "ai-dev-bot",
+            supabase=supabase,
+            error_context="Get project ID",
         )
-
-        if success:
-            logger.info(f"👮 Clockwork: Created repair task {task_result['task']['id']}. Dispatching DevBot...")
-            await agent_service.run_agent_task(
-                task_id=task_result["task"]["id"], agent_id=task_result["task"]["assignee_id"]
-            )
     except Exception as e:
         logger.error(f"💥 Clockwork: Log Patrol Failed: {e}")
 
@@ -161,21 +143,12 @@ def is_hf_awake() -> bool:
     判斷當前時間是否在 HF 的上線視窗內。
     睡眠區間預設為台灣 17:58 ~ 07:20 (CST)。
     """
-    # 取得 CST (UTC+8) 時間
-    cst_now = datetime.now(ZoneInfo("Asia/Taipei"))
+    cst_now = datetime.now(get_system_timezone())
     current_time = cst_now.time()
 
-    # 從集中配置讀取
-    try:
-        from src.server.schemas.settings import SchedulerConfig
-        from src.server.services.settings_service import SettingsService
-        settings_data = SettingsService().get_all_settings()
-        config = SchedulerConfig.model_validate(settings_data)
-        start_str = config.hf_sleep_start
-        end_str = config.hf_sleep_end
-    except Exception:
-        start_str = "17:58"
-        end_str = "07:20"
+    config = load_scheduler_config()
+    start_str = config.hf_sleep_start
+    end_str = config.hf_sleep_end
 
     try:
         sh, sm = map(int, start_str.split(":"))

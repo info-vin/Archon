@@ -11,7 +11,6 @@ Implements a consistent Lifecycle & State-Driven architecture:
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.base import BaseTrigger
@@ -34,6 +33,7 @@ from src.server.services.scheduler.jobs import (
     task_dispatcher,
     tech_debt_patrol,
 )
+from src.server.services.scheduler.utils import get_system_timezone, load_scheduler_config
 
 logger = get_logger(__name__)
 
@@ -43,7 +43,6 @@ API_RETRY_POLICY = retry(
     reraise=True,
 )
 
-DEFAULT_TIMEZONE = ZoneInfo("Asia/Taipei")
 class SchedulerService:
     _instance = None
     _scheduler = None
@@ -107,7 +106,8 @@ class SchedulerService:
         return None
 
     async def _should_run_daily(self, job_id: str, trigger: CronTrigger | None = None) -> tuple[bool, str]:
-        now_local = datetime.now(DEFAULT_TIMEZONE)
+        tz = get_system_timezone()
+        now_local = datetime.now(tz)
         if trigger:
             try:
                 target_hour = int(str(trigger.fields[5]))
@@ -126,8 +126,8 @@ class SchedulerService:
         if not last_run:
             return True, ""
 
-        if last_run.astimezone(DEFAULT_TIMEZONE).date() >= now_local.date():
-            return False, f"Already run today at {last_run.astimezone(DEFAULT_TIMEZONE).strftime('%H:%M:%S')}"
+        if last_run.astimezone(tz).date() >= now_local.date():
+            return False, f"Already run today at {last_run.astimezone(tz).strftime('%H:%M:%S')}"
         return True, ""
 
     async def _should_run_scheduled_job(self, job_id: str, trigger: BaseTrigger | None = None) -> tuple[bool, str]:
@@ -140,8 +140,9 @@ class SchedulerService:
         if not last_run:
             return True, ""
 
-        now_local = datetime.now(DEFAULT_TIMEZONE)
-        last_run_local = last_run.astimezone(DEFAULT_TIMEZONE)
+        tz = get_system_timezone()
+        now_local = datetime.now(tz)
+        last_run_local = last_run.astimezone(tz)
 
         if isinstance(trigger, IntervalTrigger):
             min_interval = trigger.interval * 0.9
@@ -227,14 +228,8 @@ class SchedulerService:
         if not self._scheduler:
             return
 
-        from src.server.schemas.settings import SchedulerConfig
-        from src.server.services.settings_service import SettingsService
-        try:
-            raw_settings = SettingsService().get_all_settings()
-            config = SchedulerConfig.model_validate(raw_settings)
-        except Exception as e:
-            logger.warning(f"Failed to parse SchedulerConfig, falling back to defaults: {e}")
-            config = SchedulerConfig()
+        config = load_scheduler_config()
+        tz = get_system_timezone()
 
         self._scheduler.configure(job_defaults={'misfire_grace_time': config.scheduler_misfire_grace_time})
 
@@ -244,31 +239,31 @@ class SchedulerService:
         self._schedule_stateless(self._run_task_dispatcher, "task_dispatcher", 3, config.task_dispatcher_interval_mins)
 
         # --- Category 2: Stateful Daily Jobs ---
-        await self._schedule_stateful_job(self._cleanup_system_probes, "system_probe_cleanup", 5, self._should_run_daily, CronTrigger(hour=config.system_probe_cleanup_hour, minute=config.system_probe_cleanup_minute, timezone=DEFAULT_TIMEZONE))
-        await self._schedule_stateful_job(self._run_prune_stale_leads, "prune_stale_leads", 15, self._should_run_daily, CronTrigger(hour=config.prune_stale_leads_hour, minute=config.prune_stale_leads_minute, timezone=DEFAULT_TIMEZONE))
-        await self._schedule_stateful_job(self._analyze_token_usage, "token_analysis", 20, self._should_run_daily, CronTrigger(hour=config.dynamic_token_analysis_hour, minute=config.dynamic_token_analysis_minute, timezone=DEFAULT_TIMEZONE))
-        await self._schedule_stateful_job(self._run_business_sentinel, "business_sentinel", 25, self._should_run_daily, CronTrigger(hour=config.business_sentinel_hour, minute=config.business_sentinel_minute, timezone=DEFAULT_TIMEZONE))
-        await self._schedule_stateful_job(self._run_daily_executive_summary, "daily_executive_summary", 30, self._should_run_daily, CronTrigger(hour=config.dynamic_daily_summary_hour, minute=config.dynamic_daily_summary_minute, timezone=DEFAULT_TIMEZONE))
+        await self._schedule_stateful_job(self._cleanup_system_probes, "system_probe_cleanup", 5, self._should_run_daily, CronTrigger(hour=config.system_probe_cleanup_hour, minute=config.system_probe_cleanup_minute, timezone=tz))
+        await self._schedule_stateful_job(self._run_prune_stale_leads, "prune_stale_leads", 15, self._should_run_daily, CronTrigger(hour=config.prune_stale_leads_hour, minute=config.prune_stale_leads_minute, timezone=tz))
+        await self._schedule_stateful_job(self._analyze_token_usage, "token_analysis", 20, self._should_run_daily, CronTrigger(hour=config.dynamic_token_analysis_hour, minute=config.dynamic_token_analysis_minute, timezone=tz))
+        await self._schedule_stateful_job(self._run_business_sentinel, "business_sentinel", 25, self._should_run_daily, CronTrigger(hour=config.business_sentinel_hour, minute=config.business_sentinel_minute, timezone=tz))
+        await self._schedule_stateful_job(self._run_daily_executive_summary, "daily_executive_summary", 30, self._should_run_daily, CronTrigger(hour=config.dynamic_daily_summary_hour, minute=config.dynamic_daily_summary_minute, timezone=tz))
 
         # --- Category 3: Stateful Periodic / Weekly / Monthly Business Jobs ---
         weekly_h, weekly_m = self._parse_dynamic_hf_time(config, offset_hours=2)
         await self._schedule_stateful_job(self._run_auto_fetch_leads, "alice_auto_fetch", 5, self._should_run_scheduled_job, IntervalTrigger(hours=config.alice_auto_fetch_interval_hours))
-        await self._schedule_stateful_job(self._run_whitelist_crawler_patrol, "whitelist_crawler_patrol", 28, self._should_run_scheduled_job, CronTrigger(day_of_week=config.whitelist_crawler_patrol_days, hour=config.whitelist_crawler_patrol_hour, minute=config.whitelist_crawler_patrol_minute, timezone=DEFAULT_TIMEZONE))
-        await self._schedule_stateful_job(self._run_weekly_executive_summary, "weekly_executive_summary", 38, self._should_run_scheduled_job, CronTrigger(day_of_week=config.weekly_executive_summary_days, hour=weekly_h, minute=weekly_m, timezone=DEFAULT_TIMEZONE))
-        await self._schedule_stateful_job(self._run_monthly_executive_summary, "monthly_executive_summary", 42, self._should_run_scheduled_job, CronTrigger(day=config.monthly_summary_day, hour=config.monthly_summary_hour, minute=config.monthly_summary_minute, timezone=DEFAULT_TIMEZONE))
+        await self._schedule_stateful_job(self._run_whitelist_crawler_patrol, "whitelist_crawler_patrol", 28, self._should_run_scheduled_job, CronTrigger(day_of_week=config.whitelist_crawler_patrol_days, hour=config.whitelist_crawler_patrol_hour, minute=config.whitelist_crawler_patrol_minute, timezone=tz))
+        await self._schedule_stateful_job(self._run_weekly_executive_summary, "weekly_executive_summary", 38, self._should_run_scheduled_job, CronTrigger(day_of_week=config.weekly_executive_summary_days, hour=weekly_h, minute=weekly_m, timezone=tz))
+        await self._schedule_stateful_job(self._run_monthly_executive_summary, "monthly_executive_summary", 42, self._should_run_scheduled_job, CronTrigger(day=config.monthly_summary_day, hour=config.monthly_summary_hour, minute=config.monthly_summary_minute, timezone=tz))
 
         # --- Category 4: Optional Engineering Audit Jobs (Disabled by default; handled by CI / make phase-audit) ---
         if config.enable_engineering_audit_jobs:
             self._schedule_stateless(self._run_meta_twin_audit, "meta_twin_audit", 4, config.meta_twin_audit_interval_mins)
             health_h, health_m = self._parse_dynamic_hf_time(config, offset_hours=3)
-            await self._schedule_stateful_job(self._run_architecture_health_audit, "architecture_health_audit", 40, self._should_run_scheduled_job, CronTrigger(day_of_week=config.architecture_health_audit_days, hour=health_h, minute=health_m, timezone=DEFAULT_TIMEZONE))
+            await self._schedule_stateful_job(self._run_architecture_health_audit, "architecture_health_audit", 40, self._should_run_scheduled_job, CronTrigger(day_of_week=config.architecture_health_audit_days, hour=health_h, minute=health_m, timezone=tz))
             retro_h, retro_m = self._parse_dynamic_hf_time(config, offset_hours=4)
-            await self._schedule_stateful_job(self._run_engineering_retrospective, "weekly_engineering_retro", 41, self._should_run_scheduled_job, CronTrigger(day_of_week=config.weekly_engineering_retro_days, hour=retro_h, minute=retro_m, timezone=DEFAULT_TIMEZONE))
-            await self._schedule_stateful_job(self._run_monthly_agent_rules_compaction, "monthly_agent_rules_compaction", 43, self._should_run_scheduled_job, CronTrigger(day=config.monthly_agent_rules_compaction_day, hour=config.monthly_agent_rules_compaction_hour, minute=config.monthly_agent_rules_compaction_minute, timezone=DEFAULT_TIMEZONE))
-            await self._schedule_stateful_job(self._run_infrastructure_audit, "infrastructure_audit", 48, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=config.maintenance_audit_minute, timezone=DEFAULT_TIMEZONE))
-            await self._schedule_stateful_job(self._run_api_deprecation_scan, "api_deprecation_scan", 50, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=(config.maintenance_audit_minute + 15) % 60, timezone=DEFAULT_TIMEZONE))
-            await self._schedule_stateful_job(self._run_tech_debt_audit, "tech_debt_audit", 45, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=(config.maintenance_audit_minute + 30) % 60, timezone=DEFAULT_TIMEZONE))
-            await self._schedule_stateful_job(self._run_ssot_audit, "ssot_audit", 47, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=(config.maintenance_audit_minute + 45) % 60, timezone=DEFAULT_TIMEZONE))
+            await self._schedule_stateful_job(self._run_engineering_retrospective, "weekly_engineering_retro", 41, self._should_run_scheduled_job, CronTrigger(day_of_week=config.weekly_engineering_retro_days, hour=retro_h, minute=retro_m, timezone=tz))
+            await self._schedule_stateful_job(self._run_monthly_agent_rules_compaction, "monthly_agent_rules_compaction", 43, self._should_run_scheduled_job, CronTrigger(day=config.monthly_agent_rules_compaction_day, hour=config.monthly_agent_rules_compaction_hour, minute=config.monthly_agent_rules_compaction_minute, timezone=tz))
+            await self._schedule_stateful_job(self._run_infrastructure_audit, "infrastructure_audit", 48, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=config.maintenance_audit_minute, timezone=tz))
+            await self._schedule_stateful_job(self._run_api_deprecation_scan, "api_deprecation_scan", 50, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=(config.maintenance_audit_minute + 15) % 60, timezone=tz))
+            await self._schedule_stateful_job(self._run_tech_debt_audit, "tech_debt_audit", 45, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=(config.maintenance_audit_minute + 30) % 60, timezone=tz))
+            await self._schedule_stateful_job(self._run_ssot_audit, "ssot_audit", 47, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=(config.maintenance_audit_minute + 45) % 60, timezone=tz))
 
     # Delegation Methods
     async def _run_system_probe(self) -> None: await patrol.run_system_probe()

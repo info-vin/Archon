@@ -4,9 +4,13 @@ Handles scanning for stale PRPs, scripts, and other technical debt.
 """
 
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from src.server.config.logfire_config import get_logger
+from src.server.services.scheduler.utils import (
+    create_and_dispatch_system_task,
+    get_system_timezone,
+    resolve_project_root,
+)
 
 logger = get_logger(__name__)
 
@@ -14,10 +18,7 @@ async def run_tech_debt_audit() -> None:
     """Scans PRPs and scripts for technical debt, and dispatches DevBot if needed."""
     logger.info("🧹 Clockwork: Starting Tech Debt Patrol...")
     try:
-        from src.server.services.agent_service import agent_service
-        from src.server.services.projects.task_service import task_service
         from src.server.services.scheduler.jobs.script_audit_helper import find_unreferenced_scripts
-        from src.server.services.scheduler.utils import get_default_project_id, resolve_project_root
         from src.server.services.shared_constants import AI_AGENT_ROLES
         from src.server.utils import get_supabase_client
 
@@ -52,31 +53,20 @@ async def run_tech_debt_audit() -> None:
 
         logger.info("⚠️ Clockwork: Detected Tech Debt. Creating task for DevBot...")
 
-        cst = ZoneInfo("Asia/Taipei")
-        task_title = f"Auto-Cleanup: Technical Debt Audit ({datetime.now(cst).strftime('%Y-%m-%d')})"
+        supabase = get_supabase_client()
+        task_title = f"Auto-Cleanup: Technical Debt Audit ({datetime.now(get_system_timezone(supabase)).strftime('%Y-%m-%d')})"
 
         from src.server.services.prompt_service import prompt_service
         prompt_template = prompt_service.get_prompt("TECH_DEBT_CLEANUP_PROMPT")
         task_desc = prompt_template.format(warnings_str="\n\n".join(warnings))
 
-        supabase = get_supabase_client()
-        project_id = get_default_project_id(supabase, "Fetch project for tech debt task")
-        if not project_id:
-            logger.warning("Clockwork: No projects found to attach tech debt task.")
-            return
-
-        success, task_result = await task_service.create_task(
-            project_id=project_id,
+        await create_and_dispatch_system_task(
             title=task_title,
             description=task_desc,
             assignee_id=AI_AGENT_ROLES.get("DevBot (Engineering)") or "ai-dev-bot",
+            supabase=supabase,
+            error_context="Fetch project for tech debt task",
         )
-
-        if success:
-            logger.info(f"🧹 Clockwork: Created tech debt task {task_result['task']['id']}. Dispatching DevBot...")
-            await agent_service.run_agent_task(
-                task_id=task_result["task"]["id"], agent_id=task_result["task"]["assignee_id"]
-            )
 
     except Exception as e:
         logger.error(f"💥 Clockwork: Tech Debt Patrol Failed: {e}")
@@ -88,9 +78,7 @@ async def run_ssot_audit() -> None:
         import os
         from pathlib import Path
 
-        from src.server.services.agent_service import agent_service
-        from src.server.services.projects.task_service import task_service
-        from src.server.services.scheduler.utils import get_default_project_id, resolve_project_root
+        from src.server.services.scheduler.utils import resolve_project_root
         from src.server.services.shared_constants import AI_AGENT_ROLES
         from src.server.utils import get_supabase_client
 
@@ -152,30 +140,20 @@ async def run_ssot_audit() -> None:
             return
 
         logger.info("⚠️ Clockwork: Detected Hardcoded Tech Debt. Creating task for DevBot...")
-        cst = ZoneInfo("Asia/Taipei")
-        task_title = f"Auto-Cleanup: SSOT Hardcoding Audit ({datetime.now(cst).strftime('%Y-%m-%d')})"
+        supabase = get_supabase_client()
+        task_title = f"Auto-Cleanup: SSOT Hardcoding Audit ({datetime.now(get_system_timezone(supabase)).strftime('%Y-%m-%d')})"
 
         from src.server.services.prompt_service import prompt_service
         prompt_template2 = prompt_service.get_prompt("TECH_DEBT_SSOT_AUDIT_PROMPT")
         task_desc = prompt_template2.format(warnings_str="\n".join(f"- {w}" for w in warnings))
 
-        supabase = get_supabase_client()
-        project_id = get_default_project_id(supabase, "Fetch project for SSOT audit task")
-        if not project_id:
-            return
-
-        success, task_result = await task_service.create_task(
-            project_id=project_id,
+        await create_and_dispatch_system_task(
             title=task_title,
             description=task_desc,
             assignee_id=AI_AGENT_ROLES.get("DevBot (Engineering)") or "ai-dev-bot",
+            supabase=supabase,
+            error_context="Fetch project for SSOT audit task",
         )
-
-        if success:
-            logger.info(f"🔎 Clockwork: Created SSOT audit task {task_result['task']['id']}.")
-            await agent_service.run_agent_task(
-                task_id=task_result["task"]["id"], agent_id=task_result["task"]["assignee_id"]
-            )
 
     except Exception as e:
         logger.error(f"💥 Clockwork: SSOT Audit Failed: {e}")
@@ -191,9 +169,7 @@ async def run_engineering_retrospective() -> None:
         from src.agents.workflow.state import SharedState
         from src.server.config.config import get_config
         from src.server.repositories.base_repository import BaseRepository
-        from src.server.services.agent_service import agent_service
-        from src.server.services.projects.task_service import task_service
-        from src.server.services.scheduler.utils import get_default_project_id, resolve_project_root
+        from src.server.services.scheduler.utils import resolve_project_root
         from src.server.services.shared_constants import AgentUUIDs, PromptNameEnum
         from src.server.utils import get_supabase_client
 
@@ -290,25 +266,15 @@ async def run_engineering_retrospective() -> None:
 
         task_desc = str(output)
 
-        cst = ZoneInfo("Asia/Taipei")
-        task_title = f"[Weekly Retro] Engineering Reflection ({datetime.now(cst).strftime('%Y-%m-%d')})"
+        task_title = f"[Weekly Retro] Engineering Reflection ({datetime.now(get_system_timezone(supabase)).strftime('%Y-%m-%d')})"
 
-        project_id = get_default_project_id(supabase, "Fetch project for Engineering Retro")
-        if not project_id:
-            logger.warning("Clockwork: No projects found to attach Engineering Retro task.")
-            return
-
-        success, task_result = await task_service.create_task(
-            project_id=project_id,
+        await create_and_dispatch_system_task(
             title=task_title,
             description=task_desc,
             assignee_id=AgentUUIDs.DEV_BOT,
+            supabase=supabase,
+            error_context="Fetch project for Engineering Retro",
         )
-
-        if success:
-            task_id = task_result["task"]["id"]
-            logger.info(f"✅ Clockwork: Created Engineering Retro task {task_id}. Dispatching DevBot Group Chat...")
-            await agent_service.run_agent_task(task_id=task_id, agent_id=AgentUUIDs.DEV_BOT)
 
     except Exception as e:
         logger.error(f"💥 Clockwork: Engineering Retrospective Failed: {e}", exc_info=True)

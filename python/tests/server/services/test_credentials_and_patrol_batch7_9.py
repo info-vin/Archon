@@ -210,6 +210,9 @@ class TestPatrolSentinelAndTechDebtBatch9:
         monkeypatch.setattr(sentinel_patrol, "get_supabase_client", lambda: MagicMock())
         monkeypatch.setattr("src.server.services.prompt_service.prompt_service.get_prompt", lambda _k: "Scan docs")
         monkeypatch.setattr("src.server.services.scheduler.utils.get_default_project_id", lambda *_a: "p1")
+        settings_inst = MagicMock()
+        settings_inst.get_all_settings.return_value = {}
+        monkeypatch.setattr("src.server.services.settings_service.SettingsService", lambda _sb=None: settings_inst)
 
         task_svc = MagicMock()
         task_svc.create_task = AsyncMock(return_value=(True, {"task": {"id": "t-scan", "assignee_id": "lib-1"}}))

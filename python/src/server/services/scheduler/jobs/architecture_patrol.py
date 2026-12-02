@@ -9,9 +9,9 @@ import json
 import sys
 from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from src.server.config.logfire_config import get_logger
+from src.server.services.scheduler.utils import create_and_dispatch_system_task, get_system_timezone
 
 logger = get_logger(__name__)
 
@@ -103,32 +103,19 @@ def _load_backend_type_health() -> Any:
 
 
 async def _file_type_health_task(task_desc: str) -> None:
-    from src.server.services.agent_service import agent_service
-    from src.server.services.projects.task_service import task_service
-    from src.server.services.scheduler.utils import get_default_project_id
     from src.server.services.shared_constants import AI_AGENT_ROLES
     from src.server.utils import get_supabase_client
 
-    cst = ZoneInfo("Asia/Taipei")
-    task_title = f"[Weekly] Architecture Type Health ({datetime.now(cst).strftime('%Y-%m-%d')})"
     supabase = get_supabase_client()
-    project_id = get_default_project_id(supabase, "Failed to find project for architecture health task")
-    if not project_id:
-        logger.error("Clockwork: No projects found. Type health report was not filed. %s", task_desc)
-        raise RuntimeError("No project found for the architecture type health task")
-
-    success, task_result = await task_service.create_task(
-        project_id=project_id,
+    task_title = f"[Weekly] Architecture Type Health ({datetime.now(get_system_timezone(supabase)).strftime('%Y-%m-%d')})"
+    await create_and_dispatch_system_task(
         title=task_title,
         description=task_desc,
         assignee_id=AI_AGENT_ROLES.get("DevBot (Engineering)") or "ai-dev-bot",
+        supabase=supabase,
+        error_context="Failed to find project for architecture health task",
+        raise_on_error=True,
     )
-    if not success:
-        logger.error("Clockwork: create_task failed. Report: %s", task_desc)
-        raise RuntimeError(f"Failed to create the architecture type health task: {task_result}")
-
-    logger.info("🏛️ Clockwork: Created Architecture Type Health task %s.", task_result["task"]["id"])
-    await agent_service.run_agent_task(task_id=task_result["task"]["id"], agent_id=task_result["task"]["assignee_id"])
 
 
 async def run_architecture_health_audit() -> dict[str, Any]:

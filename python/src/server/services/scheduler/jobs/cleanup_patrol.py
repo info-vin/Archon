@@ -15,16 +15,11 @@ logger = get_logger(__name__)
 async def archive_completed_tasks(supabase_client: Any = None) -> int:
     """Archive completed tasks older than TASK_ARCHIVE_RETENTION_DAYS to keep active boards focused."""
     from src.server.repositories.base_repository import BaseRepository
-    from src.server.schemas.settings import SchedulerConfig
-    from src.server.services.settings_service import SettingsService
+    from src.server.services.scheduler.utils import load_scheduler_config
     from src.server.utils import get_supabase_client
 
     supabase = supabase_client or get_supabase_client()
-    try:
-        raw_settings = SettingsService(supabase).get_all_settings()
-        retention_days = max(1, SchedulerConfig.model_validate(raw_settings).task_archive_retention_days)
-    except Exception:
-        retention_days = SchedulerConfig().task_archive_retention_days
+    retention_days = max(1, load_scheduler_config(supabase).task_archive_retention_days)
 
     cutoff_iso = (datetime.now(UTC) - timedelta(days=retention_days)).isoformat()
     repo = BaseRepository(supabase)

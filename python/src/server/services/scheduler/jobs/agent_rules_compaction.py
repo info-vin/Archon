@@ -2,9 +2,8 @@ import re
 from pathlib import Path
 
 from src.server.config.logfire_config import get_logger
-from src.server.schemas.settings import SchedulerConfig
 from src.server.services.log_service import log_service
-from src.server.services.settings_service import SettingsService
+from src.server.services.scheduler.utils import load_scheduler_config
 
 logger = get_logger(__name__)
 
@@ -121,11 +120,7 @@ async def run_monthly_agent_rules_compaction(
     """
     logger.info("🧹 Clockwork: Running Monthly Agent Rules (.agents/rules/*.md) Compaction...")
 
-    try:
-        raw_settings = SettingsService().get_all_settings()
-        config = SchedulerConfig.model_validate(raw_settings)
-    except Exception:
-        config = SchedulerConfig()
+    config = load_scheduler_config()
 
     max_entries = config.agent_rules_max_entries_per_file
     target_dir = _resolve_rules_dir(rules_dir if rules_dir is not None else jules_dir)
