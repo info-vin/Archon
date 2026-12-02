@@ -32,6 +32,17 @@ def resolve_project_root(marker_rel_path: str = "scripts/backend_type_health.py"
     return Path.cwd() if Path.cwd().exists() else Path("/app")
 
 
+def load_scheduler_config(supabase: Any = None) -> Any:
+    """SSOT/DRY helper to load SchedulerConfig from SettingsService with safe defaults."""
+    from src.server.schemas.settings import SchedulerConfig
+
+    try:
+        raw_settings = SettingsService(supabase).get_all_settings()
+        return SchedulerConfig.model_validate(raw_settings)
+    except Exception:
+        return SchedulerConfig()
+
+
 def get_default_project_id(supabase: Any = None, error_context: str = "Get default project ID") -> str | None:
     """
     SSOT/DRY helper to resolve the active default project ID from ProjectConfig or fallback to archon_projects.

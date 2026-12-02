@@ -14,7 +14,7 @@ from src.server.utils import get_supabase_client
 logger = get_logger(__name__)
 
 
-async def analyze_token_usage() -> None:
+async def analyze_token_usage() -> bool:
     """Token Usage Analysis & Proactive Alerting (Phase 6.1: Cost Sentinel)"""
     logger.info("🤖 Clockwork: Starting Token Usage Analysis & Cost Sentinel...")
     try:
@@ -102,25 +102,22 @@ async def analyze_token_usage() -> None:
             ),
             "Log daily analysis"
         )
+        return True
     except Exception as e:
         logger.error(f"💥 Clockwork: Token Analysis Failed: {e}")
+        return False
 
 
-async def run_business_sentinel() -> None:
+async def run_business_sentinel() -> bool:
     """Scans leads for staleness with Proactive State Intervention (Restored Phase 4.6.46)."""
     logger.info("🛡️ Clockwork: Starting Business Sentinel...")
     try:
-        supabase = get_supabase_client()
-        threshold_days = 14
         from src.server.repositories.base_repository import BaseRepository
+        from src.server.services.scheduler.utils import load_scheduler_config
+
+        supabase = get_supabase_client()
         repo = BaseRepository(supabase)
-        # Physical Fix: Column name is 'key', not 'setting_key'
-        suc_set, res_settings = repo.execute_query(
-            supabase.table("archon_settings").select("value").eq("key", "STALE_LEAD_THRESHOLD_DAYS"), # 合法
-            "Fetch STALE_LEAD_THRESHOLD_DAYS"
-        )
-        if suc_set and res_settings.get("data"):
-            threshold_days = int(res_settings["data"][0]["value"])
+        threshold_days = max(1, load_scheduler_config(supabase).stale_lead_threshold_days)
 
         cutoff_date = (datetime.now(UTC) - timedelta(days=threshold_days)).isoformat()
         logger.info(f"🛡️ Sentinel: Scanning for leads updated before {cutoff_date} (threshold={threshold_days}d)")
@@ -246,8 +243,10 @@ async def run_business_sentinel() -> None:
                         ),
                         "Insert bottleneck log",
                     )
+        return True
     except Exception as e:
         logger.error(f"💥 Clockwork: Business Sentinel Failed: {e}", exc_info=True)
+        return False
 
 
 async def run_api_deprecation_scan() -> None:

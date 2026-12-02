@@ -43,7 +43,7 @@ async def archive_completed_tasks(supabase_client: Any = None) -> int:
     return archived_count
 
 
-async def cleanup_system_probes() -> None:
+async def cleanup_system_probes() -> bool:
     """Retention Policy: Deletes Probe data older than 48h."""
     logger.info("🧹 Clockwork: Running System Probe Cleanup...")
     try:
@@ -125,5 +125,7 @@ async def cleanup_system_probes() -> None:
             )
         else:
             logger.info("✅ Clockwork: Cleanup complete. No expired probe data or RAG orphans found.")
+        return True
     except Exception as e:
         logger.error(f"💥 Clockwork: System Probe Cleanup Failed: {e}")
+        return False

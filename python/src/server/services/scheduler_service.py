@@ -72,36 +72,30 @@ class SchedulerService:
             logger.info("🛑 Clockwork: Shutting down Scheduler...")
             self._scheduler.shutdown()
 
+    @staticmethod
+    def _last_run_key(job_id: str) -> str:
+        from src.server.config.config import get_config
+
+        env_prefix = get_config().archon_env
+        if env_prefix and not env_prefix.endswith("_"):
+            env_prefix += "_"
+        return f"{env_prefix}LAST_RUN_{job_id.upper()}"
+
     async def _update_last_run(self, job_id: str, supabase: Any = None) -> None:
         """Persists the last run timestamp to the database."""
         try:
-            from src.server.config.config import get_config
             from src.server.services.settings_service import SettingsService
 
-            settings = SettingsService(supabase)
-            config = get_config()
-            env_prefix = config.archon_env
-            if env_prefix and not env_prefix.endswith("_"):
-                env_prefix += "_"
-            db_key = f"{env_prefix}LAST_RUN_{job_id.upper()}"
-            now_iso = datetime.now(UTC).isoformat()
-            settings.set_setting(db_key, now_iso)
+            SettingsService(supabase).set_setting(self._last_run_key(job_id), datetime.now(UTC).isoformat())
         except Exception as e:
             logger.error(f"Scheduler: Failed to update last run for {job_id}: {e}")
 
     async def _get_last_run(self, job_id: str, supabase: Any = None) -> datetime | None:
         """Retrieves the last run timestamp from the database."""
         try:
-            from src.server.config.config import get_config
             from src.server.services.settings_service import SettingsService
 
-            settings = SettingsService(supabase)
-            config = get_config()
-            env_prefix = config.archon_env
-            if env_prefix and not env_prefix.endswith("_"):
-                env_prefix += "_"
-            db_key = f"{env_prefix}LAST_RUN_{job_id.upper()}"
-            val = settings.get_setting(db_key)
+            val = SettingsService(supabase).get_setting(self._last_run_key(job_id))
             if val:
                 return datetime.fromisoformat(val.replace("Z", "+00:00"))
         except Exception:
@@ -145,6 +139,13 @@ class SchedulerService:
         now_local = datetime.now(DEFAULT_TIMEZONE)
         last_run_local = last_run.astimezone(DEFAULT_TIMEZONE)
 
+        if isinstance(trigger, IntervalTrigger):
+            min_interval = trigger.interval * 0.9
+            if (now_local - last_run_local) < min_interval:
+                next_expected = last_run_local + min_interval
+                return False, f"Not reached next schedule {next_expected.strftime('%Y-%m-%d %H:%M:%S')}"
+            return True, ""
+
         if trigger:
             try:
                 next_expected = trigger.get_next_fire_time(last_run_local, last_run_local)
@@ -159,39 +160,29 @@ class SchedulerService:
         if not self._scheduler:
             return
         next_run = datetime.now(UTC) + timedelta(minutes=delay_mins)
-        self._scheduler.add_job(job_func, trigger=DateTrigger(run_date=next_run), id=f"{job_id}_initial")
         self._scheduler.add_job(
-            job_func, trigger=IntervalTrigger(minutes=interval_mins), id=job_id, replace_existing=True, next_run_time=next_run + timedelta(minutes=interval_mins)
+            job_func,
+            trigger=IntervalTrigger(minutes=interval_mins),
+            id=job_id,
+            replace_existing=True,
+            max_instances=1,
+            next_run_time=next_run,
         )
         logger.info(f"✅ Scheduled Stateless: {job_id} (Start: +{delay_mins}m, Loop: {interval_mins}m)")
 
-    async def _schedule_stateful_job(self, job_func: Callable[..., Any], job_id: str, delay_mins: int, check_func: Callable[..., Any], trigger: CronTrigger) -> None:
-        if not self._scheduler:
-            return
+    def _build_stateful_wrapper(
+        self,
+        job_func: Callable[..., Any],
+        job_id: str,
+        check_func: Callable[..., Any],
+        *,
+        trigger: BaseTrigger | None = None,
+        label: str = "🕒 Clockwork",
+    ) -> Callable[[], Any]:
         async def wrapper() -> None:
-            should_run, reason = await check_func(job_id, trigger=trigger)
+            should_run, reason = await check_func(job_id, trigger=trigger) if trigger is not None else await check_func(job_id)
             if should_run:
-                logger.info(f"🕒 Clockwork: Executing stateful job '{job_id}'")
-                try:
-                    await job_func()
-                    await self._update_last_run(job_id)
-                except Exception as e:
-                    logger.error(f"Job {job_id} failed: {e}")
-                    raise
-            else:
-                logger.info(f"⏭️ Clockwork: Skipped '{job_id}' ({reason})")
-        run_time = datetime.now(UTC) + timedelta(minutes=delay_mins)
-        self._scheduler.add_job(wrapper, trigger=DateTrigger(run_date=run_time), id=f"{job_id}_catchup", replace_existing=True)
-        self._scheduler.add_job(wrapper, trigger=trigger, id=f"{job_id}_recurring", replace_existing=True)
-        logger.info(f"✅ Scheduled Stateful: {job_id} (Catchup: +{delay_mins}m, Cron: {trigger})")
-
-    def _trigger_stateful_daily_event(self, job_func: Callable[..., Any], job_id: str) -> None:
-        if not self._scheduler:
-            return
-        async def wrapper() -> None:
-            should_run, reason = await self._should_run_daily(job_id)
-            if should_run:
-                logger.info(f"🔗 Event-Driven: Executing daily job '{job_id}'")
+                logger.info(f"{label}: Executing stateful job '{job_id}'")
                 try:
                     result = await job_func()
                     if result is not False:
@@ -200,7 +191,23 @@ class SchedulerService:
                     logger.error(f"Job {job_id} failed: {e}")
                     raise
             else:
-                logger.info(f"⏭️ Event-Driven: Skipped '{job_id}' ({reason})")
+                logger.info(f"⏭️ {label.split(' ', 1)[-1]}: Skipped '{job_id}' ({reason})")
+
+        return wrapper
+
+    async def _schedule_stateful_job(self, job_func: Callable[..., Any], job_id: str, delay_mins: int, check_func: Callable[..., Any], trigger: BaseTrigger) -> None:
+        if not self._scheduler:
+            return
+        wrapper = self._build_stateful_wrapper(job_func, job_id, check_func, trigger=trigger, label="🕒 Clockwork")
+        run_time = datetime.now(UTC) + timedelta(minutes=delay_mins)
+        self._scheduler.add_job(wrapper, trigger=DateTrigger(run_date=run_time), id=f"{job_id}_catchup", replace_existing=True)
+        self._scheduler.add_job(wrapper, trigger=trigger, id=f"{job_id}_recurring", replace_existing=True)
+        logger.info(f"✅ Scheduled Stateful: {job_id} (Catchup: +{delay_mins}m, Cron: {trigger})")
+
+    def _trigger_stateful_daily_event(self, job_func: Callable[..., Any], job_id: str) -> None:
+        if not self._scheduler:
+            return
+        wrapper = self._build_stateful_wrapper(job_func, job_id, self._should_run_daily, label="🔗 Event-Driven")
         self._scheduler.add_job(wrapper, id=f"{job_id}_event", replace_existing=True)
 
     def _parse_dynamic_hf_time(self, config: Any, offset_hours: int) -> tuple[int, int]:
@@ -262,16 +269,16 @@ class SchedulerService:
     # Delegation Methods
     async def _run_system_probe(self) -> None: await patrol.run_system_probe()
     async def _run_log_patrol(self) -> None: await patrol.run_log_patrol()
-    async def _cleanup_system_probes(self) -> None: await cleanup_patrol.cleanup_system_probes()
+    async def _cleanup_system_probes(self) -> bool: return await cleanup_patrol.cleanup_system_probes()
     async def _run_tech_debt_audit(self) -> None: await tech_debt_patrol.run_tech_debt_audit()
     async def _run_ssot_audit(self) -> None: await tech_debt_patrol.run_ssot_audit()
     async def _run_monthly_agent_rules_compaction(self) -> None: await agent_rules_compaction.run_monthly_agent_rules_compaction()
     async def _run_infrastructure_audit(self) -> None: await patrol_infra.run_infrastructure_audit()
-    async def _run_prune_stale_leads(self) -> None: await leads_patrol.run_prune_stale_leads()
-    async def _run_whitelist_crawler_patrol(self) -> None: await crawler_patrol.run_whitelist_crawler_patrol()
-    async def _analyze_token_usage(self) -> None: await sentinel_patrol.analyze_token_usage()
-    async def _run_business_sentinel(self) -> None: await sentinel_patrol.run_business_sentinel()
-    async def run_business_sentinel(self) -> None: await sentinel_patrol.run_business_sentinel()
+    async def _run_prune_stale_leads(self) -> bool: return await leads_patrol.run_prune_stale_leads()
+    async def _run_whitelist_crawler_patrol(self) -> int: return await crawler_patrol.run_whitelist_crawler_patrol()
+    async def _analyze_token_usage(self) -> bool: return await sentinel_patrol.analyze_token_usage()
+    async def _run_business_sentinel(self) -> bool: return await sentinel_patrol.run_business_sentinel()
+    async def run_business_sentinel(self) -> bool: return await sentinel_patrol.run_business_sentinel()
     @API_RETRY_POLICY
     async def _run_daily_executive_summary(self) -> None:
         await report_service.generate_daily_executive_summary()
@@ -298,9 +305,11 @@ class SchedulerService:
     async def _run_engineering_retrospective(self) -> None: await tech_debt_patrol.run_engineering_retrospective()
 
     @API_RETRY_POLICY
-    async def _run_auto_fetch_leads(self) -> None:
-        await leads_patrol.run_auto_fetch_leads()
-        self._trigger_stateful_daily_event(self._run_market_report, "bob_market_report")
+    async def _run_auto_fetch_leads(self) -> bool:
+        ok = await leads_patrol.run_auto_fetch_leads()
+        if ok:
+            self._trigger_stateful_daily_event(self._run_market_report, "bob_market_report")
+        return ok
 
     @API_RETRY_POLICY
     async def _run_market_report(self) -> bool:

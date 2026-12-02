@@ -15,7 +15,7 @@ from src.server.utils import get_supabase_client
 logger = get_logger(__name__)
 
 
-async def run_auto_fetch_leads() -> None:
+async def run_auto_fetch_leads() -> bool:
     """Clockwork task to trigger Alice's daily lead auto-fetch."""
     logger.info("📡 Clockwork: Triggering daily Alice job search...")
     log_patrol_event("alice_auto_fetch", "start", "Daily auto-fetch started.")
@@ -32,6 +32,7 @@ async def run_auto_fetch_leads() -> None:
             details={"new_leads_count": new_leads},
         )
         logger.info(f"✅ Clockwork: Alice daily auto-fetch finished ({new_leads} leads).")
+        return True
     except Exception as e:
         err_type = type(e).__name__
         logger.error("💥 Clockwork: Alice auto-fetch failed: %s", err_type)
@@ -42,9 +43,10 @@ async def run_auto_fetch_leads() -> None:
             details={"error_type": err_type},
             level="ERROR",
         )
+        return False
 
 
-async def run_prune_stale_leads() -> None:
+async def run_prune_stale_leads() -> bool:
     """Clockwork task to prune stale leads (Scenario D Pruning Loop)."""
     logger.info("🧹 Clockwork: Triggering hourly prune stale leads...")
     log_patrol_event("prune_stale_leads", "start", "Stale leads pruning started.")
@@ -61,6 +63,7 @@ async def run_prune_stale_leads() -> None:
                 details={"pruned_count": pruned_count},
             )
         logger.info(f"✅ Clockwork: Stale leads pruning finished ({pruned_count} leads archived).")
+        return True
     except Exception as e:
         err_type = type(e).__name__
         logger.error("💥 Clockwork: Pruning stale leads failed: %s", err_type)
@@ -71,6 +74,7 @@ async def run_prune_stale_leads() -> None:
             details={"error_type": err_type},
             level="ERROR",
         )
+        return False
 
 
 def generate_lead_outreach_draft(lead: dict) -> str:

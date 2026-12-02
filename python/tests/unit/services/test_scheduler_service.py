@@ -73,10 +73,14 @@ async def test_scheduler_jobs_configuration():
     assert "monthly_agent_rules_compaction_recurring" not in job_triggers
     assert "infrastructure_audit_recurring" not in job_triggers
     assert "model_verification" not in job_triggers
+    assert "system_probe_initial" not in job_triggers
+    assert "task_dispatcher_initial" not in job_triggers
+    dispatcher_job = next(j for j in jobs if j.id == "task_dispatcher")
+    assert dispatcher_job.max_instances == 1
     whitelist_trigger = job_triggers.get("whitelist_crawler_patrol_recurring")
     assert isinstance(whitelist_trigger, CronTrigger)
     assert str(next(f for f in whitelist_trigger.fields if f.name == "day_of_week")) == config.whitelist_crawler_patrol_days
-    assert len(job_triggers) == 24
+    assert len(job_triggers) == 21
 
     # When explicitly enabled via ENABLE_ENGINEERING_AUDIT_JOBS=True, verify monthly_agent_rules_compaction
     with patch(
@@ -266,6 +270,92 @@ def test_agent_dispatcher_normalizes_display_name_and_market_intelligence_titles
     s2 = agent_dispatcher.get_strategy(AgentUUIDs.MARKET_BOT, {"title": "Daily Market Intelligence (2026-11-02)"})
     assert isinstance(s1, DailyMarketReportStrategy)
     assert isinstance(s2, DailyMarketReportStrategy)
+
+
+@pytest.mark.asyncio
+async def test_schedule_stateful_job_skips_last_run_on_false():
+    from unittest.mock import AsyncMock, MagicMock
+
+    mock_sched = MagicMock()
+    job_func_fail = AsyncMock(return_value=False)
+    trigger = CronTrigger(hour=9, minute=0, timezone="Asia/Taipei")
+
+    with (
+        patch.object(scheduler_service, "_scheduler", mock_sched),
+        patch.object(scheduler_service, "_should_run_scheduled_job", new_callable=AsyncMock, return_value=(True, "")),
+        patch.object(scheduler_service, "_update_last_run", new_callable=AsyncMock) as mock_update,
+    ):
+        await scheduler_service._schedule_stateful_job(
+            job_func_fail, "alice_auto_fetch", 5, scheduler_service._should_run_scheduled_job, trigger
+        )
+        wrapper = mock_sched.add_job.call_args_list[0][0][0]
+        await wrapper()
+        job_func_fail.assert_awaited_once()
+        mock_update.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_task_dispatcher_clears_reclaimed_retry_before_dispatch():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.server.services.scheduler.jobs import task_dispatcher
+
+    updated_payloads = []
+    mock_sb = MagicMock()
+
+    def _exec(query, context=""):
+        if "Clear reclaimed_retry" in context:
+            updated_payloads.append(query)
+            return True, {"data": []}
+        if "Fetch recurring and reclaimed tasks" in context:
+            return True, {
+                "data": [
+                    {
+                        "id": "task-retry-1",
+                        "title": "Stuck Task",
+                        "assignee_id": "ai-dev-bot",
+                        "metadata": {"reclaim_count": 1, "reclaimed_retry": True},
+                    }
+                ]
+            }
+        return True, {"data": []}
+
+    mock_repo = MagicMock()
+    mock_repo.execute_query.side_effect = _exec
+    mock_agent = MagicMock()
+    mock_agent.run_agent_task = AsyncMock()
+    mock_settings = MagicMock()
+    mock_settings.get_all_settings.return_value = {}
+
+    with (
+        patch("src.server.services.scheduler.jobs.task_dispatcher.get_supabase_client", return_value=mock_sb),
+        patch("src.server.repositories.base_repository.BaseRepository", return_value=mock_repo),
+        patch("src.server.services.settings_service.SettingsService", return_value=mock_settings),
+        patch("src.server.services.agent_service.agent_service", mock_agent),
+    ):
+        await task_dispatcher.run_task_dispatcher()
+
+    mock_sb.table("archon_tasks").update.assert_any_call(
+        {"metadata": {"reclaim_count": 1, "reclaimed_retry": False}}
+    )
+    mock_agent.run_agent_task.assert_awaited_once_with(task_id="task-retry-1", agent_id="ai-dev-bot")
+
+
+@pytest.mark.asyncio
+async def test_should_run_scheduled_job_handles_interval_execution_drift():
+    from unittest.mock import AsyncMock
+
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    trigger = IntervalTrigger(hours=12)
+    # Finished 15m after start -> 11h45m elapsed at next 12h tick -> must run (>= 10h48m)
+    drifted_last_run = datetime.now(timezone(timedelta(hours=8))) - timedelta(hours=11, minutes=45)
+    with patch.object(scheduler_service, "_get_last_run", new=AsyncMock(return_value=drifted_last_run)):
+        should_run, reason = await scheduler_service._should_run_scheduled_job("alice_auto_fetch", trigger=trigger)
+    assert should_run is True
+    assert reason == ""
+
+
 
 
 

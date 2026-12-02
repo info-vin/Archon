@@ -141,7 +141,7 @@ async def run_task_dispatcher() -> None:
         # 2. Dispatch recurring & reclaimed retry tasks
         success, res = repo.execute_query(
             supabase.table("archon_tasks") # 合法
-            .select("id, title, assignee_id, crawler_target_id")
+            .select("id, title, assignee_id, crawler_target_id, metadata")
             .eq("status", "todo")
             .or_("is_recurring.eq.true,metadata->>reclaimed_retry.eq.true"),
             "Fetch recurring and reclaimed tasks"
@@ -155,6 +155,14 @@ async def run_task_dispatcher() -> None:
         log_payloads = []
         for task in tasks:
             task_id = task["id"]
+            task_meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            if task_meta.get("reclaimed_retry"):
+                repo.execute_query(
+                    supabase.table("archon_tasks")  # 合法
+                    .update({"metadata": {**task_meta, "reclaimed_retry": False}})
+                    .eq("id", task_id),
+                    f"Clear reclaimed_retry flag for task {task_id}",
+                )
             logger.info(f"📡 Clockwork: Dispatching task '{task['title']}' (ID: {task_id})")
             await agent_service.run_agent_task(task_id=task_id, agent_id=task.get("assignee_id", AgentUUIDs.LIBRARIAN))
 
