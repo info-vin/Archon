@@ -1,0 +1,147 @@
+"""
+Telegram Inbound Command & Task Closed-Loop Handlers.
+
+Handles `/status`, `/task`, `@agent` parsing, inbound task creation/dispatch,
+and completion notifications for Telegram-originated tasks.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from src.agents.approval_manager import AgentApprovalManager
+from src.server.config.logfire_config import get_logger
+from src.server.repositories.base_repository import BaseRepository
+from src.server.schemas.settings import NotificationConfig
+from src.server.services.scheduler.utils import get_default_project_id
+from src.server.services.shared_constants import AI_AGENT_ROLES, AgentNames, AgentUUIDs
+from src.server.utils import get_supabase_client
+
+logger = get_logger(__name__)
+
+TELEGRAM_TASK_PREFIX = "[Telegram]"
+
+PostApiFn = Callable[[str, dict[str, Any], NotificationConfig], Awaitable[dict[str, Any]]]
+
+
+def parse_task_command(text: str) -> tuple[str, str, str]:
+    """Parse `/task ...` or `@agent ...` using AI_AGENT_ROLES SSOT."""
+    stripped = text.strip()
+    lowered = stripped.lower()
+    if lowered.startswith("@"):
+        mention_token = lowered.split(None, 1)[0][1:]
+        for role_name, role_uuid in AI_AGENT_ROLES.items():
+            base = role_name.split("(")[0].strip().lower()
+            aliases = {base, base[:-3]} if base.endswith("bot") else {base}
+            if mention_token in aliases:
+                return role_uuid, role_name, stripped[len(mention_token) + 1 :].strip()
+    if lowered.startswith("/task"):
+        return AgentUUIDs.SUPERVISOR, AgentNames.SUPERVISOR, stripped[5:].strip()
+    return AgentUUIDs.SUPERVISOR, AgentNames.SUPERVISOR, ""
+
+
+async def create_inbound_task(instruction: str, assignee_id: str, assignee_name: str) -> str:
+    """Persist an inbound Telegram task in archon_tasks and return its ID."""
+
+    def _insert() -> str:
+        sb = get_supabase_client()
+        repo = BaseRepository(sb)
+        payload = {
+            "project_id": get_default_project_id(sb),
+            "title": f"{TELEGRAM_TASK_PREFIX} {instruction[:80]}",
+            "description": instruction,
+            "assignee": assignee_name,
+            "assignee_id": assignee_id,
+            "status": "todo",
+        }
+        success, res = repo.execute_query(sb.table("archon_tasks").insert(payload), "Create Telegram inbound task")
+        if success and res.get("data"):
+            return str(res["data"][0]["id"])
+        raise RuntimeError("Failed to create inbound Telegram task")
+
+    return await asyncio.to_thread(_insert)
+
+
+def dispatch_inbound_task(task_id: str, assignee_id: str) -> None:
+    """Schedule background agent execution for an inbound Telegram task."""
+    from src.server.services.agent_service import agent_service
+
+    async def _run() -> None:
+        try:
+            await agent_service.run_agent_task(task_id=task_id, agent_id=assignee_id)
+        except Exception as e:
+            logger.error(f"TelegramBotGateway: Background execution failed for task {task_id}: {e}", exc_info=True)
+
+    asyncio.create_task(_run())
+
+
+async def handle_inbound_message(
+    message: dict[str, Any],
+    config: NotificationConfig,
+    *,
+    is_chat_allowed_fn: Callable[[str | int | None, NotificationConfig], bool],
+    post_api_fn: PostApiFn,
+    create_task_fn: Callable[[str, str, str], Awaitable[str]] = create_inbound_task,
+    dispatch_task_fn: Callable[[str, str], None] = dispatch_inbound_task,
+    approval_mgr: AgentApprovalManager | None = None,
+) -> dict[str, Any]:
+    """Process inbound `/status`, `/task`, or `@agent` text messages."""
+    chat_id = message.get("chat", {}).get("id")
+    if not is_chat_allowed_fn(chat_id, config):
+        logger.warning(f"TelegramBotGateway: Blocked unauthorized message from chat_id={chat_id}")
+        return {"status": "unauthorized"}
+
+    text = str(message.get("text") or "").strip()
+    if not text:
+        return {"status": "ignored", "reason": "empty_text"}
+
+    if text.startswith("/status"):
+        mgr = approval_mgr or AgentApprovalManager()
+        pending = await mgr.list_pending_approvals()
+        reply = f"📊 Archon 狀態正常\n待審批項目：{len(pending)} 筆"
+        send_res = await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply}, config)
+        return {
+            "status": "processed",
+            "command": "status",
+            "pending_count": len(pending),
+            "reply_sent": bool(send_res.get("ok")),
+        }
+
+    assignee_id, assignee_name, task_body = parse_task_command(text)
+    if not task_body:
+        return {"status": "ignored", "reason": "not_a_command"}
+
+    task_id = await create_task_fn(task_body, assignee_id, assignee_name)
+    dispatch_task_fn(task_id, assignee_id)
+    reply = f"📥 已建立並啟動工單 `{task_id[:8]}` 指派給 {assignee_name}：\n{task_body[:200]}"
+    send_res = await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply}, config)
+    return {
+        "status": "processed",
+        "command": "task",
+        "task_id": task_id,
+        "assignee_id": assignee_id,
+        "dispatched": True,
+        "reply_sent": bool(send_res.get("ok")),
+    }
+
+
+async def send_task_completion_notification(
+    task_id: str,
+    task_title: str,
+    content: str,
+    *,
+    success: bool,
+    config: NotificationConfig,
+    post_api_fn: PostApiFn,
+) -> bool:
+    """Push completion/failure summary back to Telegram for `[Telegram]` tasks."""
+    if not task_title.startswith(TELEGRAM_TASK_PREFIX) or not config.telegram_chat_id:
+        return False
+    icon = "✅" if success else "❌"
+    status_label = "已完成" if success else "執行失敗"
+    clean_title = task_title.replace(TELEGRAM_TASK_PREFIX, "", 1).strip()
+    text = f"{icon} 工單 `{task_id[:8]}` {status_label}\n主題：{clean_title[:100]}\n\n{content[:1200]}"
+    res = await post_api_fn("sendMessage", {"chat_id": str(config.telegram_chat_id), "text": text}, config)
+    return bool(res.get("ok"))

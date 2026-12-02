@@ -1,7 +1,5 @@
 import asyncio
-import base64
 import json
-import re
 from enum import StrEnum
 from typing import Any
 
@@ -11,6 +9,14 @@ from src.server.config.logfire_config import get_logger
 from src.server.schemas.settings import NotificationConfig
 from src.server.services.settings_service import SettingsService
 from src.server.utils import get_supabase_client
+
+from .telegram_formatting import (
+    build_media_direct_form,
+    build_media_proxy_payload,
+    extract_message_id_from_response,
+    sanitize_markdown_snippet,
+    split_message_chunks,
+)
 
 logger = get_logger(__name__)
 
@@ -28,14 +34,7 @@ class TelegramService:
     @staticmethod
     def sanitize_markdown_snippet(text: str, max_length: int = 150) -> str:
         """Sanitizes text for safe Markdown parsing and truncates to a snippet."""
-        if not text:
-            return ""
-        text = re.sub(r'http[s]?://\S+', '', text)
-        text = re.sub(r'[*_`\[\]()#]', '', text)
-        text = ' '.join(text.split())
-        if len(text) > max_length:
-            return text[:max_length].strip() + "..."
-        return text
+        return sanitize_markdown_snippet(text, max_length=max_length)
 
     async def _log_to_db(self, level: str, message: str, details: dict[str, Any] | None = None) -> None:
         """Inserts one archon_logs row. A failed insert is logged and does not propagate."""
@@ -57,17 +56,7 @@ class TelegramService:
     @staticmethod
     def _message_id_from_response(response: httpx.Response) -> int | str | None:
         """Returns Telegram result.message_id, or None when the body cannot be read."""
-        try:
-            body = response.json()
-        except Exception:
-            return None
-        result = body.get("result") if isinstance(body, dict) else None
-        if not isinstance(result, dict):
-            return None
-        message_id = result.get("message_id")
-        if isinstance(message_id, bool) or not isinstance(message_id, int | str):
-            return None
-        return message_id
+        return extract_message_id_from_response(response)
 
     async def _log_delivery_success(self, response: httpx.Response, record_delivery: bool) -> None:
         """Records a successful daily-summary delivery. Logging never fails the send."""
@@ -128,33 +117,7 @@ class TelegramService:
     @staticmethod
     def split_message_chunks(text: str, max_chunk_size: int = 3800) -> list[str]:
         """Splits long text into chunks safely within Telegram's 4096-char limit."""
-        if not text:
-            return []
-        if len(text) <= max_chunk_size:
-            return [text]
-
-        chunks: list[str] = []
-        remaining = text
-        while remaining:
-            if len(remaining) <= max_chunk_size:
-                chunks.append(remaining)
-                break
-            split_idx = remaining.rfind("\n\n", 0, max_chunk_size)
-            if split_idx == -1 or split_idx < max_chunk_size // 3:
-                split_idx = remaining.rfind("\n", 0, max_chunk_size)
-            if split_idx == -1 or split_idx < max_chunk_size // 3:
-                split_idx = remaining.rfind(" ", 0, max_chunk_size)
-            if split_idx == -1 or split_idx < max_chunk_size // 3:
-                split_idx = max_chunk_size
-            chunk = remaining[:split_idx].strip()
-            if chunk:
-                chunks.append(chunk)
-            remaining = remaining[split_idx:].lstrip()
-
-        total = len(chunks)
-        if total > 1:
-            return [f"📄 [{i + 1}/{total}]\n{chunk}" for i, chunk in enumerate(chunks)]
-        return chunks
+        return split_message_chunks(text, max_chunk_size=max_chunk_size)
 
     async def _send_single_payload(
         self,
@@ -328,13 +291,11 @@ class TelegramService:
                 async with httpx.AsyncClient(timeout=config.telegram_timeout) as client:
                     if proxy_url:
                         try:
-                            p_body: dict[str, Any] = {"bot_token": bot_token, "chat_id": str(chat_id), proxy_b64_key: base64.b64encode(media_bytes).decode("ascii"), "filename": filename}
-                            if short_cap:
-                                p_body["caption"] = short_cap
-                            if parse_mode:
-                                p_body["parse_mode"] = parse_mode
-                            if reply_markup:
-                                p_body["reply_markup"] = reply_markup
+                            p_body = build_media_proxy_payload(
+                                bot_token=bot_token, chat_id=str(chat_id), proxy_b64_key=proxy_b64_key,
+                                media_bytes=media_bytes, filename=filename, caption=short_cap,
+                                parse_mode=parse_mode, reply_markup=reply_markup,
+                            )
                             p_resp = await client.post(proxy_url, json=p_body)
                             if p_resp.status_code == 400 and parse_mode:
                                 p_body.pop("parse_mode", None)
@@ -344,13 +305,9 @@ class TelegramService:
                         except (httpx.RequestError, httpx.HTTPStatusError) as proxy_err:
                             logger.warning(f"TelegramService: Proxy {endpoint} failed ({proxy_err}), falling back to Direct...")
 
-                    form: dict[str, str] = {"chat_id": str(chat_id)}
-                    if short_cap:
-                        form["caption"] = short_cap
-                        if parse_mode:
-                            form["parse_mode"] = parse_mode
-                    if reply_markup:
-                        form["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+                    form = build_media_direct_form(
+                        chat_id=str(chat_id), caption=short_cap, parse_mode=parse_mode, reply_markup=reply_markup,
+                    )
                     resp = await client.post(direct_url, data=form, files={field_name: (filename, media_bytes, mime_type)})
                     if resp.status_code == 400 and parse_mode:
                         form.pop("parse_mode", None)
