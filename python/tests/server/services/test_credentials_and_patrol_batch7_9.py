@@ -143,16 +143,28 @@ class TestTaskDispatcher:
                 ),
                 (True, {"data": []}),  # mark expired errored
                 (True, {"data": []}),  # mark sent done
-                # Reclaim zombie tasks
-                (True, {"data": [{"id": "z1", "title": "Stuck Task"}]}),
+                # Reclaim zombie tasks (z1 retryable, z2 exceeded max_reclaim_retries=2)
+                (
+                    True,
+                    {
+                        "data": [
+                            {"id": "z1", "title": "Stuck Task", "metadata": {"reclaim_count": 0}},
+                            {"id": "z2", "title": "Exhausted Task", "metadata": {"reclaim_count": 2}},
+                        ]
+                    },
+                ),
+                (True, {"data": []}),  # update z1 metadata for retry
+                (True, {"data": []}),  # mark z2 errored
                 (True, {"data": []}),  # insert archon_logs
-                # Recurring tasks query
-                (True, {"data": []}),
+                # Recurring / reclaimed retry tasks query
+                (True, {"data": [{"id": "z1", "title": "Stuck Task", "assignee_id": "ai-dev-bot"}]}),
+                (True, {"data": []}),  # log dispatched task
             ],
         ):
             await task_dispatcher.run_task_dispatcher()
 
         assert tg_mock.send_message.await_count >= 1
+        agent_mock.run_agent_task.assert_awaited_once_with(task_id="z1", agent_id="ai-dev-bot")
 
 
 class TestPatrolSentinelAndTechDebtBatch9:
@@ -191,21 +203,6 @@ class TestPatrolSentinelAndTechDebtBatch9:
             await patrol.run_log_patrol()
             assert task_svc.create_task.await_count == 1
             assert agent_svc.run_agent_task.await_count == 1
-
-        with (
-            patch.object(patrol, "is_hf_awake", return_value=False),
-            patch("src.server.repositories.base_repository.BaseRepository.execute_query", return_value=(True, {"data": []})) as ex_sleep,
-        ):
-            await patrol.run_model_verification()
-            assert ex_sleep.call_count == 1
-
-        with (
-            patch.object(patrol, "is_hf_awake", return_value=True),
-            patch.dict("src.server.config.model_ssot.SYSTEM_MODELS", {"DEFAULT_PRO": "gemini-lite", "DEFAULT_TEXT": "gemini-lite"}),
-            patch("src.server.repositories.base_repository.BaseRepository.execute_query", return_value=(True, {"data": []})) as ex_awake,
-        ):
-            await patrol.run_model_verification()
-            assert ex_awake.call_count == 1
 
     async def test_sentinel_api_deprecation_scan(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from src.server.services.scheduler.jobs import sentinel_patrol

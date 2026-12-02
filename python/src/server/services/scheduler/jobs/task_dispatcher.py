@@ -6,7 +6,7 @@ Handles reclamation of stuck tasks and dispatching of recurring tasks.
 from datetime import UTC, datetime, timedelta
 
 from src.server.config.logfire_config import get_logger
-from src.server.services.shared_constants import AgentUUIDs
+from src.server.services.shared_constants import AgentUUIDs, TaskStatusEnum
 from src.server.utils import get_supabase_client
 
 logger = get_logger(__name__)
@@ -60,7 +60,7 @@ async def run_task_dispatcher() -> None:
                                 task_time = datetime.fromisoformat(created_at_str.replace("Z", "+00:00"))
                                 if datetime.now(UTC) - task_time > timedelta(hours=24):
                                     repo.execute_query(
-                                        supabase.table("archon_tasks").update({"status": "errored"}).eq("id", t_id),
+                                        supabase.table("archon_tasks").update({"status": TaskStatusEnum.FAILED.value}).eq("id", t_id),
                                         f"Failed to cancel expired telegram task {t_id}"
                                     )
                                     logger.warning(f"🗑️ Clockwork: Telegram alert {t_id} expired (>24h). Discarded.")
@@ -103,12 +103,28 @@ async def run_task_dispatcher() -> None:
             )
             log_payloads = []
             for t in reclaim_data:
+                meta = t.get("metadata") if isinstance(t.get("metadata"), dict) else {}
+                reclaim_count = int(meta.get("reclaim_count", 0)) + 1
+                if reclaim_count > config.max_reclaim_retries:
+                    repo.execute_query(
+                        supabase.table("archon_tasks")  # 合法
+                        .update({"status": TaskStatusEnum.FAILED.value, "metadata": {**meta, "reclaim_count": reclaim_count, "reclaimed_retry": False}})
+                        .eq("id", t["id"]),
+                        f"Mark task {t['id']} failed after {reclaim_count} reclaims",
+                    )
+                else:
+                    repo.execute_query(
+                        supabase.table("archon_tasks")  # 合法
+                        .update({"metadata": {**meta, "reclaim_count": reclaim_count, "reclaimed_retry": True}})
+                        .eq("id", t["id"]),
+                        f"Queue task {t['id']} for reclaim retry #{reclaim_count}",
+                    )
                 log_payloads.append(
                     {
                         "source": "task-sentinel",
                         "level": "WARNING",
                         "message": f"Auto-reclaimed stuck task: {t['title']}",
-                        "details": {"task_id": t["id"], "type": "timeout_reclamation"},
+                        "details": {"task_id": t["id"], "type": "timeout_reclamation", "reclaim_count": reclaim_count},
                     }
                 )
             if log_payloads:
@@ -122,13 +138,13 @@ async def run_task_dispatcher() -> None:
                     alert_msg += f"- `{t['title']}`\n"
                 await telegram_service.send_message(alert_msg)
 
-        # 2. Dispatch recurring tasks
+        # 2. Dispatch recurring & reclaimed retry tasks
         success, res = repo.execute_query(
             supabase.table("archon_tasks") # 合法
             .select("id, title, assignee_id, crawler_target_id")
-            .eq("is_recurring", True)
-            .eq("status", "todo"),
-            "Fetch recurring tasks"
+            .eq("status", "todo")
+            .or_("is_recurring.eq.true,metadata->>reclaimed_retry.eq.true"),
+            "Fetch recurring and reclaimed tasks"
         )
         tasks = res.get("data", []) if success else []
         if not tasks:

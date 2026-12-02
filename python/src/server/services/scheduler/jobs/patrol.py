@@ -46,9 +46,9 @@ async def run_system_probe() -> None:
 
         if success:
             logger.debug(f"✅ Clockwork: {msg}")
-        else:
-            logger.error(f"❌ Clockwork: {msg} | Details: {result.get('details', {})}")
+            return
 
+        logger.error(f"❌ Clockwork: {msg} | Details: {result.get('details', {})}")
         try:
             repo.execute_query(
                 supabase.table("archon_logs").insert( # 合法
@@ -195,69 +195,3 @@ def is_hf_awake() -> bool:
             return False
 
     return True
-
-
-async def run_model_verification() -> None:
-    """Verifies that the system is using the safe Lite model to prevent 429 errors."""
-    logger.debug("🤖 Clockwork: Running Model Verification...")
-    try:
-        from src.server.utils import get_supabase_client
-
-        supabase = get_supabase_client()
-
-        if not is_hf_awake():
-            logger.info("🤖 Clockwork: HF Sleep Mode active. Skipping verification probe.")
-            try:
-                from src.server.repositories.base_repository import BaseRepository
-                BaseRepository(supabase).execute_query(
-                    supabase.table("archon_logs").insert( # 合法
-                        {
-                            "source": "clockwork-scheduler",
-                            "level": "INFO",
-                            "message": "Model Verification [Sleep Mode]",
-                            "details": {"status": "skipped_due_to_sleep_mode"},
-                        }
-                    ),
-                    "Log model verification sleep"
-                )
-            except Exception as db_err:
-                logger.error(f"❌ Clockwork: Failed to write to archon_logs: {db_err}")
-            return
-
-        from src.server.config.model_ssot import SYSTEM_MODELS
-
-        default_pro = SYSTEM_MODELS.get("DEFAULT_PRO", "")
-        default_text = SYSTEM_MODELS.get("DEFAULT_TEXT", "")
-
-        # Check if the models are set to lite versions to bypass 20 RPD limit
-        is_safe = "lite" in default_pro and "lite" in default_text
-        msg = (
-            "Model Verification Passed (Using Lite models)"
-            if is_safe
-            else "Model Verification WARNING: Potentially using high-quota models"
-        )
-        log_level = "INFO" if is_safe else "WARNING"
-
-        if is_safe:
-            logger.debug(f"✅ Clockwork: {msg}")
-        else:
-            logger.warning(f"⚠️ Clockwork: {msg}")
-
-        try:
-            from src.server.repositories.base_repository import BaseRepository
-            BaseRepository(supabase).execute_query(
-                supabase.table("archon_logs").insert( # 合法
-                    {
-                        "source": "clockwork-scheduler",
-                        "level": log_level,
-                        "message": msg,
-                        "details": {"DEFAULT_PRO": default_pro, "DEFAULT_TEXT": default_text},
-                    }
-                ),
-                "Log model verification result"
-            )
-        except Exception as db_err:
-            logger.error(f"❌ Clockwork: Failed to write to archon_logs: {db_err}")
-
-    except Exception as e:
-        logger.error(f"💥 Clockwork: Model Verification Crashed: {e}")

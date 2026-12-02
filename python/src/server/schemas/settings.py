@@ -138,6 +138,7 @@ class TTSConfig(BaseModel):
 class TaskDispatcherConfig(BaseModel):
     task_reclaim_timeout: int = Field(default=60, alias="TASK_RECLAIM_TIMEOUT")
     zombie_task_alert_threshold: int = Field(default=3, alias="ZOMBIE_TASK_ALERT_THRESHOLD")
+    max_reclaim_retries: int = Field(default=2, alias="MAX_RECLAIM_RETRIES")
 
 class SchedulerConfig(BaseModel):
     # 🚨 絕對鐵律：若修改以下 HF 睡眠時間，必須「先檢查並同步修改」
@@ -180,7 +181,6 @@ class SchedulerConfig(BaseModel):
     log_patrol_interval_mins: int = Field(default=30, alias="LOG_PATROL_INTERVAL_MINS")
     log_patrol_cooldown_mins: int = Field(default=120, alias="LOG_PATROL_COOLDOWN_MINS")
     task_dispatcher_interval_mins: int = Field(default=15, alias="TASK_DISPATCHER_INTERVAL_MINS")
-    model_verification_interval_mins: int = Field(default=150, alias="MODEL_VERIFICATION_INTERVAL_MINS")
     meta_twin_audit_interval_mins: int = Field(default=45, alias="META_TWIN_AUDIT_INTERVAL_MINS")
 
     # Category 2: Stateful Daily Jobs
@@ -191,6 +191,7 @@ class SchedulerConfig(BaseModel):
     alice_auto_fetch_interval_hours: int = Field(default=12, alias="ALICE_AUTO_FETCH_INTERVAL_HOURS")
     business_sentinel_hour: int = Field(default=8, alias="BUSINESS_SENTINEL_HOUR")
     business_sentinel_minute: int = Field(default=40, alias="BUSINESS_SENTINEL_MINUTE")
+    whitelist_crawler_patrol_days: str = Field(default="mon", alias="WHITELIST_CRAWLER_PATROL_DAYS")
     whitelist_crawler_patrol_hour: int = Field(default=10, alias="WHITELIST_CRAWLER_PATROL_HOUR")
     whitelist_crawler_patrol_minute: int = Field(default=15, alias="WHITELIST_CRAWLER_PATROL_MINUTE")
 

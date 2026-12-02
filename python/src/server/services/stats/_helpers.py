@@ -22,7 +22,7 @@ AI_SCORE_RULES: dict[str, int] = {
     "confidential_penalty": 50,
 }
 
-STATELESS_PATROL_JOBS: frozenset[str] = frozenset({"system_probe", "log_patrol", "task_dispatcher", "model_verification"})  # 合法
+STATELESS_PATROL_JOBS: frozenset[str] = frozenset({"system_probe", "log_patrol", "task_dispatcher"})  # 合法
 BIWEEKLY_JOBS: frozenset[str] = frozenset({"tech_debt_audit", "api_deprecation_scan"})  # 合法
 
 WORK_START_HOUR = 9

@@ -181,11 +181,31 @@ class BlogGenerator(BaseRepository):
                 "title": str(result.get("title", task_data.get("title", "Daily Market Intelligence"))),
                 "content": str(result.get("content", "")),
                 "excerpt": str(result.get("excerpt", "")),
-                "status": "draft",
+                "status": "review",
                 "ai_score": self.calculate_ai_score(str(result.get("content", ""))),
             }
 
-            self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert daily market report") # 合法
+            ok, insert_res = self.execute_query(
+                self.supabase_client.table("blog_posts").insert(new_post), "Insert daily market report"
+            )  # 合法
+            if not ok:
+                logger.error(f"BlogGenerator: Failed to insert daily market report: {insert_res}")
+                return "Failed to insert Daily Market Intelligence blog post."
+
+            inserted_rows = insert_res.get("data", []) if isinstance(insert_res, dict) else []
+            post_id = str(inserted_rows[0].get("id") or "") if isinstance(inserted_rows, list) and inserted_rows else ""
+            if post_id:
+                try:
+                    from ..system.telegram_bot_gateway import telegram_bot_gateway
+
+                    await telegram_bot_gateway.send_blog_approval_card(
+                        post_id=post_id,
+                        title=str(new_post["title"]),
+                        excerpt=str(new_post["excerpt"]),
+                    )
+                except Exception as tg_err:
+                    logger.warning(f"BlogGenerator: Failed to send Telegram blog approval card: {tg_err}")
+
             return "Successfully generated Daily Market Intelligence blog post."
 
         except Exception as e:

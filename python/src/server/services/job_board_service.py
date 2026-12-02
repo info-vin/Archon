@@ -54,9 +54,19 @@ class JobBoardService(BaseRepository):
         self.supabase = self.supabase_client
         from ..utils.rate_limiter import RateLimitConfig, RateLimiter
         self.rate_limiter = RateLimiter(RateLimitConfig())
-        self.crawler = Job104Crawler()
+        self.crawler = Job104Crawler(skip_urls_fn=self._fetch_existing_urls)
         from .crawling.lead_evaluator import LeadEvaluator
         self.evaluator = LeadEvaluator(self.rate_limiter)
+
+    def _fetch_existing_urls(self, job_urls: list[str]) -> set[str]:
+        """Bulk-check leads.source_job_url to avoid redundant detail fetches and LLM evaluations."""
+        if not job_urls:
+            return set()
+        query = self.supabase.table("leads").select("source_job_url").in_("source_job_url", job_urls)  # 合法
+        success, result = self.execute_query(query, "Fetch existing leads urls")
+        if success and isinstance(result, dict) and result.get("data"):
+            return {row["source_job_url"] for row in result.get("data", []) if row.get("source_job_url")}
+        return set()
 
     def _get_crawler_config(self) -> CrawlerJobConfig:
         from ..services.settings_service import SettingsService
@@ -157,19 +167,16 @@ class JobBoardService(BaseRepository):
         jobs_to_insert: list[JobData] = []
         rejected_logs: list[dict[str, Any]] = []
 
-        # FIX N+1 SELECT: Bulk query existing URLs
+        # FIX N+1 SELECT: Bulk query existing URLs via shared helper
         job_urls = [job.url for job in jobs if job.url]
-        existing_urls = set()
-        if job_urls:
-            query = self.supabase.table("leads").select("source_job_url").in_("source_job_url", job_urls) # 合法
-            success, result = self.execute_query(query, "Fetch existing leads urls")
-            if success and result.get("data"):
-                existing_urls = {row["source_job_url"] for row in result.get("data", [])}
+        existing_urls = self._fetch_existing_urls(job_urls)
 
         baseline_embedding = await self.evaluator.get_hyde_baseline_embedding()
 
         async def _process_single_job(job: JobData) -> tuple[LeadDataDTO, str] | None:
             try:
+                if job.url and job.url in existing_urls:
+                    return None
                 # RAG Vector Matching against HyDE Baseline
                 if not baseline_embedding:
                     logger.error(f"Lead discarded. HyDE Baseline missing, failing fast. Company: {job.company}")

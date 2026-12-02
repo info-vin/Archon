@@ -87,3 +87,80 @@ def test_pitch_and_draft_schemas_accept_optional_fields() -> None:
 
     draft = DraftBlogRequest(topic="Topic", preview_only=True)
     assert draft.preview_only is True
+
+
+@pytest.mark.asyncio
+async def test_draft_daily_market_report_physical_returns_failed_on_db_error() -> None:
+    mock_sb = MagicMock()
+    generator = BlogGenerator(mock_sb)
+    fake_response = SimpleNamespace(
+        text='{"title": "Market Daily", "content": "### Insight", "excerpt": "Summary"}'
+    )
+
+    with (
+        patch("src.server.services.llm.gemini_client.generate_content_with_fallback", new=AsyncMock(return_value=fake_response)),
+        patch("src.server.services.marketing.blog_generator.prompt_service.get_prompt", return_value="SYS"),
+        patch.object(generator, "execute_query", return_value=(False, {"error": "DB down"})),
+    ):
+        res = await generator.draft_daily_market_report_physical("task-1", {"description": "Leads"})
+
+    assert res.startswith("Failed to insert")
+
+
+@pytest.mark.asyncio
+async def test_draft_daily_market_report_physical_sends_telegram_card_on_success() -> None:
+    mock_sb = MagicMock()
+    generator = BlogGenerator(mock_sb)
+    fake_response = SimpleNamespace(
+        text='{"title": "Market Daily", "content": "### Insight", "excerpt": "Summary"}'
+    )
+    mock_send_card = AsyncMock(return_value=True)
+
+    with (
+        patch("src.server.services.llm.gemini_client.generate_content_with_fallback", new=AsyncMock(return_value=fake_response)),
+        patch("src.server.services.marketing.blog_generator.prompt_service.get_prompt", return_value="SYS"),
+        patch.object(generator, "execute_query", return_value=(True, {"data": [{"id": "post-uuid-1"}]})),
+        patch("src.server.services.system.telegram_bot_gateway.telegram_bot_gateway.send_blog_approval_card", mock_send_card),
+    ):
+        res = await generator.draft_daily_market_report_physical("task-1", {"description": "Leads"})
+
+    assert res.startswith("Successfully")
+    mock_send_card.assert_awaited_once_with(post_id="post-uuid-1", title="Market Daily", excerpt="Summary")
+
+
+@pytest.mark.asyncio
+async def test_telegram_blog_approval_callbacks() -> None:
+    from src.server.schemas.settings import NotificationConfig
+    from src.server.services.system.telegram_lead_handlers import (
+        build_blog_card_payload,
+        handle_blog_callback_query,
+        is_blog_callback,
+    )
+
+    assert is_blog_callback("bg_ok:post-123") is True
+    assert is_blog_callback("bg_no:post-123") is True
+    assert is_blog_callback("approve:post-123") is False
+
+    payload = build_blog_card_payload("post-123", "Market Daily", "Short excerpt", "chat-1")
+    assert payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "bg_ok:post-123"
+
+    post_api_fn = AsyncMock(return_value={"ok": True})
+    mock_process = AsyncMock(return_value=True)
+    with (
+        patch("src.server.services.system.telegram_lead_handlers.get_supabase_client", return_value=MagicMock()),
+        patch("src.server.services.marketing.content_handler.ApprovalManager.process_approval", mock_process),
+    ):
+        res = await handle_blog_callback_query(
+            action_raw="bg_ok",
+            post_id="post-123",
+            chat_id="chat-1",
+            callback_id="cb-1",
+            config=NotificationConfig(),
+            post_api_fn=post_api_fn,
+        )
+
+    assert res["status"] == "processed"
+    mock_process.assert_awaited_once_with(
+        item_type="blog", item_id="post-123", action="approve", notes="Approved via Telegram"
+    )
+

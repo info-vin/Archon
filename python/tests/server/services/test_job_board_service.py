@@ -472,5 +472,31 @@ async def test_search_jobs_sets_keyword_and_auto_fetch_handles_waf_block():
     mock_session.close.assert_called_once()
 
 
+@pytest.mark.asyncio
+async def test_job104_crawler_skips_existing_urls_before_detail_sleep():
+    """Verify existing URLs are filtered before sleeping and fetching job detail payloads."""
+    from src.server.services.crawling.clients.job104_client import Job104Crawler
+
+    existing_job = JobData(title="Old Python", company="OldCo", url="https://www.104.com.tw/job/old1", real_id="old1")
+    new_job = JobData(title="New AI", company="NewCo", url="https://www.104.com.tw/job/new1", real_id="new1")
+
+    crawler = Job104Crawler(skip_urls_fn=lambda urls: {"https://www.104.com.tw/job/old1"} if "https://www.104.com.tw/job/old1" in urls else set())
+    crawler._fetch_from_104_sync = MagicMock(return_value=[existing_job, new_job])
+    crawler._fetch_job_detail_payload_sync = MagicMock(return_value={"description": "RAG pipeline"})
+
+    mock_session = MagicMock()
+    mock_session.get.return_value = MagicMock(status_code=200)
+
+    with patch("time.sleep") as mock_sleep:
+        results = await crawler.search_jobs("AI", limit=5, client=mock_session, page=1)
+
+    assert len(results) == 1
+    assert results[0].url == "https://www.104.com.tw/job/new1"
+    # Only the 1 new job reaches detail fetch, so i == 0 does not trigger inter-job sleep
+    mock_sleep.assert_not_called()
+    crawler._fetch_job_detail_payload_sync.assert_called_once_with(mock_session, "new1", "https://www.104.com.tw/job/new1")
+
+
+
 
 

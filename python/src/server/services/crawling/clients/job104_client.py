@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypedDict
 from urllib.parse import quote
 
@@ -120,9 +121,15 @@ class Job104Crawler:
             "Sec-Fetch-Dest": "empty",
         }
 
-    def __init__(self, base_url: str = DEFAULT_BASE_URL, detail_base_url: str = DEFAULT_DETAIL_BASE_URL) -> None:
+    def __init__(
+        self,
+        base_url: str = DEFAULT_BASE_URL,
+        detail_base_url: str = DEFAULT_DETAIL_BASE_URL,
+        skip_urls_fn: Callable[[list[str]], set[str]] | None = None,
+    ) -> None:
         self.base_url = base_url
         self.detail_base_url = detail_base_url
+        self._skip_urls_fn = skip_urls_fn
 
     def _fetch_from_104_sync(self, client: curl_requests.Session, keyword: str, limit: int, page: int = 1) -> list[JobData]:
         params = {
@@ -251,6 +258,18 @@ class Job104Crawler:
                     if warmup_res and warmup_res.status_code == 403:
                         raise CrawlerBlockedException("104 WAF Blocked access.")
                     return []
+
+                if self._skip_urls_fn:
+                    candidate_urls = [j.url for j in jobs if j.url]
+                    existing_urls = self._skip_urls_fn(candidate_urls) if candidate_urls else set()
+                    if existing_urls:
+                        before_count = len(jobs)
+                        jobs = [j for j in jobs if j.url not in existing_urls]
+                        logger.info(
+                            f"104 Crawler: Pre-skipped {before_count - len(jobs)} existing URLs before detail sleep."
+                        )
+                        if not jobs:
+                            return []
 
                 for i, job in enumerate(jobs):
                     if job.real_id:

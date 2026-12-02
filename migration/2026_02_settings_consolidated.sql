@@ -25,7 +25,8 @@ VALUES
     ('TELEGRAM_PROXY_URL', 'https://archon-enduser.vercel.app/api/telegram', false, 'system', 'Vercel Proxy URL for Telegram Egress Firewall bypass', false, NOW()),
     ('STORAGE_PODCAST_TTL_DAYS', '14', false, 'storage', 'Supabase Storage 歷史 Podcast 音檔過期清理天數 (TTL in days)', false, NOW()),
     ('TASK_ARCHIVE_RETENTION_DAYS', '14', false, 'scheduler', 'Auto-archive completed (done) tasks older than N days', false, NOW()),
-    ('LOG_PATROL_COOLDOWN_MINS', '120', false, 'scheduler', 'Cooldown window (minutes) between Auto-Repair log patrol tasks to prevent ticket storms', false, NOW())
+    ('LOG_PATROL_COOLDOWN_MINS', '120', false, 'scheduler', 'Cooldown window (minutes) between Auto-Repair log patrol tasks to prevent ticket storms', false, NOW()),
+    ('MAX_RECLAIM_RETRIES', '2', false, 'scheduler', 'Maximum reclaim retries before marking stuck tasks as errored', false, NOW())
 ON CONFLICT (key) DO UPDATE
 SET value = EXCLUDED.value,
     description = EXCLUDED.description,

@@ -68,11 +68,15 @@ async def test_scheduler_jobs_configuration():
     assert str(token_hour_field) == str(config.dynamic_token_analysis_hour)
     assert str(token_minute_field) == str(config.dynamic_token_analysis_minute)
 
-    # By default (enable_engineering_audit_jobs=False), low-ROI engineering audit jobs are skipped
+    # By default (enable_engineering_audit_jobs=False), low-ROI engineering audit & model_verification jobs are skipped
     assert "meta_twin_audit_recurring" not in job_triggers
     assert "monthly_agent_rules_compaction_recurring" not in job_triggers
     assert "infrastructure_audit_recurring" not in job_triggers
-    assert len(job_triggers) == 26
+    assert "model_verification" not in job_triggers
+    whitelist_trigger = job_triggers.get("whitelist_crawler_patrol_recurring")
+    assert isinstance(whitelist_trigger, CronTrigger)
+    assert str(next(f for f in whitelist_trigger.fields if f.name == "day_of_week")) == config.whitelist_crawler_patrol_days
+    assert len(job_triggers) == 24
 
     # When explicitly enabled via ENABLE_ENGINEERING_AUDIT_JOBS=True, verify monthly_agent_rules_compaction
     with patch(

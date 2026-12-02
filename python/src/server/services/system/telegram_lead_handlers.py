@@ -206,3 +206,74 @@ async def handle_lead_callback_query(
         await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": "🗑️ 已封存"}, config)
     await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply}, config)
     return {"status": "processed", "action": action.value, "lead_id": lead_id}
+
+
+class TelegramBlogAction(StrEnum):
+    APPROVE = "bg_ok"
+    REJECT = "bg_no"
+
+
+_BLOG_PREFIXES = frozenset(action.value for action in TelegramBlogAction)
+
+
+def is_blog_callback(data: str) -> bool:
+    """Return True if callback_data targets Bob's blog approval closed loop."""
+    if ":" not in data:
+        return False
+    prefix, post_id = data.split(":", 1)
+    return prefix in _BLOG_PREFIXES and bool(post_id.strip())
+
+
+def build_blog_card_payload(post_id: str, title: str, excerpt: str, chat_id: str) -> dict[str, Any]:
+    """Build a 64-byte-safe Telegram approval card for a drafted blog post."""
+    summary = (excerpt or "").strip()[:180]
+    lines = ["📝 【Bob 每日市場文章待審核】", f"標題：{title}"]
+    if summary:
+        lines.append(f"摘要：{summary}")
+    return {
+        "chat_id": str(chat_id),
+        "text": "\n".join(lines),
+        "disable_web_page_preview": True,
+        "reply_markup": {
+            "inline_keyboard": [
+                [
+                    {"text": "✅ 核准發布", "callback_data": f"{TelegramBlogAction.APPROVE.value}:{post_id}"},
+                    {"text": "❌ 退回修改", "callback_data": f"{TelegramBlogAction.REJECT.value}:{post_id}"},
+                ]
+            ]
+        },
+    }
+
+
+async def handle_blog_callback_query(
+    *,
+    action_raw: str,
+    post_id: str,
+    chat_id: int | str,
+    callback_id: str,
+    config: NotificationConfig,
+    post_api_fn: Callable[[str, dict[str, Any], NotificationConfig], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Handle Bob blog approval/rejection callbacks via shared ApprovalManager."""
+    from src.server.services.marketing.content_handler import ApprovalManager
+
+    action = TelegramBlogAction(action_raw)
+    approved = action == TelegramBlogAction.APPROVE
+    sb = get_supabase_client()
+    ok = await ApprovalManager(sb).process_approval(
+        item_type="blog",
+        item_id=post_id,
+        action="approve" if approved else "reject",
+        notes="Approved via Telegram" if approved else "Rejected via Telegram",
+    )
+    reply = (
+        f"✅ 已核准發布文章（{post_id[:8]}）"
+        if (ok and approved)
+        else f"📝 已退回文章修改（{post_id[:8]}）"
+        if ok
+        else f"⚠️ 找不到或無法更新文章（{post_id[:8]}）"
+    )
+    if callback_id:
+        await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": reply}, config)
+    await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply}, config)
+    return {"status": "processed" if ok else "failed", "action": action.value, "post_id": post_id}

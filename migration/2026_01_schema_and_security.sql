@@ -92,6 +92,15 @@ WHERE status = 'done'
   AND COALESCE(archived, false) = false
   AND updated_at < NOW() - INTERVAL '14 days';
 
+-- 6. Clean up historical orphaned Auto-Repair tasks stuck in todo (>24h)
+UPDATE public.archon_tasks
+SET status = 'failed',
+    archived = true
+WHERE title LIKE 'Auto-Repair: System Errors Detected%'
+  AND status = 'todo'
+  AND COALESCE(archived, false) = false
+  AND created_at < NOW() - INTERVAL '24 hours';
+
 INSERT INTO public.schema_migrations (version)
 VALUES ('2026_01_schema_and_security')
 ON CONFLICT (version) DO NOTHING;

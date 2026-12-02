@@ -221,7 +221,6 @@ async def trigger_cron_jobs(
             "system_probe": scheduler_service._run_system_probe,
             "log_patrol": scheduler_service._run_log_patrol,
             "task_dispatcher": scheduler_service._run_task_dispatcher,
-            "model_verification": scheduler_service._run_model_verification,
             "system_probe_cleanup": scheduler_service._cleanup_system_probes,
             "alice_auto_fetch": scheduler_service._run_auto_fetch_leads,
             "bob_market_report": scheduler_service._run_market_report,

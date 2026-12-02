@@ -26,7 +26,14 @@ from src.server.services.shared_constants import AI_AGENT_ROLES, AgentNames, Age
 from src.server.utils import get_supabase_client
 
 from .telegram_executive_card import handle_executive_decision_callback, is_executive_decision_callback
-from .telegram_lead_handlers import build_lead_card_payload, handle_lead_callback_query, is_lead_callback
+from .telegram_lead_handlers import (
+    build_blog_card_payload,
+    build_lead_card_payload,
+    handle_blog_callback_query,
+    handle_lead_callback_query,
+    is_blog_callback,
+    is_lead_callback,
+)
 from .telegram_service import telegram_service
 
 logger = get_logger(__name__)
@@ -144,6 +151,17 @@ class TelegramBotGateway:
         res = await self._post_telegram_api("sendMessage", payload, cfg)
         return bool(res.get("ok"))
 
+    async def send_blog_approval_card(self, post_id: str, title: str, excerpt: str = "") -> bool:
+        """Send an interactive Telegram approval card for a newly drafted blog post."""
+        cfg = await self.get_config()
+        target_chat = cfg.telegram_chat_id
+        if not target_chat:
+            logger.warning("TelegramBotGateway: No target chat_id configured for blog approval card.")
+            return False
+        payload = build_blog_card_payload(post_id, title, excerpt, str(target_chat))
+        res = await self._post_telegram_api("sendMessage", payload, cfg)
+        return bool(res.get("ok"))
+
     async def _handle_callback_query(
         self,
         callback: dict[str, Any],
@@ -175,6 +193,15 @@ class TelegramBotGateway:
             return await handle_executive_decision_callback(
                 action_raw=action_raw,
                 decision_id=item_id,
+                chat_id=chat_id,
+                callback_id=callback_id,
+                config=config,
+                post_api_fn=self._post_telegram_api,
+            )
+        if is_blog_callback(data):
+            return await handle_blog_callback_query(
+                action_raw=action_raw,
+                post_id=item_id,
                 chat_id=chat_id,
                 callback_id=callback_id,
                 config=config,
