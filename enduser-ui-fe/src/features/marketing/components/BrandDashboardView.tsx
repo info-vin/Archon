@@ -2,10 +2,9 @@ import React from 'react';
 import { BlogPost } from '../../../types';
 import { TrendLineChart } from './TrendLineChart';
 import { SankeyDiagram } from './SankeyDiagram';
-import { VictoryFeedList, ContentSource } from './VictoryFeedList';
 import { IntelligenceHud } from './IntelligenceHud';
 import { 
-    PlusIcon, TrendingUpIcon, FileEditIcon, EyeIcon, CheckCircleIcon, SparklesIcon, LayoutIcon, DownloadIcon, RefreshCwIcon, PaletteIcon
+    PlusIcon, TrendingUpIcon, FileEditIcon, EyeIcon, CheckCircleIcon, LayoutIcon, DownloadIcon, RefreshCwIcon, PaletteIcon
 } from '../../../components/Icons';
 
 interface BrandDashboardViewProps {
@@ -17,7 +16,6 @@ interface BrandDashboardViewProps {
     onEditSmart: (post: BlogPost) => void;
     onUpdateStatus: (id: string, status: BlogPost['status']) => void;
     onDeletePost: (id: string) => void;
-    onNavigateAdvanced: (id: string) => void;
     onGenerateLogo: () => void;
 }
 
@@ -36,9 +34,8 @@ const KanbanColumn: React.FC<{
     colorClass: string;
     onUpdateStatus: (id: string, status: BlogPost['status']) => void;
     onEditSmart: (post: BlogPost) => void;
-    onNavigateAdvanced: (id: string) => void;
     onDeletePost: (id: string) => void;
-}> = React.memo(({ title, columnPosts, icon: Icon, colorClass, onUpdateStatus, onEditSmart, onNavigateAdvanced, onDeletePost }) => {
+}> = React.memo(({ title, columnPosts, icon: Icon, colorClass, onUpdateStatus, onEditSmart, onDeletePost }) => {
     return (
         <div className="flex-1 min-w-[300px] bg-white rounded-2xl border border-gray-100 p-4 shadow-sm flex flex-col max-h-[600px]">
             <h3 className={`text-sm font-black uppercase tracking-widest mb-4 flex items-center justify-between border-b pb-2 ${colorClass}`}>
@@ -56,15 +53,14 @@ const KanbanColumn: React.FC<{
                                     {isNaN(new Date(post.publishDate).getTime()) ? "Invalid Date" : dateFormatter.format(new Date(post.publishDate))}
                                 </span>
                                 <div className="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                                    <button onClick={() => onEditSmart(post)} className="p-1 hover:bg-gray-100 rounded text-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2" title="Edit Content" aria-label="Edit Content"><FileEditIcon className="w-4 h-4" aria-hidden="true" /></button>
-                                    <button onClick={() => onNavigateAdvanced(post.id)} className="p-1 hover:bg-indigo-50 rounded text-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2" title="Advanced Editor (Pro)" aria-label="Advanced Editor (Pro)"><SparklesIcon className="w-4 h-4" aria-hidden="true" /></button>
+                                    <button type="button" onClick={() => onEditSmart(post)} className="p-1 hover:bg-gray-100 rounded text-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2" title="Open in AI Asset Hub" aria-label="Open in AI Asset Hub"><FileEditIcon className="w-4 h-4" aria-hidden="true" /></button>
                                     {post.status !== 'review' && (
-                                        <button onClick={() => onUpdateStatus(post.id, 'review')} className="p-1 hover:bg-amber-50 rounded text-amber-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2" title="Move to Review" aria-label="Move to Review"><EyeIcon className="w-4 h-4" aria-hidden="true" /></button>
+                                        <button type="button" onClick={() => onUpdateStatus(post.id, 'review')} className="p-1 hover:bg-amber-50 rounded text-amber-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2" title="Move to Review" aria-label="Move to Review"><EyeIcon className="w-4 h-4" aria-hidden="true" /></button>
                                     )}
                                     {post.status !== 'published' && (
-                                        <button onClick={() => onUpdateStatus(post.id, 'published')} className="p-1 hover:bg-green-50 rounded text-green-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2" title="Publish Now" aria-label="Publish Now"><CheckCircleIcon className="w-4 h-4" aria-hidden="true" /></button>
+                                        <button type="button" onClick={() => onUpdateStatus(post.id, 'published')} className="p-1 hover:bg-green-50 rounded text-green-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2" title="Publish Now" aria-label="Publish Now"><CheckCircleIcon className="w-4 h-4" aria-hidden="true" /></button>
                                     )}
-                                    <button onClick={() => onDeletePost(post.id)} className="p-1 hover:bg-red-50 rounded text-red-500 ml-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2" title="Delete" aria-label="Delete"><PlusIcon className="w-4 h-4 rotate-45" aria-hidden="true" /></button>
+                                    <button type="button" onClick={() => onDeletePost(post.id)} className="p-1 hover:bg-red-50 rounded text-red-500 ml-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2" title="Delete" aria-label="Delete"><PlusIcon className="w-4 h-4 rotate-45" aria-hidden="true" /></button>
                                 </div>
                             </div>
                         </div>
@@ -76,7 +72,7 @@ const KanbanColumn: React.FC<{
 });
 
 export const BrandDashboardView: React.FC<BrandDashboardViewProps> = ({
-    posts, trendsData, logoSvg, isGeneratingLogo, onNewPost, onEditSmart, onUpdateStatus, onDeletePost, onNavigateAdvanced, onGenerateLogo
+    posts, trendsData, logoSvg, isGeneratingLogo, onNewPost, onEditSmart, onUpdateStatus, onDeletePost, onGenerateLogo
 }) => {
     // ⚡ Bolt Optimization:
     // Wrapped column post filtering in React.useMemo to prevent creating new array references on every render.
@@ -96,26 +92,6 @@ export const BrandDashboardView: React.FC<BrandDashboardViewProps> = ({
         link.click();
         document.body.removeChild(link);
     };
-
-    // PERFORMANCE: Wrapped feedSources in useMemo to prevent redundant array allocations and mapping operations on every render cycle
-    const feedSources: ContentSource[] = React.useMemo(() => {
-        return posts.map(p => ({
-            id: p.id,
-            type: 'blog',
-            title: p.title,
-            score: p.ai_score || 0,
-            summary: p.excerpt || '',
-            date: p.publishDate,
-            status: p.status
-        }));
-    }, [posts]);
-
-    // PERFORMANCE: Precalculate map for posts to avoid O(N) Array.find calls
-    const postMap = React.useMemo(() => {
-        const map = new Map<string, BlogPost>();
-        posts.forEach(p => map.set(p.id, p));
-        return map;
-    }, [posts]);
 
     return (
         <div className="p-6 max-w-7xl mx-auto space-y-8 font-sans">
@@ -166,7 +142,6 @@ export const BrandDashboardView: React.FC<BrandDashboardViewProps> = ({
                         colorClass="text-gray-600 border-gray-200"
                         onUpdateStatus={onUpdateStatus}
                         onEditSmart={onEditSmart}
-                        onNavigateAdvanced={onNavigateAdvanced}
                         onDeletePost={onDeletePost}
                     />
                     <KanbanColumn
@@ -176,7 +151,6 @@ export const BrandDashboardView: React.FC<BrandDashboardViewProps> = ({
                         colorClass="text-amber-600 border-amber-200"
                         onUpdateStatus={onUpdateStatus}
                         onEditSmart={onEditSmart}
-                        onNavigateAdvanced={onNavigateAdvanced}
                         onDeletePost={onDeletePost}
                     />
                     <KanbanColumn
@@ -186,22 +160,8 @@ export const BrandDashboardView: React.FC<BrandDashboardViewProps> = ({
                         colorClass="text-green-600 border-green-200"
                         onUpdateStatus={onUpdateStatus}
                         onEditSmart={onEditSmart}
-                        onNavigateAdvanced={onNavigateAdvanced}
                         onDeletePost={onDeletePost}
                     />
-                </div>
-            </section>
-
-            <section className="space-y-4">
-                <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
-                    <TrendingUpIcon className="w-5 h-5 text-indigo-500" />
-                    Victory Feed
-                </h2>
-                <div className="bg-white rounded-2xl border border-gray-100 p-6 shadow-sm">
-                    <VictoryFeedList sources={feedSources} onSelect={(s) => {
-                        const post = postMap.get(s.id);
-                        if (post) onEditSmart(post);
-                    }} />
                 </div>
             </section>
 
@@ -244,7 +204,7 @@ export const BrandDashboardView: React.FC<BrandDashboardViewProps> = ({
                     )}
                 </div>
                 <p className="text-xs text-gray-400 italic text-center">
-                    Powered by **Project ECITON** Engine. Dynamic SVG generation based on collective intelligence math.
+                    Powered by Archon Visual Asset Engine.
                 </p>
             </div>
         </div>

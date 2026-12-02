@@ -20,7 +20,6 @@ import PublicLayout from './components/layout/PublicLayout.tsx';
 import MainLayout from './components/layout/MainLayout.tsx';
 import SolutionsPage from './features/marketing/SolutionsPage.tsx';
 import SalesCartPage from './pages/SalesCartPage.tsx';
-import BlogEditor from './pages/BlogEditor.tsx';
 import GamePage from './pages/GamePage.tsx';
 import { ROUTES } from '@/lib/routes';
 
@@ -146,16 +145,10 @@ export const AppRoutes: React.FC = () => {
           </AdminRoute>
         }
       />
-      {/* Standalone Route for the Pro Blog Editor (Belongs to Brand Hub / Marketing) */}
+      {/* Legacy route redirects to unified AI Asset Hub */}
       <Route
         path="/brand/editor/:id"
-        element={
-          <ProtectedRoute>
-            <MainLayout>
-              <BlogEditor />
-            </MainLayout>
-          </ProtectedRoute>
-        }
+        element={<Navigate to="/brand" replace />}
       />
       <Route
         path="/manager"

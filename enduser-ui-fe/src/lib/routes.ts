@@ -13,7 +13,6 @@ export const ROUTES = {
   TEAM: '/team',
   APPROVALS: '/approvals',
   ADMIN: '/admin',
-  BRAND_EDITOR: '/brand/editor/:id',
   NEXUS: '/nexus',
   SETTINGS: '/settings',
 };

@@ -3,6 +3,13 @@ import { api } from '../../../services/api';
 import { BlogPost, TaskStatus, EmployeeRole } from '../../../types';
 import { useAuth } from '@/hooks/useAuth';
 import { ContentSource } from '../components/VictoryFeedList';
+import {
+    PLACEHOLDER_IMAGE,
+    mapBlogPostsToSources,
+    cleanAIImageReference,
+    readDraftStorage,
+    writeDraftStorage,
+} from './brandAssetUtils';
 
 export const useBrandLogic = () => {
     const { user } = useAuth();
@@ -36,43 +43,38 @@ export const useBrandLogic = () => {
     // Workbench Editor State
     const [workbenchTitle, setWorkbenchTitle] = useState('');
     const [workbenchContent, setWorkbenchContent] = useState('');
-    const [workbenchImageUrl, setWorkbenchImageUrl] = useState('/placeholder-blog.jpg');
+    const [workbenchImageUrl, setWorkbenchImageUrl] = useState(PLACEHOLDER_IMAGE);
+    const [previousContent, setPreviousContent] = useState('');
+    const [dmVariant, setDmVariant] = useState('');
+    const [isGeneratingDm, setIsGeneratingDm] = useState(false);
 
     // Persistence Logic
     useEffect(() => {
         if (activeSource?.id && activeSource.type !== 'blog') {
-            const savedTitle = localStorage.getItem(`draft_title_${activeSource.id}`);
-            const savedContent = localStorage.getItem(`draft_content_${activeSource.id}`);
-            const savedImage = localStorage.getItem(`draft_image_${activeSource.id}`);
-            
-            setWorkbenchTitle(savedTitle || '');
-            setWorkbenchContent(savedContent || '');
-            setWorkbenchImageUrl(savedImage || '/placeholder-blog.jpg');
+            const saved = readDraftStorage(activeSource.id);
+            setWorkbenchTitle(saved.title);
+            setWorkbenchContent(saved.content);
+            setWorkbenchImageUrl(saved.imageUrl);
         }
     }, [activeSource?.id, activeSource?.type]);
 
     useEffect(() => {
         if (activeSource?.id) {
-            if (typeof localStorage !== 'undefined') localStorage.setItem(`draft_title_${activeSource.id}`, workbenchTitle);
-            if (typeof localStorage !== 'undefined') localStorage.setItem(`draft_content_${activeSource.id}`, workbenchContent);
-            if (typeof localStorage !== 'undefined') localStorage.setItem(`draft_image_${activeSource.id}`, workbenchImageUrl);
+            writeDraftStorage(activeSource.id, workbenchTitle, workbenchContent, workbenchImageUrl);
         }
     }, [workbenchTitle, workbenchContent, workbenchImageUrl, activeSource?.id]);
 
     const loadData = useCallback(async () => {
         setLoading(true);
         try {
-            // Using Settled pattern for Bob's dashboard resilience
             const results = await Promise.allSettled([
                 api.getBlogPosts(),
                 api.getMarketingTrends()
             ]);
-            
             if (typeof window !== 'undefined') {
                 if (results[0].status === 'fulfilled') setPosts(results[0].value);
                 if (results[1].status === 'fulfilled') setTrendsData(results[1].value);
             }
-            
         } catch (err) {
             console.error("Failed to load brand data:", err);
         } finally {
@@ -84,9 +86,20 @@ export const useBrandLogic = () => {
         setIsLoadingSources(true);
         try {
             const sourcesData = await api.getContentSources();
-            if (typeof window !== 'undefined') setSources(sourcesData as ContentSource[]);
+            if (typeof window !== 'undefined') {
+                if (Array.isArray(sourcesData) && sourcesData.length > 0) {
+                    setSources(sourcesData as ContentSource[]);
+                } else {
+                    const fallbackPosts = await api.getBlogPosts().catch(() => []);
+                    setSources(mapBlogPostsToSources(fallbackPosts));
+                }
+            }
         } catch (err) {
             console.error("Failed to load content sources:", err);
+            const fallbackPosts = await api.getBlogPosts().catch(() => []);
+            if (typeof window !== 'undefined' && fallbackPosts.length > 0) {
+                setSources(mapBlogPostsToSources(fallbackPosts));
+            }
         } finally {
             if (typeof window !== 'undefined') setIsLoadingSources(false);
         }
@@ -100,6 +113,8 @@ export const useBrandLogic = () => {
     const handleSelectSource = async (source: ContentSource) => {
         setWorkbenchTitle('');
         setWorkbenchContent('');
+        setPreviousContent('');
+        setDmVariant('');
         setWorkbenchImageUrl('/placeholder-blog.jpg');
         setContextData(null);
         
@@ -174,6 +189,7 @@ export const useBrandLogic = () => {
         if (!activeSource) return;
         setIsDrafting(true);
         try {
+            setPreviousContent(workbenchContent);
             const result = await api.draftBlogPost({
                 topic,
                 context_source_id: activeSource.id,
@@ -190,17 +206,38 @@ export const useBrandLogic = () => {
         }
     };
 
-    const cleanAIImageReference = (content: string, currentImageUrl: string): { cleanContent: string, extractedUrl: string } => {
-        let extractedUrl = currentImageUrl;
-        // Match Markdown image syntax: ![alt text](image_url)
-        const imgRegex = /!\[.*?\]\((.*?)\)/g;
-        const match = imgRegex.exec(content);
-        if (match && match[1]) {
-            extractedUrl = match[1];
+    const handleRegenerateWithInstruction = async (instruction: string) => {
+        const trimmed = instruction.trim();
+        if (!trimmed) return;
+        setIsDrafting(true);
+        try {
+            setPreviousContent(workbenchContent);
+            const result = await api.draftBlogPost({
+                topic: workbenchTitle || activeSource?.title || 'Marketing Asset',
+                keywords: trimmed,
+            });
+            setWorkbenchTitle(result.title);
+            setWorkbenchContent(result.content);
+        } catch (err: any) {
+            alert(err.message || "Regeneration failed");
+        } finally {
+            setIsDrafting(false);
         }
-        // Remove all markdown images from content to keep it clean
-        const cleanContent = content.replace(imgRegex, '').trim();
-        return { cleanContent, extractedUrl };
+    };
+
+    const handleGenerateDmVariant = async () => {
+        setIsGeneratingDm(true);
+        try {
+            const role = activeSource?.title || 'Decision Maker';
+            const company = workbenchTitle || activeSource?.title || 'Enterprise Prospect';
+            const summary = (workbenchContent || activeSource?.summary || '').slice(0, 400);
+            const res = await api.generatePitch(role, company, summary);
+            setDmVariant(res.content || '');
+        } catch (err: any) {
+            alert(err.message || "DM generation failed");
+        } finally {
+            setIsGeneratingDm(false);
+        }
     };
 
     const handleSaveWorkbench = async () => {
@@ -348,7 +385,9 @@ export const useBrandLogic = () => {
         workbenchTitle, setWorkbenchTitle,
         workbenchContent, setWorkbenchContent,
         workbenchImageUrl, setWorkbenchImageUrl,
-        handleSelectSource, handleMagicDraft, handleSaveWorkbench, handlePublishWorkbench,
+        previousContent, dmVariant, isGeneratingDm,
+        handleSelectSource, handleMagicDraft, handleRegenerateWithInstruction, handleGenerateDmVariant,
+        handleSaveWorkbench, handlePublishWorkbench,
         handleDeletePost, handleNewPost, updatePostStatus, handleSavePost, 
         handleGenerateImage,
         loadData, loadWorkbenchData

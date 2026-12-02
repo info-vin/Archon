@@ -28,6 +28,12 @@ export interface ContentWorkbenchProps {
   content: string;
   onTitleChange: (value: string) => void;
   onContentChange: (value: string) => void;
+  previousContent?: string;
+  dmVariant?: string;
+  isGeneratingDm?: boolean;
+  onGenerateDm?: () => void;
+  onRegenerateWithInstruction?: (instruction: string) => void;
+  onNewAiDraft?: () => void;
   usedPrompt?: string;
   feedback?: string; // GAP-023: Instructions from Charlie
   aiScore?: number; // AI Quality Metric

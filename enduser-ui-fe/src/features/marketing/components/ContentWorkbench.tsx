@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { 
-  EyeIcon, 
-  FileEditIcon,
+import {
+  EyeIcon,
   SparklesIcon
 } from '@/components/Icons';
 
@@ -30,13 +28,18 @@ export const ContentWorkbench: React.FC<ContentWorkbenchProps> = ({
   content,
   onTitleChange,
   onContentChange,
+  previousContent,
+  dmVariant,
+  isGeneratingDm,
+  onGenerateDm,
+  onRegenerateWithInstruction,
+  onNewAiDraft,
   usedPrompt,
   feedback,
   aiScore
 }) => {
   const [isContextOpen, setIsContextOpen] = useState(true);
   const [promptCenterOpen, setPromptCenterOpen] = useState(false);
-  const navigate = useNavigate();
 
   const {
     promptTab,
@@ -68,10 +71,20 @@ export const ContentWorkbench: React.FC<ContentWorkbenchProps> = ({
 
   if (!activeSource) {
     return (
-      <div className="h-full flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-400">
-        <div className="text-center font-sans">
-          <EyeIcon className="w-12 h-12 mx-auto mb-4 opacity-20" />
-          <p>Select a signal from the Victory Feed to start creating.</p>
+      <div className="h-full flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-400 p-6">
+        <div className="text-center font-sans space-y-4 max-w-md">
+          <EyeIcon className="w-12 h-12 mx-auto opacity-30" />
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            請從左側選取行銷信號，或直接一鍵建立 AI 多方案資產包。
+          </p>
+          <button
+            type="button"
+            onClick={() => (onNewAiDraft ? onNewAiDraft() : setPromptCenterOpen(true))}
+            className="inline-flex items-center px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors"
+          >
+            <SparklesIcon className="w-4 h-4 mr-2" />
+            AI 一鍵生成行銷方案
+          </button>
         </div>
       </div>
     );
@@ -120,21 +133,18 @@ export const ContentWorkbench: React.FC<ContentWorkbenchProps> = ({
             onGenerateImage={onGenerateImage}
             onTitleChange={onTitleChange}
             onContentChange={onContentChange}
+            previousContent={previousContent}
+            dmVariant={dmVariant}
+            isGeneratingDm={isGeneratingDm}
+            isDrafting={isDrafting}
+            onGenerateDm={onGenerateDm}
+            onRegenerateWithInstruction={onRegenerateWithInstruction}
           />
 
-          {/* Floating Action Buttons */}
+          {/* Floating AI Command Center Trigger */}
           <div className="fixed bottom-8 right-8 flex flex-col gap-4 z-50">
-            {/* Pro Editor Access */}
             <button
-              onClick={() => navigate(`/brand/editor/${activeSource?.id || 'new'}`)}
-              className="w-16 h-16 bg-white dark:bg-slate-800 border-2 border-indigo-100 dark:border-slate-700 hover:border-indigo-500 text-indigo-600 rounded-2xl shadow-xl flex items-center justify-center transition-all hover:scale-110 active:scale-95 group"              aria-label="Open Pro Editor"
-              title="Open Pro Editor"
-            >
-              <FileEditIcon className="w-7 h-7 group-hover:rotate-12 transition-transform" />
-            </button>
-            
-            {/* AI Command Center Trigger */}
-            <button 
+              type="button"
               onClick={() => setPromptCenterOpen(true)}
               className="w-16 h-16 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl shadow-2xl flex items-center justify-center transition-all hover:scale-110 active:scale-95 group relative"
               aria-label="Open AI Command Center"

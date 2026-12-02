@@ -41,9 +41,15 @@ class BlogGenerator(BaseRepository):
             sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
             google_search_tool = types.Tool(google_search=types.GoogleSearch())
 
+            prompt_contents = f"Topic: {topic}\nContext: {context_text}"
+            if industry:
+                prompt_contents += f"\nTarget Industry: {', '.join(industry)}"
+            if keywords:
+                prompt_contents += f"\nInstruction / Keywords: {keywords}"
+
             response = await generate_content_with_fallback(
                 model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                contents=f"Topic: {topic}\nContext: {context_text}",
+                contents=prompt_contents,
                 config=types.GenerateContentConfig(
                     system_instruction=sys_prompt, response_mime_type="application/json", tools=[google_search_tool]
                 ),

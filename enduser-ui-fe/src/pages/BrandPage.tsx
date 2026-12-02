@@ -4,13 +4,11 @@ import { PermissionGuard } from '../features/auth/components/PermissionGuard';
 import { useBrandLogic } from '../features/marketing/hooks/useBrandLogic';
 import { BrandDashboardView } from '../features/marketing/components/BrandDashboardView';
 import { BrandWorkbenchView } from '../features/marketing/components/BrandWorkbenchView';
-import { useNavigate } from 'react-router-dom';
 import { 
     PaletteIcon, LayoutIcon, RefreshCwIcon, SparklesIcon, XIcon
 } from '../components/Icons';
 
 const BrandPage: React.FC = () => {
-    const navigate = useNavigate();
     const {
         viewMode, setViewMode,
         posts, trendsData, loading,
@@ -20,7 +18,9 @@ const BrandPage: React.FC = () => {
         isSidebarOpen, setIsSidebarOpen,
         workbenchTitle, setWorkbenchTitle,
         workbenchContent, setWorkbenchContent,
-        handleSelectSource, handleMagicDraft, handleSaveWorkbench, handlePublishWorkbench,
+        previousContent, dmVariant, isGeneratingDm,
+        handleSelectSource, handleMagicDraft, handleRegenerateWithInstruction, handleGenerateDmVariant,
+        handleSaveWorkbench, handlePublishWorkbench,
         handleDeletePost, handleNewPost, updatePostStatus, handleSavePost, 
         handleGenerateImage, isGeneratingLogo,
         loadData
@@ -100,7 +100,6 @@ const BrandPage: React.FC = () => {
                             onEditSmart={handleEditSmart}
                             onUpdateStatus={updatePostStatus}
                             onDeletePost={handleDeletePost}
-                            onNavigateAdvanced={(id) => navigate(`/brand/editor/${id}`)}
                         />
                     ) : (
                         <BrandWorkbenchView 
@@ -116,8 +115,14 @@ const BrandPage: React.FC = () => {
                             setWorkbenchTitle={setWorkbenchTitle}
                             workbenchContent={workbenchContent}
                             setWorkbenchContent={setWorkbenchContent}
+                            previousContent={previousContent}
+                            dmVariant={dmVariant}
+                            isGeneratingDm={isGeneratingDm}
                             handleSelectSource={handleSelectSource}
                             handleMagicDraft={handleMagicDraft}
+                            handleRegenerateWithInstruction={handleRegenerateWithInstruction}
+                            handleGenerateDmVariant={handleGenerateDmVariant}
+                            handleNewPost={handleNewPost}
                             handleSaveWorkbench={handleSaveWorkbench}
                             handlePublishWorkbench={handlePublishWorkbench}
                             handleGenerateImage={handleGenerateImage}
