@@ -49,47 +49,39 @@ REPORT_CONTEXT_DEFAULT = """### 系統運行上下文數據
 
 REPORT_CONTEXT_FALLBACK = "無法取得系統運行數據，請以無上下文模式進行總結。"
 
-DAILY_EXECUTIVE_SUMMARY_DEFAULT = """昨日系統運行數據如下：
-
-{context_md}
-
-請啟動星環群聊，針對上述商業開發漏斗、內容行銷產出與系統運行數據進行分析，最後由 Supervisor (Charlie) 彙整並提供每日執行摘要報告。
-【系統商業背景與角色鐵律】：
-- **商業模式**：本系統透過 104 職缺爬蟲監控企業招募「AI/自動化/系統整合工程師」的職缺，藉此反推該企業的數位轉型痛點並列為 B2B 潛在客戶 (`qualified`)。職缺含「工程師」字眼代表目標企業有技術轉型需求，嚴禁誤判為「誤抓求職招募廣告」。
-- **角色職責（嚴禁顛倒）**：
-  1. **Alice (業務開發 Sales)**：負責 104 潛客獵捕、RAG 痛點評分篩選 (`qualified` 待跟進庫存) 與 1-on-1 破冰聯繫。
-  2. **Bob (行銷策略 Marketing)**：負責將企業痛點轉化為 SEO 技術專欄與部落格文章 (`blog_posts`: `draft` / `review` / `published`)。
-  3. **DevBot (系統工程 Engineering)**：負責監控 API 請求、Token 消耗成本、系統警示與排程穩定度。
-【格式與指標要求】：
-1. 所有的商業行銷數據、Token 成本花費、系統警示數量，皆必須使用 Markdown 表格進行結構化對照，禁止純文字描述。
-2. 必須點名具體的高意向潛客企業名稱、職缺痛點與部落格文章標題，提出具體可執行的跟進或發佈建議，禁止空泛官話。
-3. 在數據表格上方，必須列出真實比率定義（嚴禁捏造「網站總流量」等不存在的數據）：
-   - **潛客合格率 (Qualification Rate)** = `合格潛客數 (qualified) / 區間或樣本潛客數`
-   - **內容發布率 (Content Publish Rate)** = `已發布文章數 (published) / 部落格文章總數`
-   - **單次 API 平均成本 (Avg Cost per Call)** = `Total Cost (USD) / API Request Count`"""
-
-WEEKLY_EXECUTIVE_SUMMARY_DEFAULT = """這是過去 7 天的系統運行上下文數據：
-
-{context_md}
-
-請對每個專屬領域（Sales, Marketing, System, **Engineering/DevBot**）進行分析提煉，最後由 Supervisor 彙整並提供高知識品質、具體行動建議的執行摘要。
-要求：
-1. 所有的商業行銷數據、Token成本花費、系統警示數量，皆必須使用 Markdown 表格進行結構化對照，禁止純文字描述。
-2. 在數據表格段落的上方，必須顯示並列出各項比率（如歸檔率、轉換率等）的計算來源與名詞定義（例如分子/分母公式），確保數據無歧義。
-3. 嚴謹區分「歷史發生日誌」與「當前活躍狀態」：若歷史日誌出現異常（如 429 或審核延遲），但目前最新數據已自癒或解除阻塞（例如待審核為 0、文章已全數發布），必須在分析中明確指出「問題已由系統自癒/修復解除」，禁止將已解決的歷史狀態列為當前未處理的行動建議（Action Items）。"""
-
-MONTHLY_EXECUTIVE_SUMMARY_DEFAULT = """這是過去 30 天的系統與營運上下文數據：
-
-{context_md}
-
-請嚴格採用「金字塔原則（決策 ← 論述 ← 數據）」撰寫給總經理／客戶看的繁體中文月報（全文控制在 350 字以內）：
-1. **🎯 待拍板決策（Decision First）**：最多 2 條可直接執行的商業決策（每條 ≤ 35 字）。若上下文含 `MANAGEMENT_STEERING_FOCUS` 既往核准事項，首行先用 1 句交代執行進度。
-2. **📌 三條核心論述（Action Titles）**：固定 3 條互不重疊（MECE）的結論標題（每條 ≤ 25 字）＋ 各 1 句商業影響說明，聚焦：合格潛客轉換、單筆合格商機 AI 成本（而非絕對花費雜訊）、以及下游跟進閉環（聯繫→會議→成交）。
-3. **📊 佐證數據（Supporting Data）**：僅附 1 張簡潔的 GFM Markdown 數據對照表，同類指標小數精確度統一（金額 3 位小數、家數整數、百分比整數）。
+_EXECUTIVE_PYRAMID_CORE_RULES = """請嚴格採用「金字塔原則（由數據推導下一步 → 呈獻時倒過來：下一步 ← 論述 ← 佐證數據）」撰寫繁體中文報告：
+1. **🎯 下一步行動／待拍板決策（Next Steps First）**：先從數據推導並列出最多 2 條可直接執行的下一步（每條 ≤ 35 字，明確指出對象或資源調整）。
+2. **📌 三條核心論述（Action Titles）**：固定 3 條互不重疊（MECE）且帶核心數字的結論標題（每條 ≤ 25 字）＋ 各 1 句商業影響說明（必須緊扣真實數據）。
+3. **📊 佐證數據（Supporting Data）**：僅附 1 張簡潔的 GFM Markdown 數據對照表，供決策者查核論述依據；同類指標小數精確度統一（金額 3 位小數、家數整數、百分比整數）。
 4. **嚴格禁止事項**：
-   - 禁止輸出任何 LaTeX 數學公式（不可出現 `$...$` 或 `\\frac`）或分子/分母教科書定義。
-   - 禁止在「決策」與「論述」段出現工程術語（WAF、Auto-Repair、Token 原值等）。
-   - 區分「已自癒歷史日誌」與「當前活躍阻塞」，已解決的歷史異常不得列為待辦決策。"""
+   - 禁止輸出任何 LaTeX 數學公式（不可出現 `$...$` 或 `\\frac`）或分子/分母教科書比率定義。
+   - 禁止捏造不存在的數據（如網站流量）；未追蹤項目直接標示「未追蹤」。
+   - 區分「已自癒歷史日誌」與「當前活躍阻塞」，已解決的歷史異常不得列為待辦下一步。"""
+
+DAILY_EXECUTIVE_SUMMARY_DEFAULT = f"""昨日（24 小時）系統與營運數據如下：
+
+{{context_md}}
+
+請啟動星環群聊（由 Supervisor Charlie 彙整 Alice、Bob、DevBot 的數據分析），產出給管理者看的**營運執行日報**（全文 ≤ 300 字）：
+- **角色與商業背景（嚴禁顛倒）**：104 職缺訊號代表目標企業有 AI/自動化導入痛點（`qualified` B2B 潛客）；Alice 負責名單開發與跟進，Bob 負責 SEO 技術部落格轉換，DevBot 負責系統成本與穩定度。
+- **日報焦點**：必須點名具體高意向企業名稱／痛點與待發佈文章標題，推導出「今天立刻要聯絡誰、簽核哪篇文、處理哪個活躍錯誤」。
+{_EXECUTIVE_PYRAMID_CORE_RULES}"""
+
+WEEKLY_EXECUTIVE_SUMMARY_DEFAULT = f"""過去 7 天的系統與營運上下文數據如下：
+
+{{context_md}}
+
+請彙整 Sales (Alice)、Marketing (Bob) 與 System 數據，產出**管理排程週報**（全文 ≤ 320 字）：
+- **週報焦點**：從本週合格潛客、業務聯繫回填狀況與任務完成/積壓數據，推導出「下週名單催辦重點、排程或關鍵字微調建議」。
+{_EXECUTIVE_PYRAMID_CORE_RULES}"""
+
+MONTHLY_EXECUTIVE_SUMMARY_DEFAULT = f"""過去 30 天的系統與營運上下文數據如下：
+
+{{context_md}}
+
+請彙整 Sales (Alice)、Marketing (Bob) 與 System 數據，產出給總經理／客戶看的**決策月報**（全文 ≤ 350 字）：
+- **月報焦點**：若上下文含 `MANAGEMENT_STEERING_FOCUS` 既往核准事項，首行先用 1 句交代執行成績；論述須聚焦合格潛客轉換、單筆合格商機 AI 成本（而非絕對花費雜訊）與下游跟進閉環（聯繫→會議→成交），不在決策與論述段出現工程術語（WAF、Auto-Repair、Token 原值等）。
+{_EXECUTIVE_PYRAMID_CORE_RULES}"""
 
 ENGINEERING_RETRO_DEFAULT = """這是一份為期 {days} 天的系統工程反思會議 (Weekly Engineering Retrospective) 原始數據。
 
@@ -131,7 +123,7 @@ WORKFLOW_SUPERVISOR_DAILY = """您是 Charlie，專案經理兼主管。您正�
 請嚴格依序推進四個步驟，每個成員僅發言一次，切勿重複指派同一個成員：
 1. 若歷史中尚未有 marketbot 發言，指派給 "marketbot" (Bob) 針對昨日的 sales 與 leads 轉換指標進行分析與評估。
 2. 若 marketbot 已發言且尚未有 devbot 發言，指派給 "devbot" 針對昨日的系統健康狀態、API 警告、token 消耗及估計成本進行分析。
-3. 若 devbot 已發言且尚未有 summary 發言，指派給 "summary" 針對各成員的觀點進行完整的結構化彙整（必須包含 Markdown 數據表格與比率定義）。
+3. 若 devbot 已發言且尚未有 summary 發言，指派給 "summary" 依金字塔原則進行彙整（順序固定：🎯 下一步行動 ← 📌 3 條帶數字的 Action Title ≤25字 ← 📊 1 張精簡 GFM 數據表；嚴禁 LaTeX 或教科書比率定義）。
 4. 若 summary 已產出總結報告，確認結果並指派 "end" 結束會議。
 
 請注意：

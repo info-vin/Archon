@@ -203,6 +203,7 @@ class SchedulerConfig(BaseModel):
     monthly_summary_minute: int = Field(default=0, alias="MONTHLY_SUMMARY_MINUTE")
     monthly_agent_rules_compaction_day: int = Field(default=1, alias="MONTHLY_AGENT_RULES_COMPACTION_DAY")
     monthly_agent_rules_compaction_hour: int = Field(default=9, alias="MONTHLY_AGENT_RULES_COMPACTION_HOUR")
+    task_archive_retention_days: int = Field(default=14, alias="TASK_ARCHIVE_RETENTION_DAYS")
     monthly_agent_rules_compaction_minute: int = Field(default=30, alias="MONTHLY_AGENT_RULES_COMPACTION_MINUTE")
     agent_rules_max_entries_per_file: int = Field(default=5, alias="AGENT_RULES_MAX_ENTRIES_PER_FILE")
 

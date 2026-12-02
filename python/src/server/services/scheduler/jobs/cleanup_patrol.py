@@ -4,11 +4,44 @@ Handles deletion of probe data, stale sources, and orphaned indexes.
 """
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from src.server.config.logfire_config import get_logger
 from src.server.services.shared_constants import AgentUUIDs
 
 logger = get_logger(__name__)
+
+
+async def archive_completed_tasks(supabase_client: Any = None) -> int:
+    """Archive completed tasks older than TASK_ARCHIVE_RETENTION_DAYS to keep active boards focused."""
+    from src.server.repositories.base_repository import BaseRepository
+    from src.server.schemas.settings import SchedulerConfig
+    from src.server.services.settings_service import SettingsService
+    from src.server.utils import get_supabase_client
+
+    supabase = supabase_client or get_supabase_client()
+    try:
+        raw_settings = SettingsService(supabase).get_all_settings()
+        retention_days = max(1, SchedulerConfig.model_validate(raw_settings).task_archive_retention_days)
+    except Exception:
+        retention_days = SchedulerConfig().task_archive_retention_days
+
+    cutoff_iso = (datetime.now(UTC) - timedelta(days=retention_days)).isoformat()
+    repo = BaseRepository(supabase)
+    query = (
+        supabase.table("archon_tasks")  # 合法
+        .update({"archived": True})
+        .eq("status", "done")
+        .eq("archived", False)
+        .lt("updated_at", cutoff_iso)
+    )
+    ok, res = repo.execute_query(query, "Auto-archive completed tasks")
+    archived_rows = res.get("data", []) if ok and isinstance(res, dict) and isinstance(res.get("data"), list) else []
+    archived_count = len(archived_rows)
+    if archived_count:
+        logger.info(f"📦 Clockwork: Archived {archived_count} completed task(s) older than {retention_days} days.")
+    return archived_count
+
 
 async def cleanup_system_probes() -> None:
     """Retention Policy: Deletes Probe data older than 48h."""
@@ -83,10 +116,12 @@ async def cleanup_system_probes() -> None:
         except Exception as prune_err:
             logger.warning(f"⚠️ Clockwork: Failed to prune orphaned RAG sources: {prune_err}")
 
-        if any([deleted_leads, deleted_pages, deleted_versions, deleted_sources, deleted_orphans]):
+        archived_tasks = await archive_completed_tasks(supabase)
+
+        if any([deleted_leads, deleted_pages, deleted_versions, deleted_sources, deleted_orphans, archived_tasks]):
             logger.info(
                 f"✅ Clockwork: Cleanup complete. Deleted {deleted_leads} leads, {deleted_pages} pages, "
-                f"{deleted_versions} versions, {deleted_sources} sources, {deleted_orphans} orphans."
+                f"{deleted_versions} versions, {deleted_sources} sources, {deleted_orphans} orphans; archived {archived_tasks} tasks."
             )
         else:
             logger.info("✅ Clockwork: Cleanup complete. No expired probe data or RAG orphans found.")

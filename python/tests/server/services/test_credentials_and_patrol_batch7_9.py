@@ -70,6 +70,10 @@ class TestCredentialManager:
 class TestCleanupPatrol:
     async def test_cleanup_system_probes_deletes_and_prunes_orphans(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("src.server.utils.get_supabase_client", lambda: MagicMock())
+        settings_inst = MagicMock()
+        settings_inst.get_all_settings.return_value = {"TASK_ARCHIVE_RETENTION_DAYS": "14"}
+        monkeypatch.setattr("src.server.services.settings_service.SettingsService", lambda _sb=None: settings_inst)
+
         with patch(
             "src.server.repositories.base_repository.BaseRepository.execute_query",
             side_effect=[
@@ -82,10 +86,26 @@ class TestCleanupPatrol:
                 (True, {"data": []}),
                 (True, {"data": []}),
                 (True, {"data": []}),
+                (True, {"data": [{"id": "t-arch-1"}]}),
             ],
         ) as exec_mock:
             await cleanup_patrol.cleanup_system_probes()
-        assert exec_mock.call_count == 9
+        assert exec_mock.call_count == 10
+
+    async def test_archive_completed_tasks_uses_ssot_retention(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        sb = MagicMock()
+        settings_inst = MagicMock()
+        settings_inst.get_all_settings.return_value = {"TASK_ARCHIVE_RETENTION_DAYS": "7"}
+        monkeypatch.setattr("src.server.services.settings_service.SettingsService", lambda _sb=None: settings_inst)
+
+        with patch(
+            "src.server.repositories.base_repository.BaseRepository.execute_query",
+            return_value=(True, {"data": [{"id": "t1"}, {"id": "t2"}]}),
+        ):
+            archived = await cleanup_patrol.archive_completed_tasks(supabase_client=sb)
+        assert archived == 2
+        lt_call = sb.table.return_value.update.return_value.eq.return_value.eq.return_value.lt.call_args
+        assert lt_call.args[0] == "updated_at"
 
 
 class TestTaskDispatcher:
