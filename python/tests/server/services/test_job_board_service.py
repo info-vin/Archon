@@ -376,11 +376,27 @@ def test_classify_dual_track_rules():
         "A",
     ) == "alice"
 
-    # New Taipei -> excluded from David, kept for Alice dual-Taipei consulting
+    # New Taipei (non-Xizhi) -> eligible for both David and Alice; Xizhi -> excluded from David
     assert classify_dual_track(
         JobData(title="數位轉型顧問", company="Banqiao Mfg", location="新北市板橋區", salary="待遇面議"),
         "A",
+    ) == "both"
+    assert classify_dual_track(
+        JobData(title="AI 應用工程師", company="Xizhi Mfg", location="新北市汐止區", salary="待遇面議"),
+        "A",
     ) == "alice"
+
+    # Category C (tech/product firm ineligible for Alice B2B) -> routed to David unless SI/agency
+    assert classify_dual_track(
+        JobData(title="資深 AI 工程師", company="Tech Product Co", location="新北市新莊區", salary="待遇面議"),
+        "C",
+        judge_reason="自有產品團隊，不需外部顧問",
+    ) == "david"
+    assert classify_dual_track(
+        JobData(title="AI 工程師", company="SI Outsourcing", location="台北市大安區", salary="待遇面議"),
+        "C",
+        judge_reason="排除 SI 系統整合商",
+    ) == "rejected"
 
     # Outer county (non-remote) -> rejected for both David and Alice
     assert classify_dual_track(

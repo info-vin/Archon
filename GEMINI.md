@@ -115,6 +115,12 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
+### 2026-12-03：David 求職雙北放寬（排汐止／內湖）與 Alice C 類解耦
+1.  **雙北求職地區與 C 類解耦（SSOT / DRY）**：
+    *   於 `settings.py`（`CrawlerJobConfig`）更新 `DAVID_ALLOWED_REGIONS="台北市,臺北市,新北市"`、`DAVID_EXCLUDED_REGIONS="內湖,汐止"`，並新增 `DAVID_EXCLUDE_REASON_KEYWORDS="SI,系統整合,派遣,獵頭"` SSOT；同步產出 `migration/20261203_update_david_dual_taipei_regions.sql`。
+    *   調整 `job_board_service.py` 與 `lead_evaluator.py`（`classify_dual_track`）：僅於 `category == "X"` 時直接捨棄，非 SI/派遣/獵頭之 `C` 類產品／軟體廠商不再被 Alice ICP 一刀切殺掉，而是放行進入 `track = "david"`；`alice`／`both` 仍嚴格維持 `A/B` 類與雙北非外縣市條件。
+    *   補齊 `test_job_board_service.py` 回歸測試，`ruff`、`mypy`（309 檔 0 錯誤）、`pytest`（36 passed, 0 skipped）與 `phase_audit.py --offline`（0 monoliths）全數通過。
+
 ### 2026-12-03：Phase 5.31 Alice/Bob 圖卡與 PDF 雙出簡報（方案 C 鬆耦合）＋ 邊界收斂
 1.  **共用渲染核心與 Theme SSOT（蘋黑體 `PingFang TC`）**：
     *   新增 `briefing_renderer.py`（226 行）與 `briefing_payloads.py`（126 行），於 `settings.py`（`NotificationConfig`）新增 `briefing_font_family`、`briefing_viewport_width/height`、`briefing_device_scale` SSOT；以單一 Playwright 無頭瀏覽器管線透過 `BriefingTheme`（`swiss` 瑞士極簡白底／`editorial` 雜誌社論）同步產出 `@2x` PNG 預覽與向量 PDF，零新增 Docker/pip 依賴（複用 `Dockerfile.server` 既有 Chromium 與 `fonts-noto-cjk`）。

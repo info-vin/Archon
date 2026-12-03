@@ -80,7 +80,12 @@ def _is_region_eligible(
     return True
 
 
-def classify_dual_track(job: JobData, category: str, config: CrawlerJobConfig | None = None) -> str:
+def classify_dual_track(
+    job: JobData,
+    category: str,
+    config: CrawlerJobConfig | None = None,
+    judge_reason: str = "",
+) -> str:
     """Classify a 104 job into dual-track targets using CrawlerJobConfig SSOT settings."""
     cfg = config or CrawlerJobConfig()
     exclude_titles = _split_csv_lower(cfg.dual_track_exclude_title_keywords)
@@ -90,6 +95,7 @@ def classify_dual_track(job: JobData, category: str, config: CrawlerJobConfig | 
     david_excluded = _split_csv_exact(cfg.david_excluded_regions)
     alice_allowed = _split_csv_exact(cfg.alice_allowed_regions)
     alice_excluded = _split_csv_exact(cfg.alice_excluded_regions)
+    reason_excluded_kws = _split_csv_lower(cfg.david_exclude_reason_keywords)
 
     title_lower = (job.title or "").lower()
     salary_text = job.salary or ""
@@ -103,10 +109,13 @@ def classify_dual_track(job: JobData, category: str, config: CrawlerJobConfig | 
     alice_eligible = (category in ("A", "B")) and _is_region_eligible(
         location_text, is_remote, alice_allowed, alice_excluded
     )
+    is_c_excluded_for_david = category == "C" and any(
+        kw in (judge_reason or "").lower() for kw in reason_excluded_kws
+    )
 
     if david_eligible and alice_eligible:
         return LeadTrackEnum.BOTH.value
-    if david_eligible and category != "X":
+    if david_eligible and category != "X" and not is_c_excluded_for_david:
         return LeadTrackEnum.DAVID.value
     if alice_eligible:
         return LeadTrackEnum.ALICE.value

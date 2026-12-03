@@ -240,7 +240,7 @@ class JobBoardService(BaseRepository):
 
                 # Layer 2: Structured LLM Classification A/B/C/X + G4 rejection reason
                 judge_result = await self.evaluator.evaluate_lead_structured(job)
-                if not judge_result.is_qualified:
+                if judge_result.category == "X":
                     rejected_logs.append({
                         "source": "job_board_service_triage",
                         "level": "INFO",
@@ -260,7 +260,12 @@ class JobBoardService(BaseRepository):
                     return None
 
                 # Dual-track classification (David job search vs Alice B2B consulting)
-                track = classify_dual_track(job, judge_result.category, config=config)
+                track = classify_dual_track(
+                    job,
+                    judge_result.category,
+                    config=config,
+                    judge_reason=judge_result.reason,
+                )
                 if track == LeadTrackEnum.REJECTED.value:
                     rejected_logs.append({
                         "source": "job_board_service_triage",
@@ -275,7 +280,7 @@ class JobBoardService(BaseRepository):
                             "location": job.location,
                             "salary": job.salary,
                             "category": judge_result.category,
-                            "reason": "Excluded by dual-track filter (intern/hourly or ineligible)",
+                            "reason": judge_result.reason or "Excluded by dual-track filter (intern/hourly or ineligible)",
                         },
                     })
                     return None
