@@ -127,6 +127,35 @@ async def handle_inbound_message(
     }
 
 
+def _format_completion_body(raw_content: str) -> str:
+    """Unwrap structured JSON agent output (e.g. deep research) into readable Markdown for Telegram HTML."""
+    import json
+
+    text = (raw_content or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip().startswith("```"):
+            text = "\n".join(lines[1:-1]).strip()
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            data = json.loads(text)
+            if isinstance(data, dict) and ("content" in data or "title" in data):
+                parts: list[str] = []
+                if data.get("title"):
+                    parts.append(f"### {str(data['title']).strip()}")
+                if data.get("excerpt"):
+                    parts.append(f"> {str(data['excerpt']).strip()}")
+                if data.get("content"):
+                    parts.append(str(data["content"]).strip())
+                refs = data.get("used_references")
+                if isinstance(refs, list) and refs:
+                    parts.append("參考來源：" + "、".join(str(r).strip() for r in refs[:5] if str(r).strip()))
+                return "\n\n".join(parts)
+        except (ValueError, TypeError):
+            pass
+    return raw_content
+
+
 async def send_task_completion_notification(
     task_id: str,
     task_title: str,
@@ -139,12 +168,25 @@ async def send_task_completion_notification(
     """Push completion/failure summary back to Telegram for `[Telegram]` tasks."""
     if not task_title.startswith(TELEGRAM_TASK_PREFIX) or not config.telegram_chat_id:
         return False
+    from .telegram_formatting import markdown_report_to_telegram_html
+    from .telegram_service import telegram_service
+
     icon = "✅" if success else "❌"
     status_label = "已完成" if success else "執行失敗"
     clean_title = task_title.replace(TELEGRAM_TASK_PREFIX, "", 1).strip()
-    text = f"{icon} 工單 `{task_id[:8]}` {status_label}\n主題：{clean_title[:100]}\n\n{content[:1200]}"
-    res = await post_api_fn("sendMessage", {"chat_id": str(config.telegram_chat_id), "text": text}, config)
-    return bool(res.get("ok"))
+    formatted_body = _format_completion_body(content)
+    markdown_msg = f"{icon} **工單 `{task_id[:8]}` {status_label}**\n主題：{clean_title[:100]}\n\n{formatted_body}"
+    html_chunks = telegram_service.split_message_chunks(markdown_report_to_telegram_html(markdown_msg))
+    overall_ok = True
+    for chunk in html_chunks:
+        res = await post_api_fn(
+            "sendMessage",
+            {"chat_id": str(config.telegram_chat_id), "text": chunk, "parse_mode": "HTML", "disable_web_page_preview": True},
+            config,
+        )
+        if not res.get("ok"):
+            overall_ok = False
+    return overall_ok
 
 
 async def poll_missed_updates_flow(

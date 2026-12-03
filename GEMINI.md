@@ -115,6 +115,17 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
+### 2026-12-03：Phase 5.33 Bob PAS 行銷重寫、根除 `Test Corp`、教育 X 類封存與背調 JSON 轉 HTML
+1.  **PAS 行銷 Prompt 重寫 ＋ 根除 `Test Corp` ＋ 教育 X 類**：
+    *   於 `prompts/__init__.py` 刪除 `Test Corp` 殘留範例，將 `BLOG_DRAFT_SYSTEM_PROMPT`（`BLOG_DRAFT`）與 `LEADS_PATROL_PROMPT` 升級為 **PAS（Problem → Agitation → Solution + CTA）** 架構（禁止空泛口號與編造數據），並將教育／補教／學校納入 `ALICE_LEAD_ICP_CRITERIA["X"]`。
+    *   於 `settings.py`（`NotificationConfig.blog_forbidden_terms`）補入 `Test Corp`。
+2.  **圖卡指標去蕪存菁 ＋ 深度背調可讀性修復**：
+    *   `briefing_payloads.py` 移除雜誌圖卡右側無意義字數（`1082`）與自評分數，改為「拆解企業與來源數（`N 家`）」與「核心痛點與解法（`N 項`）」。
+    *   `telegram_command_handlers.py`（`send_task_completion_notification`）新增 `_format_completion_body()` 解開 Agent JSON 輸出並複用 `markdown_report_to_telegram_html` + `split_message_chunks` 送出乾淨 Telegram HTML。
+3.  **雲端 SQL 同步與全門禁公證**：
+    *   雲端已執行 `migration/20261203_phase_5_33_pas_prompts_and_archive_cleanup.sql`（`BLOG_DRAFT`、`ALICE_LEAD_JUDGE`、`LEADS_PATROL_PROMPT`、`BLOG_FORBIDDEN_TERMS` 已生效，台萬／騏宏等歷史外縣市與教育業已封存，雲端 `qualified` 潛客收斂至 24 家）。
+    *   `ruff`、`mypy`（311 檔 0 錯誤）、`pytest`（6 支套件 `56 passed, 0 skipped`）與 `phase_audit.py --offline`（0 monoliths、重複密度 `3.51%`）全數通過。
+
 ### 2026-12-03：Phase 5.32 ROI 活化（Alice 案例庫／手動深度背調／Auto-Repair 止血）＋ 核心服務安全減重
 1.  **Wave 1（`Auto-Repair` SSOT 止血 ＋ 3 支主檔減重）**：
     *   於 `settings.py`（`SchedulerConfig`）新增 `auto_repair_dispatch_enabled`（預設 `False`，alias `AUTO_REPAIR_DISPATCH_ENABLED`），於 `patrol.py` 預設僅告警不自動派單進 `agentic_workflow`。

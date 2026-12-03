@@ -101,14 +101,14 @@ def build_editorial_deck_payload(
     pts = [str(p).strip() for p in (key_points or []) if str(p).strip()][:3]
     pull_quote = pts[0] if pts else (excerpt.strip()[:100] or "企業轉型真正的關鍵，在於建立可追溯、可稽核的自動化決策閉環。")
     paragraphs = pts[1:3] if len(pts) > 1 else [excerpt.strip()[:180] or "本篇研報彙整近期 B2B 招募與產業數位轉型訊號，拆解實際落地切入點。"]
+    refs_list = [str(ref).strip()[:80] for ref in (used_references or []) if str(ref).strip()]
     metrics: list[BriefingColumn] = [
-        {"index_label": "SCORE", "title": "AI 內容品質評分", "body": "", "metric_value": f"{ai_score}分" if ai_score is not None else "待評"},
-        {"index_label": "LENGTH", "title": "完整研報字數規模", "body": "", "metric_value": f"{word_count}" if word_count else "-"},
+        {"index_label": "COMPANIES", "title": "拆解企業與來源數", "body": "", "metric_value": f"{len(refs_list)} 家" if refs_list else "-"},
+        {"index_label": "INSIGHTS", "title": "核心痛點與解法", "body": "", "metric_value": f"{len(pts)} 項" if pts else "-"},
     ]
     sources: list[BriefingSourceItem] = [
-        {"label": f"[{idx + 1}]", "text": str(ref).strip()[:80]}
-        for idx, ref in enumerate((used_references or [])[:3])
-        if str(ref).strip()
+        {"label": f"[{idx + 1}]", "text": ref_text}
+        for idx, ref_text in enumerate(refs_list[:3])
     ] or [{"label": "[1]", "text": "Archon 雙北 B2B 市場情報與公開職缺趨勢彙整"}]
     return {
         "masthead_left": "ARCHON INSIGHTS · MARKET EDITORIAL",

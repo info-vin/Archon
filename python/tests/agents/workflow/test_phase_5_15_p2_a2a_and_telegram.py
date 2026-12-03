@@ -330,6 +330,13 @@ async def test_telegram_gateway_proxy_routing_and_completion_notify() -> None:
     assert captured[2][1]["method"] == "getUpdates"
     assert captured[3][1]["method"] == "sendMessage"
 
+    from src.server.services.system.telegram_command_handlers import _format_completion_body
+
+    unwrapped = _format_completion_body('{"title": "背調結論", "excerpt": "摘要", "content": "### 痛點\\n詳細分析", "used_references": ["歐普特光電"]}')
+    assert "### 背調結論" in unwrapped
+    assert "詳細分析" in unwrapped
+    assert "{" not in unwrapped
+
 
 @pytest.mark.asyncio
 async def test_workflow_route_wires_production_checkpoint_manager() -> None:

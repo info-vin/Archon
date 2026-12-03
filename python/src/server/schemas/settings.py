@@ -111,7 +111,7 @@ class NotificationConfig(BaseModel):
     telegram_preview_max_chars: int = Field(default=800, alias="TELEGRAM_PREVIEW_MAX_CHARS")
     telegram_reply_max_chars: int = Field(default=3100, alias="TELEGRAM_REPLY_MAX_CHARS")
     blog_forbidden_terms: str = Field(
-        default="Decisions API,A類,B類,C類,信心,求職,應徵,面試,履歷",
+        default="Decisions API,A類,B類,C類,信心,求職,應徵,面試,履歷,Test Corp",
         alias="BLOG_FORBIDDEN_TERMS",
     )
     telegraph_api_url: str = Field(default="https://api.telegra.ph", alias="TELEGRAPH_API_URL")

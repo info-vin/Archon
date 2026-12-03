@@ -52,7 +52,7 @@ def test_render_briefing_html_uses_pingfang_and_escapes_xss() -> None:
     assert "PingFang TC" in editorial_html
     assert "Songti" not in editorial_html
     assert "#FAF8F5" in editorial_html
-    assert "92分" in editorial_html
+    assert "1 家" in editorial_html
 
 
 def test_fetch_latest_published_blog_ref_is_non_blocking() -> None:
@@ -97,7 +97,7 @@ async def test_telegram_service_send_document_uses_pdf_endpoint() -> None:
 
 def test_payload_builders_do_not_fabricate_default_metrics() -> None:
     ed = build_editorial_deck_payload(title="無評分測試")
-    assert ed["metrics"][0]["metric_value"] == "待評"
+    assert ed["metrics"][0]["metric_value"] == "-"
     assert ed["metrics"][1]["metric_value"] == "-"
 
     sw = build_swiss_deck_payload(company="測試公司", job_title="工程師")
