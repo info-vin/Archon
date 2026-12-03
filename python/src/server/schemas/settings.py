@@ -255,6 +255,7 @@ class SchedulerConfig(BaseModel):
     maintenance_audit_hour: int = Field(default=14, alias="MAINTENANCE_AUDIT_HOUR")
     maintenance_audit_minute: int = Field(default=0, alias="MAINTENANCE_AUDIT_MINUTE")
     maintenance_audit_days: str = Field(default="sat,sun", alias="MAINTENANCE_AUDIT_DAYS")
+    auto_repair_dispatch_enabled: bool = Field(default=False, alias="AUTO_REPAIR_DISPATCH_ENABLED")
 
 
 

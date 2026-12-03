@@ -31,6 +31,36 @@ def build_linkedin_xray_url(company: str, roles: str | None = None) -> str:
     return f"https://www.google.com/search?q={quote_plus(query)}"
 
 
+async def _fetch_rag_case_evidence(
+    company: str,
+    job_title: str,
+    industry: str | None = None,
+    identified_need: str | None = None,
+) -> str:
+    """Reuse RAGService to pull relevant case studies / service evidence from knowledge/."""
+    try:
+        from ...schemas.settings import NotificationConfig
+        from ..search.rag_service import RAGService
+
+        query = " ".join(part for part in (industry or "", job_title, identified_need or "", company) if part).strip()
+        if not query:
+            return ""
+        success, rag_res = await RAGService().perform_rag_query(query=query[:400], match_count=2)
+        if not success or not isinstance(rag_res, dict):
+            return ""
+        snippet_limit = NotificationConfig().telegram_snippet_length
+        results = rag_res.get("results") or []
+        snippets = [
+            f"- {str(item.get('title') or item.get('source_id') or 'Case')}: {str(item.get('content') or '')[:snippet_limit].strip()}"
+            for item in results[:2]
+            if isinstance(item, dict) and item.get("content")
+        ]
+        return "\n".join(snippets)
+    except Exception as e:
+        logger.debug(f"SalesPitchGenerator: Optional RAG case lookup skipped: {e}")
+        return ""
+
+
 class SalesPitchGenerator:
     """Handles dual-track sales pitch & executive job outreach generation workflows."""
 
@@ -71,6 +101,14 @@ class SalesPitchGenerator:
                     val = context.get(key)
                     if val:
                         content_lines.append(f"{label}: {val}")
+            evidence = await _fetch_rag_case_evidence(
+                company,
+                job_title,
+                context.get("industry") if context else None,
+                context.get("identified_need") if context else None,
+            )
+            if evidence:
+                content_lines.append(f"Relevant Case Studies / Knowledge Evidence:\n{evidence}")
             user_contents = "\n".join(content_lines)
 
             response = await generate_content_with_fallback(

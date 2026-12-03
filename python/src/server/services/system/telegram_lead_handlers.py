@@ -24,6 +24,7 @@ logger = get_logger(__name__)
 class TelegramLeadAction(StrEnum):
     DAVID_PITCH = "ld_d"
     ALICE_PITCH = "ld_a"
+    DEEP_RESEARCH = "ld_r"
     MARK_CONTACTED = "ld_s"
     SKIP_ARCHIVE = "ld_x"
 
@@ -90,6 +91,8 @@ def build_lead_card_payload(lead: dict[str, Any], chat_id: str) -> dict[str, Any
         row_generate.append({"text": "💼 Alice 顧問結論", "callback_data": f"{TelegramLeadAction.ALICE_PITCH.value}:{lead_id}"})
     if not row_generate:
         row_generate.append({"text": "💼 Alice 顧問結論", "callback_data": f"{TelegramLeadAction.ALICE_PITCH.value}:{lead_id}"})
+    research_label = "📄 David 求職亮點" if track == LeadTrackEnum.DAVID.value else "🕵️ 深度背調"
+    row_generate.append({"text": research_label, "callback_data": f"{TelegramLeadAction.DEEP_RESEARCH.value}:{lead_id}"})
 
     return {
         "chat_id": str(chat_id),
@@ -144,6 +147,39 @@ async def _render_lead_swiss_assets(
     return await render_briefing_assets(deck, BriefingTheme.SWISS, config=config)
 
 
+async def _handle_deep_research_action(
+    *,
+    lead: dict[str, Any],
+    lead_id: str,
+    company: str,
+    job_title: str,
+    chat_id: str | int,
+    callback_id: str,
+    config: NotificationConfig,
+    post_api_fn: Callable[[str, dict[str, Any], NotificationConfig], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Dispatch an on-demand deep-research or David resume-highlight task via WorkflowEngine."""
+    from src.server.services.scheduler.utils import normalize_agent_identity
+    from src.server.services.shared_constants import AgentUUIDs
+
+    from .telegram_command_handlers import create_inbound_task, dispatch_inbound_task
+
+    lead_track = str(lead.get("track") or LeadTrackEnum.ALICE.value).lower()
+    if lead_track == LeadTrackEnum.DAVID.value:
+        instruction = f"針對「{company} - {job_title}」產出 David 求職履歷亮點、技術對齊點與面試切入策略（參考位置：{lead.get('location') or '雙北'}）。"
+        target_uuid = AgentUUIDs.SUPERVISOR
+    else:
+        instruction = f"針對「{company}（{lead.get('industry') or '企業'}）- {job_title}」執行深度公司背調與 B2B 顧問切入點分析。"
+        target_uuid = AgentUUIDs.MARKET_BOT
+    assignee_id, assignee_name = normalize_agent_identity(target_uuid)
+
+    task_id = await create_inbound_task(instruction, assignee_id, assignee_name)
+    dispatch_inbound_task(task_id, assignee_id)
+    reply = f"🕵️ 已啟動深度分析工單 `{task_id[:8]}`（{assignee_name}）：{company}｜完成後將自動回傳 Telegram。"
+    await reply_callback_and_message(post_api_fn, config, chat_id, callback_id, "已啟動深度分析", reply)
+    return {"status": "processed", "action": TelegramLeadAction.DEEP_RESEARCH.value, "lead_id": lead_id, "task_id": task_id}
+
+
 async def handle_lead_callback_query(
     action_raw: str,
     lead_id: str,
@@ -165,6 +201,18 @@ async def handle_lead_callback_query(
 
     company = str(lead.get("company_name") or "目標公司")
     job_title = str(lead.get("job_title") or "職缺")
+
+    if action == TelegramLeadAction.DEEP_RESEARCH:
+        return await _handle_deep_research_action(
+            lead=lead,
+            lead_id=lead_id,
+            company=company,
+            job_title=job_title,
+            chat_id=chat_id,
+            callback_id=callback_id,
+            config=config,
+            post_api_fn=post_api_fn,
+        )
 
     if action in (TelegramLeadAction.DAVID_PITCH, TelegramLeadAction.ALICE_PITCH):
         if not lead.get("company_website") or not lead.get("industry"):

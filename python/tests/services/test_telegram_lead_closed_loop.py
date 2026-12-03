@@ -110,7 +110,7 @@ def test_build_lead_card_payload_tracks_and_64byte_limit() -> None:
         "10001",
     )
     alice_row0 = [btn["callback_data"] for btn in alice_payload["reply_markup"]["inline_keyboard"][0]]
-    assert alice_row0 == [f"ld_a:{lead_id}"]
+    assert alice_row0 == [f"ld_a:{lead_id}", f"ld_r:{lead_id}"]
     assert "產業：生技醫療 | 規模：80人" in alice_payload["text"]
     alice_urls = [btn["url"] for btn in alice_payload["reply_markup"]["inline_keyboard"][1]]
     assert "https://example.com" in alice_urls
@@ -282,4 +282,69 @@ def test_prompt_service_refreshes_stale_cache_after_ttl() -> None:
 
     assert svc.get_prompt("SALES_PITCH") == "NEW DB PROMPT"
     PromptService._reset_for_testing()
+
+
+@pytest.mark.asyncio
+async def test_sales_pitch_injects_rag_case_evidence() -> None:
+    captured_contents: list[str] = []
+
+    async def _fake_generate(*, contents: str, **_: object) -> MagicMock:
+        captured_contents.append(contents)
+        return MagicMock(text="顧問提案內容", usage_metadata=None)
+
+    with (
+        patch("src.server.services.marketing.sales_pitch.get_gemini_api_keys", new=AsyncMock(return_value=["k1"])),
+        patch("src.server.services.credential_service.credential_service.get_credentials_by_category", new=AsyncMock(return_value={})),
+        patch("src.server.services.marketing.sales_pitch.prompt_service.get_prompt", return_value="sys"),
+        patch(
+            "src.server.services.search.rag_service.RAGService.perform_rag_query",
+            new=AsyncMock(return_value=(True, {"results": [{"title": "製造業 AI 案例", "content": "導入自動化稽核省下 40% 人力"}]})),
+        ),
+        patch("src.server.services.marketing.sales_pitch.generate_content_with_fallback", side_effect=_fake_generate),
+    ):
+        res = await SalesPitchGenerator(MagicMock()).generate_pitch(
+            company="台萬工業",
+            job_title="AI 整合專員",
+            track="alice",
+            context={"industry": "製造業", "identified_need": "ERP 串接"},
+        )
+
+    assert res["content"] == "顧問提案內容"
+    assert len(captured_contents) == 1
+    assert "製造業 AI 案例" in captured_contents[0]
+
+
+@pytest.mark.asyncio
+async def test_lead_callback_deep_research_dispatches_manual_task() -> None:
+    lead_id = "12345678-1234-1234-1234-123456789012"
+    gateway = TelegramBotGateway()
+    cfg = _tg_config()
+    sb = MagicMock()
+    sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
+        data=[{"id": lead_id, "company_name": "台萬工業", "job_title": "AI 整合專員", "track": "david", "location": "台北市"}]
+    )
+
+    with (
+        patch("src.server.services.system.telegram_lead_handlers.get_supabase_client", return_value=sb),
+        patch("src.server.services.system.telegram_command_handlers.create_inbound_task", new=AsyncMock(return_value="task-9999")) as mock_create,
+        patch("src.server.services.system.telegram_command_handlers.dispatch_inbound_task") as mock_dispatch,
+        patch.object(gateway, "_post_telegram_api", new=AsyncMock(return_value={"ok": True})),
+    ):
+        res = await gateway.handle_update(
+            {
+                "update_id": 109,
+                "callback_query": {
+                    "id": "cb-deep",
+                    "data": f"ld_r:{lead_id}",
+                    "message": {"chat": {"id": 10001}},
+                },
+            },
+            config=cfg,
+        )
+
+    assert res["status"] == "processed"
+    assert res["task_id"] == "task-9999"
+    mock_create.assert_awaited_once()
+    mock_dispatch.assert_called_once()
+
 

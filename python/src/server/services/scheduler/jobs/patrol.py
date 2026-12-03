@@ -102,6 +102,13 @@ async def run_log_patrol() -> None:
             logger.debug("👮 Clockwork: No recent errors found. All systems nominal.")
             return
 
+        if not load_scheduler_config().auto_repair_dispatch_enabled:
+            logger.warning(
+                f"🚨 Clockwork: Detected {len(errors)} errors (Auto-Repair workflow dispatch disabled via SSOT). "
+                f"Latest: [{errors[0].get('source')}] {str(errors[0].get('message') or '')[:120]}"
+            )
+            return
+
         cooldown_mins = _get_log_patrol_cooldown_mins(supabase)
         cooldown_cutoff = (datetime.now(UTC) - timedelta(minutes=cooldown_mins)).isoformat()
         cooldown_ok, recent_res = repo.execute_query(

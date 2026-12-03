@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import random
-from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from supabase import Client
 
@@ -16,29 +16,11 @@ from ..utils import get_supabase_client
 
 # Import crawler client & evaluator
 from .crawling.clients.job104_client import CrawlerBlockedException, Job104Crawler, JobData
+from .crawling.helpers.lead_triage import LeadDataDTO, apply_ab_quota, build_lead_dto
 from .crawling.lead_evaluator import classify_dual_track
-from .shared_constants import LeadStatusEnum, LeadTrackEnum
+from .shared_constants import LeadTrackEnum
 
 logger = get_logger(__name__)
-
-
-class LeadDataDTO(TypedDict):
-    company_name: str
-    job_title: str
-    description_snippet: str | None
-    source_job_url: str | None
-    status: str
-    enrichment_status: NotRequired[str | None]
-    enrichment_score: NotRequired[int | None]
-    identified_need: str
-    location: NotRequired[str | None]
-    salary: NotRequired[str | None]
-    company_website: NotRequired[str | None]
-    contact_name: NotRequired[str | None]
-    company_employees: NotRequired[str | None]
-    industry: NotRequired[str | None]
-    appear_date: NotRequired[str | None]
-    track: NotRequired[str | None]
 
 
 class JobBoardService(BaseRepository):
@@ -152,20 +134,7 @@ class JobBoardService(BaseRepository):
 
     @staticmethod
     def _apply_ab_quota(candidates: list[tuple[JobData, LeadDataDTO, str]]) -> list[tuple[JobData, LeadDataDTO, str]]:
-        """Apply A:B = 60:40 quota to qualified leads without multiplying score weights."""
-        qualified_a = [c for c in candidates if c[1]["status"] == LeadStatusEnum.QUALIFIED.value and c[2] == "A"]
-        qualified_b = [c for c in candidates if c[1]["status"] == LeadStatusEnum.QUALIFIED.value and c[2] == "B"]
-        if not qualified_a or not qualified_b:
-            return candidates
-
-        # 60:40 quota => max B qualified = floor(len(A) * 40 / 60)
-        max_b = max(1, (len(qualified_a) * 40) // 60)
-        qualified_b_sorted = sorted(qualified_b, key=lambda c: c[1].get("enrichment_score") or 0, reverse=True)
-        demote_urls = {c[0].url for c in qualified_b_sorted[max_b:]}
-        for job, lead_data, category in candidates:
-            if category == "B" and lead_data["status"] == LeadStatusEnum.QUALIFIED.value and job.url in demote_urls:
-                lead_data["status"] = LeadStatusEnum.ARCHIVED.value
-        return candidates
+        return apply_ab_quota(candidates)
 
     async def identify_leads_and_save(self, jobs: list[JobData]) -> int:
         new_leads_count = 0
@@ -287,33 +256,14 @@ class JobBoardService(BaseRepository):
 
                 # Generate the identified need only if it passes both layers (clean B2B text, no internal labels)
                 identified_need = (job.identified_need or await self.evaluator.infer_need(job)).strip()
-
-                score = int(round(judge_result.confidence * 100)) if judge_result.confidence > 0 else int(round(sim * 100))
-                # Qualified status for high-intent matches (>= SSOT lead_qualify_min_score), else archived
-                lead_status = (
-                    LeadStatusEnum.QUALIFIED.value
-                    if score >= config.lead_qualify_min_score
-                    else LeadStatusEnum.ARCHIVED.value
+                lead_dto = build_lead_dto(
+                    job=job,
+                    identified_need=identified_need,
+                    confidence=judge_result.confidence,
+                    similarity=sim,
+                    track=track,
+                    config=config,
                 )
-
-                lead_dto: LeadDataDTO = {
-                    "company_name": job.company,
-                    "job_title": job.title,
-                    "description_snippet": job.description[:500] if job.description else None,
-                    "source_job_url": job.url,
-                    "status": lead_status,
-                    "enrichment_status": "completed",
-                    "enrichment_score": score,
-                    "identified_need": identified_need,
-                    "location": job.location,
-                    "salary": job.salary,
-                    "company_website": job.company_website,
-                    "contact_name": job.contact_name,
-                    "company_employees": job.company_employees,
-                    "industry": job.industry,
-                    "appear_date": job.appear_date,
-                    "track": track,
-                }
                 return lead_dto, judge_result.category
             except Exception as e:
                 logger.error(f"Failed to process lead data: {e}")

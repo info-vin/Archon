@@ -115,6 +115,16 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
+### 2026-12-03：Phase 5.32 ROI 活化（Alice 案例庫／手動深度背調／Auto-Repair 止血）＋ 核心服務安全減重
+1.  **Wave 1（`Auto-Repair` SSOT 止血 ＋ 3 支主檔減重）**：
+    *   於 `settings.py`（`SchedulerConfig`）新增 `auto_repair_dispatch_enabled`（預設 `False`，alias `AUTO_REPAIR_DISPATCH_ENABLED`），於 `patrol.py` 預設僅告警不自動派單進 `agentic_workflow`。
+    *   安全減重 3 支 `>360` 服務主檔（均保留 Facade 相容性、無新碎檔）：`scheduler_service.py`（`368 → 296` 行，下沉至 `scheduler/utils.py` `280` 行）、`report_service.py`（`372 → 256` 行，抽至 `report_context.py` `154` 行，不碰 `348` 行 `report_enrichment_service.py`）、`job_board_service.py`（`373 → 323` 行，抽至 `crawling/helpers/lead_triage.py` `78` 行）。
+2.  **Wave 2（3 項高 ROI 活化，零新輪子）**：
+    *   `sales_pitch.py`（`157` 行）新增 `_fetch_rag_case_evidence` 復用 `RAGService().perform_rag_query()` 與 `NotificationConfig().telegram_snippet_length` 注入案例佐證；確認 `crawler_patrol.py` → `knowledge/` → `blog_generator.py` 研報管線已串通。
+    *   `telegram_lead_handlers.py`（`332` 行 `<360`）新增 `DEEP_RESEARCH`（`ld_r`，`🕵️ 深度背調` / `📄 David 求職亮點`），復用 `normalize_agent_identity`、`create_inbound_task`、`dispatch_inbound_task`，僅手動點擊時才喚醒 `WorkflowEngine`。
+3.  **全門禁與回歸測試公證**：
+    *   補齊 `test_credentials_and_patrol_batch7_9.py` 與 `test_telegram_lead_closed_loop.py` 測試；`ruff`、`mypy`（311 檔 0 錯誤）、`pytest`（9 支套件 `86 passed, 0 failed, 0 skipped`）與 `phase_audit.py --offline`（0 monoliths、後端 `>360` 預警降至 6 支、重複密度 `3.51%`）全數通過。
+
 ### 2026-12-03：David 求職雙北放寬（排汐止／內湖）與 Alice C 類解耦
 1.  **雙北求職地區與 C 類解耦（SSOT / DRY）**：
     *   於 `settings.py`（`CrawlerJobConfig`）更新 `DAVID_ALLOWED_REGIONS="台北市,臺北市,新北市"`、`DAVID_EXCLUDED_REGIONS="內湖,汐止"`，並新增 `DAVID_EXCLUDE_REASON_KEYWORDS="SI,系統整合,派遣,獵頭"` SSOT；同步產出 `migration/20261203_update_david_dual_taipei_regions.sql`。

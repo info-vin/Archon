@@ -33,7 +33,15 @@ from src.server.services.scheduler.jobs import (
     task_dispatcher,
     tech_debt_patrol,
 )
-from src.server.services.scheduler.utils import get_system_timezone, load_scheduler_config
+from src.server.services.scheduler.utils import (
+    acquire_job_lease_flow,
+    get_last_run_flow,
+    get_system_timezone,
+    load_scheduler_config,
+    should_run_daily_flow,
+    should_run_scheduled_job_flow,
+    update_last_run_flow,
+)
 
 logger = get_logger(__name__)
 
@@ -85,81 +93,16 @@ class SchedulerService:
         return f"{cls.last_run_prefix()}{job_id.upper()}"
 
     async def _update_last_run(self, job_id: str, supabase: Any = None) -> None:
-        """Persists the last run timestamp to the database."""
-        try:
-            from src.server.services.settings_service import SettingsService
-
-            SettingsService(supabase).set_setting(self._last_run_key(job_id), datetime.now(UTC).isoformat())
-        except Exception as e:
-            logger.error(f"Scheduler: Failed to update last run for {job_id}: {e}")
+        await update_last_run_flow(self._last_run_key(job_id), job_id, supabase=supabase)
 
     async def _get_last_run(self, job_id: str, supabase: Any = None) -> datetime | None:
-        """Retrieves the last run timestamp from the database."""
-        try:
-            from src.server.services.settings_service import SettingsService
-
-            val = SettingsService(supabase).get_setting(self._last_run_key(job_id))
-            if val:
-                return datetime.fromisoformat(val.replace("Z", "+00:00"))
-        except Exception:
-            pass
-        return None
+        return await get_last_run_flow(self._last_run_key(job_id), supabase=supabase)
 
     async def _should_run_daily(self, job_id: str, trigger: CronTrigger | None = None) -> tuple[bool, str]:
-        tz = get_system_timezone()
-        now_local = datetime.now(tz)
-        if trigger:
-            try:
-                target_hour = int(str(trigger.fields[5]))
-                target_minute = int(str(trigger.fields[6]))
-                if now_local.hour < target_hour or (now_local.hour == target_hour and now_local.minute < target_minute):
-                    return False, f"Time not reached (Target: {target_hour:02d}:{target_minute:02d})"
-
-                target_days = str(trigger.fields[4]).lower()
-                if target_days != "*":
-                    current_day_name = now_local.strftime("%a").lower()
-                    if current_day_name not in target_days:
-                        return False, f"Not scheduled for {current_day_name} (Target: {target_days})"
-            except Exception:
-                pass
-        last_run = await self._get_last_run(job_id)
-        if not last_run:
-            return True, ""
-
-        if last_run.astimezone(tz).date() >= now_local.date():
-            return False, f"Already run today at {last_run.astimezone(tz).strftime('%H:%M:%S')}"
-        return True, ""
+        return await should_run_daily_flow(job_id, trigger, self._get_last_run, now_fn=datetime.now)
 
     async def _should_run_scheduled_job(self, job_id: str, trigger: BaseTrigger | None = None) -> tuple[bool, str]:
-        from src.server.config.config import get_config
-        config = get_config()
-        if job_id == "alice_auto_fetch" and config.space_id is not None:
-            return False, "Skipped in remote cloud environment"
-
-        last_run = await self._get_last_run(job_id)
-        if not last_run:
-            return True, ""
-
-        tz = get_system_timezone()
-        now_local = datetime.now(tz)
-        last_run_local = last_run.astimezone(tz)
-
-        if isinstance(trigger, IntervalTrigger):
-            min_interval = trigger.interval * 0.9
-            if (now_local - last_run_local) < min_interval:
-                next_expected = last_run_local + min_interval
-                return False, f"Not reached next schedule {next_expected.strftime('%Y-%m-%d %H:%M:%S')}"
-            return True, ""
-
-        if trigger:
-            try:
-                next_expected = trigger.get_next_fire_time(last_run_local, last_run_local)
-                if next_expected and now_local < next_expected:
-                    return False, f"Not reached next schedule {next_expected.strftime('%Y-%m-%d %H:%M:%S')}"
-            except Exception:
-                pass
-
-        return True, ""
+        return await should_run_scheduled_job_flow(job_id, trigger, self._get_last_run, now_fn=datetime.now)
 
     def _schedule_stateless(self, job_func: Callable[..., Any], job_id: str, delay_mins: int, interval_mins: int) -> None:
         if not self._scheduler:
@@ -176,22 +119,7 @@ class SchedulerService:
         logger.info(f"✅ Scheduled Stateless: {job_id} (Start: +{delay_mins}m, Loop: {interval_mins}m)")
 
     async def _acquire_job_lease(self, job_id: str, cooldown_secs: int = 120) -> bool:
-        """Prevent near-simultaneous cross-instance runs (e.g. local + HF Space) via short lease key."""
-        try:
-            from src.server.services.settings_service import SettingsService
-
-            svc = SettingsService()
-            lease_key = f"SCHEDULER_LEASE_{job_id.upper()}"
-            now_utc = datetime.now(UTC)
-            raw = svc.get_setting(lease_key)
-            if raw:
-                lease_dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                if (now_utc - lease_dt).total_seconds() < cooldown_secs:
-                    return False
-            svc.set_setting(lease_key, now_utc.isoformat())
-        except Exception as e:
-            logger.debug(f"Scheduler: Lease check skipped for {job_id}: {e}")
-        return True
+        return await acquire_job_lease_flow(job_id, cooldown_secs=cooldown_secs)
 
     def _build_stateful_wrapper(
         self,
