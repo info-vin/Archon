@@ -120,6 +120,30 @@ def _get_followup_days(sb: Any) -> int:
         return CrawlerJobConfig().lead_followup_days
 
 
+async def _render_lead_swiss_assets(
+    sb: Any,
+    lead: dict[str, Any],
+    company: str,
+    job_title: str,
+    pitch_content: str,
+    config: NotificationConfig,
+) -> tuple[bytes, bytes]:
+    """DRY helper: resolve optional published Bob reference (Scheme C) and render Swiss PNG + PDF."""
+    from .briefing_payloads import build_swiss_deck_payload, fetch_latest_published_blog_ref
+    from .briefing_renderer import BriefingTheme, render_briefing_assets
+
+    market_ref = await asyncio.to_thread(fetch_latest_published_blog_ref, sb)
+    deck = build_swiss_deck_payload(
+        company=company,
+        job_title=job_title,
+        industry=lead.get("industry"),
+        location=lead.get("location"),
+        pitch_content=pitch_content,
+        market_ref=market_ref,
+    )
+    return await render_briefing_assets(deck, BriefingTheme.SWISS, config=config)
+
+
 async def handle_lead_callback_query(
     action_raw: str,
     lead_id: str,
@@ -184,23 +208,47 @@ async def handle_lead_callback_query(
             else ""
         )
         reply_text = f"{header}｜{company}\n\n{dm_warn}{content[:config.telegram_reply_max_chars]}"
+        reply_markup = {
+            "inline_keyboard": [
+                [{"text": "🔍 找決策者", "url": xray_url}],
+                _build_status_buttons(lead_id),
+            ]
+        }
         if callback_id:
             await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"已生成 {header}"}, config)
-        await post_api_fn(
-            "sendMessage",
-            {
-                "chat_id": str(chat_id),
-                "text": reply_text,
-                "disable_web_page_preview": True,
-                "reply_markup": {
-                    "inline_keyboard": [
-                        [{"text": "🔍 找決策者", "url": xray_url}],
-                        _build_status_buttons(lead_id),
-                    ]
+
+        photo_sent = False
+        try:
+            from .telegram_service import telegram_service
+
+            png_bytes, _ = await _render_lead_swiss_assets(sb, lead, company, job_title, content, config)
+            photo_sent = await telegram_service.send_photo(
+                png_bytes,
+                caption=reply_text,
+                filename=f"alice_swiss_{lead_id[:8]}.png",
+                parse_mode="",
+                reply_markup=reply_markup,
+            )
+            if photo_sent and len(reply_text) > 1024:
+                await post_api_fn(
+                    "sendMessage",
+                    {"chat_id": str(chat_id), "text": reply_text, "disable_web_page_preview": True},
+                    config,
+                )
+        except Exception as e:
+            logger.debug(f"TelegramLeadHandlers: Swiss PNG preview fallback to text: {e}")
+
+        if not photo_sent:
+            await post_api_fn(
+                "sendMessage",
+                {
+                    "chat_id": str(chat_id),
+                    "text": reply_text,
+                    "disable_web_page_preview": True,
+                    "reply_markup": reply_markup,
                 },
-            },
-            config,
-        )
+                config,
+            )
         return {"status": "processed", "action": action.value, "lead_id": lead_id, "track": track}
 
     if action == TelegramLeadAction.MARK_CONTACTED:
@@ -222,6 +270,20 @@ async def handle_lead_callback_query(
         if callback_id:
             await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"✅ 已更新為 {LeadStatusEnum.CONTACTED.value}"}, config)
         await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply}, config)
+        try:
+            from .telegram_service import telegram_service
+
+            _, pdf_bytes = await _render_lead_swiss_assets(
+                sb, lead, company, job_title, str(lead.get("pitch_content") or ""), config
+            )
+            await telegram_service.send_document(
+                pdf_bytes,
+                caption=f"📄 瑞士極簡顧問簡報 PDF｜{company}",
+                filename=f"alice_briefing_{lead_id[:8]}.pdf",
+                parse_mode="",
+            )
+        except Exception as e:
+            logger.debug(f"TelegramLeadHandlers: Post-contact PDF skipped: {e}")
         return {"status": "processed", "action": action.value, "lead_id": lead_id, "followup_days": followup_days}
 
     await asyncio.to_thread(

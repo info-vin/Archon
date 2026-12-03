@@ -118,6 +118,13 @@ class NotificationConfig(BaseModel):
     telegraph_access_token: str | None = Field(default=None, alias="TELEGRAPH_ACCESS_TOKEN")
     telegraph_timeout: float = Field(default=5.0, alias="TELEGRAPH_TIMEOUT")
     telegraph_author_name: str = Field(default="Archon Bob", alias="TELEGRAPH_AUTHOR_NAME")
+    briefing_font_family: str = Field(
+        default="'PingFang TC', 'Noto Sans CJK TC', 'Microsoft JhengHei', -apple-system, sans-serif",
+        alias="BRIEFING_FONT_FAMILY",
+    )
+    briefing_viewport_width: int = Field(default=1200, alias="BRIEFING_VIEWPORT_WIDTH")
+    briefing_viewport_height: int = Field(default=675, alias="BRIEFING_VIEWPORT_HEIGHT")
+    briefing_device_scale: int = Field(default=2, alias="BRIEFING_DEVICE_SCALE")
 
     @model_validator(mode="before")
     @classmethod

@@ -7,7 +7,6 @@ while sharing config & outbound transport with telegram_service (SSOT).
 
 from __future__ import annotations
 
-import asyncio
 import hmac
 from collections import deque
 from enum import StrEnum
@@ -20,8 +19,6 @@ from src.agents.workflow import WorkflowEngine
 from src.server.config.logfire_config import get_logger
 from src.server.schemas.settings import NetworkConfig, NotificationConfig
 from src.server.services.guardrail_service import GuardrailService
-from src.server.services.settings_service import SettingsService
-from src.server.utils import get_supabase_client
 
 from .telegram_blog_handlers import (
     build_blog_card_payload,
@@ -34,6 +31,7 @@ from .telegram_command_handlers import (
     dispatch_inbound_task,
     handle_inbound_message,
     parse_task_command,
+    poll_missed_updates_flow,
     send_task_completion_notification,
 )
 from .telegram_executive_card import handle_executive_decision_callback, is_executive_decision_callback
@@ -178,6 +176,21 @@ class TelegramBotGateway:
             preview_url=preview_url,
             edit_url=edit_url,
         )
+        from .telegram_blog_handlers import send_editorial_approval_photo
+
+        if await send_editorial_approval_photo(
+            post_id=post_id,
+            title=title,
+            excerpt=excerpt,
+            content=content,
+            ai_score=ai_score,
+            key_points=key_points,
+            used_references=used_references,
+            payload=payload,
+            config=cfg,
+        ):
+            return True
+
         res = await self._post_telegram_api("sendMessage", payload, cfg)
         return bool(res.get("ok"))
 
@@ -314,42 +327,12 @@ class TelegramBotGateway:
     async def poll_missed_updates(self, config: NotificationConfig | None = None) -> int:
         """HF Space wake-up recovery: polls missed updates with persisted offset to prevent replays."""
         cfg = config or await self.get_config()
-        if not cfg.telegram_token:
-            return 0
-
-        def _get_last_offset() -> int:
-            try:
-                raw = SettingsService(get_supabase_client()).get_setting(_LAST_UPDATE_SETTING_KEY)
-                return int(raw) + 1 if raw else 0
-            except Exception:
-                return 0
-
-        def _save_last_update_id(max_id: int) -> None:
-            try:
-                SettingsService(get_supabase_client()).set_setting(_LAST_UPDATE_SETTING_KEY, str(max_id))
-            except Exception as e:
-                logger.warning(f"TelegramBotGateway: Failed to persist {_LAST_UPDATE_SETTING_KEY}: {e}")
-
-        offset = await asyncio.to_thread(_get_last_offset)
-        payload: dict[str, Any] = {"timeout": 1, "limit": 20}
-        if offset > 0:
-            payload["offset"] = offset
-        res = await self._post_telegram_api("getUpdates", payload, cfg)
-        updates = res.get("result")
-        if not isinstance(updates, list):
-            return 0
-
-        processed, max_seen = 0, 0
-        for upd in updates:
-            if isinstance(upd, dict):
-                uid = upd.get("update_id")
-                if isinstance(uid, int) and uid > max_seen:
-                    max_seen = uid
-                await self.handle_update(upd, config=cfg)
-                processed += 1
-        if max_seen > 0:
-            await asyncio.to_thread(_save_last_update_id, max_seen)
-        return processed
+        return await poll_missed_updates_flow(
+            cfg,
+            last_update_setting_key=_LAST_UPDATE_SETTING_KEY,
+            post_api_fn=self._post_telegram_api,
+            handle_update_fn=lambda upd: self.handle_update(upd, config=cfg),
+        )
 
     async def notify_task_completion(
         self,

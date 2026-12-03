@@ -37,6 +37,7 @@ export default async function handler(req, res) {
       reply_markup,
       voice_base64,
       photo_base64,
+      document_base64,
       caption,
       filename,
       callback_query_id,
@@ -50,14 +51,21 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Missing bot_token' });
     }
 
-    // 1. Media upload (sendVoice / sendPhoto)
-    if (voice_base64 || photo_base64) {
+    // 1. Media upload (sendVoice / sendPhoto / sendDocument)
+    const mediaSpec = document_base64
+      ? { b64: document_base64, endpoint: 'sendDocument', field: 'document', mime: 'application/pdf', defName: 'briefing.pdf' }
+      : photo_base64
+        ? { b64: photo_base64, endpoint: 'sendPhoto', field: 'photo', mime: 'image/png', defName: 'report_card.png' }
+        : voice_base64
+          ? { b64: voice_base64, endpoint: 'sendVoice', field: 'voice', mime: 'audio/wav', defName: 'briefing.wav' }
+          : null;
+
+    if (mediaSpec) {
       if (!chat_id) {
         return res.status(400).json({ error: 'Missing chat_id' });
       }
-      const isPhoto = Boolean(photo_base64);
-      const url = `https://api.telegram.org/bot${bot_token}/${isPhoto ? 'sendPhoto' : 'sendVoice'}`;
-      const mediaBuffer = Buffer.from(isPhoto ? photo_base64 : voice_base64, 'base64');
+      const url = `https://api.telegram.org/bot${bot_token}/${mediaSpec.endpoint}`;
+      const mediaBuffer = Buffer.from(mediaSpec.b64, 'base64');
       const formData = new FormData();
       formData.append('chat_id', String(chat_id));
       if (caption) {
@@ -69,8 +77,8 @@ export default async function handler(req, res) {
       if (reply_markup) {
         formData.append('reply_markup', typeof reply_markup === 'string' ? reply_markup : JSON.stringify(reply_markup));
       }
-      const blob = new Blob([mediaBuffer], { type: isPhoto ? 'image/png' : 'audio/wav' });
-      formData.append(isPhoto ? 'photo' : 'voice', blob, filename || (isPhoto ? 'report_card.png' : 'briefing.wav'));
+      const blob = new Blob([mediaBuffer], { type: mediaSpec.mime });
+      formData.append(mediaSpec.field, blob, filename || mediaSpec.defName);
 
       const response = await fetch(url, { method: 'POST', body: formData });
       const data = await response.json();

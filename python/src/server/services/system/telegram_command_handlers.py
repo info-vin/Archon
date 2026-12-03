@@ -145,3 +145,51 @@ async def send_task_completion_notification(
     text = f"{icon} 工單 `{task_id[:8]}` {status_label}\n主題：{clean_title[:100]}\n\n{content[:1200]}"
     res = await post_api_fn("sendMessage", {"chat_id": str(config.telegram_chat_id), "text": text}, config)
     return bool(res.get("ok"))
+
+
+async def poll_missed_updates_flow(
+    config: NotificationConfig,
+    *,
+    last_update_setting_key: str,
+    post_api_fn: PostApiFn,
+    handle_update_fn: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
+) -> int:
+    """HF Space wake-up recovery: polls missed updates with persisted offset to prevent replays."""
+    if not config.telegram_token:
+        return 0
+
+    from src.server.services.settings_service import SettingsService
+
+    def _get_last_offset() -> int:
+        try:
+            raw = SettingsService(get_supabase_client()).get_setting(last_update_setting_key)
+            return int(raw) + 1 if raw else 0
+        except Exception:
+            return 0
+
+    def _save_last_update_id(max_id: int) -> None:
+        try:
+            SettingsService(get_supabase_client()).set_setting(last_update_setting_key, str(max_id))
+        except Exception as e:
+            logger.warning(f"TelegramCommandHandlers: Failed to persist {last_update_setting_key}: {e}")
+
+    offset = await asyncio.to_thread(_get_last_offset)
+    payload: dict[str, Any] = {"timeout": 1, "limit": 20}
+    if offset > 0:
+        payload["offset"] = offset
+    res = await post_api_fn("getUpdates", payload, config)
+    updates = res.get("result")
+    if not isinstance(updates, list):
+        return 0
+
+    processed, max_seen = 0, 0
+    for upd in updates:
+        if isinstance(upd, dict):
+            uid = upd.get("update_id")
+            if isinstance(uid, int) and uid > max_seen:
+                max_seen = uid
+            await handle_update_fn(upd)
+            processed += 1
+    if max_seen > 0:
+        await asyncio.to_thread(_save_last_update_id, max_seen)
+    return processed

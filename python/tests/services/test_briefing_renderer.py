@@ -1,0 +1,212 @@
+"""Unit and real-render tests for BriefingRenderer, BriefingPayloads (Scheme C), and Telegram send_document."""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from src.server.schemas.settings import NotificationConfig
+from src.server.services.system.briefing_payloads import (
+    build_editorial_deck_payload,
+    build_swiss_deck_payload,
+    fetch_latest_published_blog_ref,
+)
+from src.server.services.system.briefing_renderer import (
+    BriefingTheme,
+    render_briefing_assets,
+    render_briefing_html,
+)
+from src.server.services.system.telegram_blog_handlers import (
+    handle_blog_callback_query,
+    send_editorial_approval_photo,
+)
+from src.server.services.system.telegram_lead_handlers import TelegramLeadAction, handle_lead_callback_query
+from src.server.services.system.telegram_service import TelegramService, telegram_service
+
+
+def test_render_briefing_html_uses_pingfang_and_escapes_xss() -> None:
+    swiss_payload = build_swiss_deck_payload(
+        company="台萬<script>alert(1)</script>工業",
+        job_title="AI 整合專員",
+        pitch_content="1. 解決 ERP 斷鏈痛點\n2. 建立輕量 API 中介層\n3. 提升 3x 效率",
+        market_ref="《雙北 AI 轉型研報》（Archon Insights）",
+    )
+    swiss_html = render_briefing_html(swiss_payload, BriefingTheme.SWISS)
+    assert "PingFang TC" in swiss_html
+    assert "Songti" not in swiss_html
+    assert "#FFFFFF" in swiss_html
+    assert "<script>" not in swiss_html
+    assert "&lt;script&gt;" in swiss_html
+    assert "MARKET REF" in swiss_html
+
+    editorial_payload = build_editorial_deck_payload(
+        title="傳統製造業 AI 決策系統觀察",
+        excerpt="雙北製造業加速導入決策自動化。",
+        key_points=["企業痛點在跨系統斷鏈", "從單點工具走向稽核閉環"],
+        used_references=["MARWI GROUP 台萬工業 (Score 95)"],
+        ai_score=92,
+        word_count=1500,
+    )
+    editorial_html = render_briefing_html(editorial_payload, BriefingTheme.EDITORIAL)
+    assert "PingFang TC" in editorial_html
+    assert "Songti" not in editorial_html
+    assert "#FAF8F5" in editorial_html
+    assert "92分" in editorial_html
+
+
+def test_fetch_latest_published_blog_ref_is_non_blocking() -> None:
+    mock_sb = MagicMock()
+    mock_sb.table.side_effect = RuntimeError("DB offline")
+    assert fetch_latest_published_blog_ref(mock_sb) is None
+
+    ok_sb = MagicMock()
+    exec_mock = ok_sb.table.return_value.select.return_value.eq.return_value.order.return_value.limit.return_value.execute
+    exec_mock.return_value = MagicMock(data=[{"title": "2026 雙北製造業 AI 洞察"}])
+    ref = fetch_latest_published_blog_ref(ok_sb)
+    assert ref == "《2026 雙北製造業 AI 洞察》（Archon Insights）"
+
+
+@pytest.mark.asyncio
+async def test_render_briefing_assets_produces_real_png_and_pdf() -> None:
+    payload = build_swiss_deck_payload(
+        company="台萬工業",
+        job_title="AI 應用整合專員",
+        pitch_content="1. 串接 ERP\n2. 自動化異常稽核\n3. 提升 3 倍回應效率",
+    )
+    png_bytes, pdf_bytes = await render_briefing_assets(payload, BriefingTheme.SWISS)
+    assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(png_bytes) > 10_000
+    assert pdf_bytes.startswith(b"%PDF-")
+    assert len(pdf_bytes) > 5_000
+
+
+@pytest.mark.asyncio
+async def test_telegram_service_send_document_uses_pdf_endpoint() -> None:
+    svc = TelegramService()
+    with patch.object(svc, "_send_media", new_callable=AsyncMock, return_value=True) as mock_media:
+        ok = await svc.send_document(b"%PDF-1.4", caption="test pdf", filename="deck.pdf")
+    assert ok is True
+    mock_media.assert_awaited_once()
+    kwargs = mock_media.await_args.kwargs
+    assert kwargs["endpoint"] == "sendDocument"
+    assert kwargs["field_name"] == "document"
+    assert kwargs["proxy_b64_key"] == "document_base64"
+    assert kwargs["mime_type"] == "application/pdf"
+
+
+def test_payload_builders_do_not_fabricate_default_metrics() -> None:
+    ed = build_editorial_deck_payload(title="無評分測試")
+    assert ed["metrics"][0]["metric_value"] == "待評"
+    assert ed["metrics"][1]["metric_value"] == "-"
+
+    sw = build_swiss_deck_payload(company="測試公司", job_title="工程師")
+    assert [c["metric_value"] for c in sw["columns"]] == ["STAGE 01", "STAGE 02", "STAGE 03"]
+
+
+@pytest.mark.asyncio
+async def test_bob_editorial_approval_sends_png_and_post_approve_pdf() -> None:
+    cfg = NotificationConfig()
+    long_text = "A" * 1100
+    with (
+        patch("src.server.services.system.briefing_renderer.render_briefing_assets", new_callable=AsyncMock, return_value=(b"PNG", b"PDF")),
+        patch.object(telegram_service, "send_photo", new_callable=AsyncMock, return_value=True) as mock_photo,
+        patch.object(telegram_service, "send_message", new_callable=AsyncMock, return_value=True) as mock_msg,
+    ):
+        sent = await send_editorial_approval_photo(
+            post_id="12345678-aaaa-bbbb-cccc-1234567890ab",
+            title="社論測試",
+            excerpt="摘要",
+            content="正文",
+            ai_score=90,
+            key_points=["重點一"],
+            used_references=["來源一"],
+            payload={"text": long_text, "reply_markup": {"inline_keyboard": []}},
+            config=cfg,
+        )
+    assert sent is True
+    mock_photo.assert_awaited_once()
+    mock_msg.assert_awaited_once_with(long_text, parse_mode="")
+
+    mock_sb = MagicMock()
+    mock_sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
+        data=[{"title": "社論測試", "content": "正文", "ai_score": 90}]
+    )
+    post_api_fn = AsyncMock(return_value={"ok": True})
+    with (
+        patch("src.server.services.system.telegram_blog_handlers.get_supabase_client", return_value=mock_sb),
+        patch("src.server.services.marketing.content_handler.ApprovalManager") as mock_mgr_cls,
+        patch("src.server.services.system.briefing_renderer.render_briefing_assets", new_callable=AsyncMock, return_value=(b"PNG", b"PDF")),
+        patch.object(telegram_service, "send_document", new_callable=AsyncMock, return_value=True) as mock_doc,
+    ):
+        mock_mgr_cls.return_value.process_approval = AsyncMock(return_value=True)
+        res = await handle_blog_callback_query(
+            action_raw="bg_ok",
+            post_id="12345678-aaaa-bbbb-cccc-1234567890ab",
+            chat_id="100",
+            callback_id="cb1",
+            config=cfg,
+            post_api_fn=post_api_fn,
+        )
+    assert res["status"] == "processed"
+    mock_doc.assert_awaited_once()
+    assert mock_doc.await_args.kwargs["filename"] == "bob_editorial_12345678.pdf"
+
+
+@pytest.mark.asyncio
+async def test_alice_swiss_png_preview_and_post_contact_pdf() -> None:
+    cfg = NotificationConfig()
+    lead_row = {
+        "id": "abcdef12-0000-0000-0000-000000000000",
+        "company_name": "台萬工業",
+        "job_title": "AI 整合專員",
+        "industry": "製造業",
+        "location": "台北市",
+        "contact_name": "王經理",
+        "company_website": "https://example.com",
+        "pitch_content": "1. 痛點\n2. 架構\n3. 效益",
+    }
+    mock_sb = MagicMock()
+    mock_sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
+        data=[lead_row]
+    )
+    post_api_fn = AsyncMock(return_value={"ok": True})
+
+    with (
+        patch("src.server.services.system.telegram_lead_handlers.SalesPitchGenerator") as mock_pitch_cls,
+        patch("src.server.services.system.briefing_payloads.fetch_latest_published_blog_ref", return_value="《市場研報》"),
+        patch("src.server.services.system.briefing_renderer.render_briefing_assets", new_callable=AsyncMock, return_value=(b"PNG", b"PDF")),
+        patch.object(telegram_service, "send_photo", new_callable=AsyncMock, return_value=True) as mock_photo,
+    ):
+        mock_pitch_cls.return_value.generate_pitch = AsyncMock(return_value={"content": "1. 痛點\n2. 架構\n3. 效益"})
+        res_pitch = await handle_lead_callback_query(
+            action_raw=TelegramLeadAction.ALICE_PITCH.value,
+            lead_id=lead_row["id"],
+            chat_id="100",
+            callback_id="cb2",
+            config=cfg,
+            post_api_fn=post_api_fn,
+            supabase_client=mock_sb,
+        )
+    assert res_pitch["status"] == "processed"
+    mock_photo.assert_awaited_once()
+    assert mock_photo.await_args.kwargs["filename"] == "alice_swiss_abcdef12.png"
+
+    with (
+        patch("src.server.services.system.telegram_lead_handlers._get_followup_days", return_value=7),
+        patch("src.server.services.system.briefing_payloads.fetch_latest_published_blog_ref", return_value="《市場研報》"),
+        patch("src.server.services.system.briefing_renderer.render_briefing_assets", new_callable=AsyncMock, return_value=(b"PNG", b"PDF")),
+        patch.object(telegram_service, "send_document", new_callable=AsyncMock, return_value=True) as mock_doc,
+    ):
+        res_contact = await handle_lead_callback_query(
+            action_raw=TelegramLeadAction.MARK_CONTACTED.value,
+            lead_id=lead_row["id"],
+            chat_id="100",
+            callback_id="cb3",
+            config=cfg,
+            post_api_fn=post_api_fn,
+            supabase_client=mock_sb,
+        )
+    assert res_contact["status"] == "processed"
+    mock_doc.assert_awaited_once()
+    assert mock_doc.await_args.kwargs["filename"] == "alice_briefing_abcdef12.pdf"

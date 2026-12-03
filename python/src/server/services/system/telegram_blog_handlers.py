@@ -125,6 +125,49 @@ def build_blog_card_payload(
     }
 
 
+async def send_editorial_approval_photo(
+    *,
+    post_id: str,
+    title: str,
+    excerpt: str,
+    content: str,
+    ai_score: int | None,
+    key_points: list[str] | None,
+    used_references: list[str] | None,
+    payload: dict[str, Any],
+    config: NotificationConfig,
+) -> bool:
+    """Render Bob Editorial PNG preview and send via telegram_service.send_photo."""
+    try:
+        from .briefing_payloads import build_editorial_deck_payload
+        from .briefing_renderer import BriefingTheme, render_briefing_assets
+        from .telegram_service import telegram_service
+
+        deck = build_editorial_deck_payload(
+            title=title,
+            excerpt=excerpt,
+            key_points=key_points,
+            used_references=used_references,
+            ai_score=ai_score,
+            word_count=len(content) if content else None,
+        )
+        png_bytes, _ = await render_briefing_assets(deck, BriefingTheme.EDITORIAL, config=config)
+        full_text = str(payload.get("text") or "")
+        sent = await telegram_service.send_photo(
+            png_bytes,
+            caption=full_text,
+            filename=f"bob_editorial_{post_id[:8]}.png",
+            parse_mode="",
+            reply_markup=payload.get("reply_markup"),
+        )
+        if sent and len(full_text) > 1024:
+            await telegram_service.send_message(full_text, parse_mode="")
+        return sent
+    except Exception as e:
+        logger.debug(f"TelegramBlogHandlers: Editorial PNG preview fallback to text: {e}")
+        return False
+
+
 async def handle_blog_callback_query(
     *,
     action_raw: str,
@@ -180,4 +223,35 @@ async def handle_blog_callback_query(
         else f"⚠️ 找不到或無法更新文章（{post_id[:8]}）"
     )
     await reply_callback_and_message(post_api_fn, config, chat_id, callback_id, reply, reply)
+    if ok and approved:
+        try:
+            from .briefing_payloads import build_editorial_deck_payload
+            from .briefing_renderer import BriefingTheme, render_briefing_assets
+            from .telegram_service import telegram_service
+
+            repo = BaseRepository(sb)
+            q_ok, q_res = await asyncio.to_thread(
+                repo.execute_query,
+                sb.table("blog_posts").select("title, content, ai_score").eq("id", post_id).limit(1),
+                "Fetch approved blog post for PDF export",
+            )
+            rows = q_res.get("data", []) if q_ok and isinstance(q_res, dict) else []
+            post_row = rows[0] if rows else {}
+            post_title = str(post_row.get("title") or f"Archon Editorial {post_id[:8]}")
+            post_content = str(post_row.get("content") or "")
+            deck = build_editorial_deck_payload(
+                title=post_title,
+                excerpt=post_content[:180],
+                ai_score=post_row.get("ai_score"),
+                word_count=len(post_content) if post_content else None,
+            )
+            _, pdf_bytes = await render_briefing_assets(deck, BriefingTheme.EDITORIAL, config=config)
+            await telegram_service.send_document(
+                pdf_bytes,
+                caption=f"📄 雜誌社論版 PDF｜{post_title}",
+                filename=f"bob_editorial_{post_id[:8]}.pdf",
+                parse_mode="",
+            )
+        except Exception as e:
+            logger.debug(f"TelegramBlogHandlers: Post-approval PDF skipped: {e}")
     return {"status": "processed" if ok else "failed", "action": action.value, "post_id": post_id}

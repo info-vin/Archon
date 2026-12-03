@@ -115,6 +115,15 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
+### 2026-12-03：Phase 5.31 Alice/Bob 圖卡與 PDF 雙出簡報（方案 C 鬆耦合）＋ 邊界收斂
+1.  **共用渲染核心與 Theme SSOT（蘋黑體 `PingFang TC`）**：
+    *   新增 `briefing_renderer.py`（226 行）與 `briefing_payloads.py`（126 行），於 `settings.py`（`NotificationConfig`）新增 `briefing_font_family`、`briefing_viewport_width/height`、`briefing_device_scale` SSOT；以單一 Playwright 無頭瀏覽器管線透過 `BriefingTheme`（`swiss` 瑞士極簡白底／`editorial` 雜誌社論）同步產出 `@2x` PNG 預覽與向量 PDF，零新增 Docker/pip 依賴（複用 `Dockerfile.server` 既有 Chromium 與 `fonts-noto-cjk`）。
+2.  **方案 C 鬆耦合共享 ＋ Telegram PNG 審批 / PDF 下載閉環**：
+    *   擴充 `telegram_service.send_document()` 與 `enduser-ui-fe/api/telegram.js`（`sendDocument` 轉發）；`telegram_blog_handlers.py`（257 行）送出 Bob 雜誌風 PNG 審批卡並在核准後附寄 PDF；`telegram_lead_handlers.py`（298 行）抽取共用 `_render_lead_swiss_assets`，於諮詢草稿階段唯讀引用最新 `published` Bob 研報送出 Alice 瑞士白底 PNG 預覽，並於 `MARK_CONTACTED` 後附寄 PDF（超過 1024 字元自動補發完整文字防截斷）。
+3.  **模組邊界與全門禁公證**：
+    *   將 `poll_missed_updates_flow` 下沉至既有 `telegram_command_handlers.py`（195 行），使 `telegram_bot_gateway.py` 自 384 行降至 355 行（退出 `>360` 預警、零 `<50L` 新碎檔）。
+    *   `ruff`、`mypy`（309 檔 0 錯誤）、`pytest`（31 passed, 0 skipped，含真實 PNG/PDF 與正路徑測試）與 `phase_audit.py --offline`（0 monoliths，重複密度 `3.52%`）全數通過。
+
 ### 2026-12-03：Phase 5.30 排程去重、Telegram HTML UX、Alice 情資串接與 Prompt SSOT 清理
 1.  **排程週報去重與時間窗修復**：
     *   修復排程重複產出與時間窗對齊問題（`scheduler_service.py`、`report_service.py`、`leads_patrol.py`）。

@@ -342,5 +342,15 @@ class TelegramService:
             media_bytes=photo_bytes, filename=filename, caption=caption, parse_mode=parse_mode, reply_markup=reply_markup,
         )
 
+    async def send_document(
+        self, document_bytes: bytes, caption: str | None = None, filename: str = "briefing.pdf",
+        parse_mode: str = "HTML", reply_markup: dict[str, Any] | None = None,
+    ) -> bool:
+        """Sends a PDF document (sendDocument) with proxy-first and direct fallback."""
+        return await self._send_media(
+            endpoint="sendDocument", field_name="document", proxy_b64_key="document_base64", mime_type="application/pdf",
+            media_bytes=document_bytes, filename=filename, caption=caption, parse_mode=parse_mode, reply_markup=reply_markup,
+        )
+
 
 telegram_service = TelegramService()
