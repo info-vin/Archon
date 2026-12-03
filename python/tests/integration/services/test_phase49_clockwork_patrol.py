@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 # CRITICAL: Import the service AFTER patching if possible, or patch the specific module reference
+from src.server.schemas.settings import SchedulerConfig
 from src.server.services.scheduler_service import scheduler_service
 
 
@@ -55,6 +56,10 @@ async def test_run_log_patrol_creates_task():
         patch("src.server.utils.get_supabase_client", return_value=mock_supabase),
         patch("src.server.services.projects.task_service.task_service", mock_task_service),
         patch("src.server.services.agent_service.agent_service", mock_agent_service),
+        patch(
+            "src.server.services.scheduler.jobs.patrol.load_scheduler_config",
+            return_value=SchedulerConfig(AUTO_REPAIR_DISPATCH_ENABLED=True),
+        ),
     ):
         # Execute
         await scheduler_service._run_log_patrol()

@@ -115,6 +115,16 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
+### 2026-12-03：Phase 5.34 Bob 15 秒行銷短片（Hook + As-Is → To-Be + CTA）與 Telegram 按鈕閉環
+1.  **SSOT 與 15s 短片管線（路線 B：Playwright + Gemini TTS + FFmpeg）**：
+    *   於 `settings.py`（`NotificationConfig`）新增 `promo_video_*` 全組規格 SSOT（`1080x1920`、`15s`、`75` 字上限、`crf=24` / `1200k` 控制體積 `< 2.5 MB` 以相容 Vercel Proxy `4.5 MB` 上限）；於 `prompts/__init__.py` 新增 `BOB_PROMO_VIDEO_SCRIPT`。
+    *   新增 `promo_video_service.py`：複用 `BRIEFING_THEME_PALETTES`、`TextToSpeechService.generate_audio`、`TokenUsageService` 與 Playwright 渲染 4 幕 9:16 分鏡，經 `ffmpeg` 合成 MP4；`Dockerfile.server` 補入 `ffmpeg`。
+2.  **Telegram `sendVideo` 雙通道與按需按鈕**：
+    *   `telegram_service.py` 新增 `send_video`、`enduser-ui-fe/api/telegram.js` 補齊 `video_base64`（`sendVideo`）轉發；`telegram_blog_handlers.py` 於核准發布（`bg_ok`）寄出 PDF 時附上 `🎬 產出 15s 行銷短片`（`bg_vid`）按鈕，並以 `_handle_promo_video_callback` 含錯誤回報送出 MP4。
+3.  **雲端 SQL 與全量測試公證**：
+    *   雲端已執行 `migration/20261203_phase_5_34_promo_video_prompt.sql`（`schema_migrations` 與 `BOB_PROMO_VIDEO_SCRIPT` 實查生效）。
+    *   同步對齊兩筆舊測預期（`test_phase49_clockwork_patrol.py` 注入 `AUTO_REPAIR_DISPATCH_ENABLED=True`、`test_daily_market_report_strategy.py` 對齊 `"review"`）；`ruff`、`mypy`（312 檔 0 錯誤）、`pytest -q` 全量（`1166 passed, 9 skipped, 4 xfailed`）與 `phase_audit.py --offline`（0 monoliths、重複密度 `3.50%`）全數通過。
+
 ### 2026-12-03：Phase 5.33 Bob PAS 行銷重寫、根除 `Test Corp`、教育 X 類封存與背調 JSON 轉 HTML
 1.  **PAS 行銷 Prompt 重寫 ＋ 根除 `Test Corp` ＋ 教育 X 類**：
     *   於 `prompts/__init__.py` 刪除 `Test Corp` 殘留範例，將 `BLOG_DRAFT_SYSTEM_PROMPT`（`BLOG_DRAFT`）與 `LEADS_PATROL_PROMPT` 升級為 **PAS（Problem → Agitation → Solution + CTA）** 架構（禁止空泛口號與編造數據），並將教育／補教／學校納入 `ALICE_LEAD_ICP_CRITERIA["X"]`。

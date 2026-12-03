@@ -80,4 +80,4 @@ async def test_blog_generator_draft_daily_market_report_physical(mock_get_prompt
         insert_payload = mock_table.insert.call_args[0][0]
         assert insert_payload["title"] == "Test Report"
         assert insert_payload["content"] == "Test Content"
-        assert insert_payload["status"] == "draft"
+        assert insert_payload["status"] == "review"

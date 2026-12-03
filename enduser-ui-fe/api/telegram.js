@@ -38,6 +38,7 @@ export default async function handler(req, res) {
       voice_base64,
       photo_base64,
       document_base64,
+      video_base64,
       caption,
       filename,
       callback_query_id,
@@ -51,14 +52,16 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Missing bot_token' });
     }
 
-    // 1. Media upload (sendVoice / sendPhoto / sendDocument)
-    const mediaSpec = document_base64
-      ? { b64: document_base64, endpoint: 'sendDocument', field: 'document', mime: 'application/pdf', defName: 'briefing.pdf' }
-      : photo_base64
-        ? { b64: photo_base64, endpoint: 'sendPhoto', field: 'photo', mime: 'image/png', defName: 'report_card.png' }
-        : voice_base64
-          ? { b64: voice_base64, endpoint: 'sendVoice', field: 'voice', mime: 'audio/wav', defName: 'briefing.wav' }
-          : null;
+    // 1. Media upload (sendVoice / sendPhoto / sendDocument / sendVideo)
+    const mediaSpec = video_base64
+      ? { b64: video_base64, endpoint: 'sendVideo', field: 'video', mime: 'video/mp4', defName: 'promo_15s.mp4' }
+      : document_base64
+        ? { b64: document_base64, endpoint: 'sendDocument', field: 'document', mime: 'application/pdf', defName: 'briefing.pdf' }
+        : photo_base64
+          ? { b64: photo_base64, endpoint: 'sendPhoto', field: 'photo', mime: 'image/png', defName: 'report_card.png' }
+          : voice_base64
+            ? { b64: voice_base64, endpoint: 'sendVoice', field: 'voice', mime: 'audio/wav', defName: 'briefing.wav' }
+            : null;
 
     if (mediaSpec) {
       if (!chat_id) {

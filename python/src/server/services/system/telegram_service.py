@@ -352,5 +352,15 @@ class TelegramService:
             media_bytes=document_bytes, filename=filename, caption=caption, parse_mode=parse_mode, reply_markup=reply_markup,
         )
 
+    async def send_video(
+        self, video_bytes: bytes, caption: str | None = None, filename: str = "promo_15s.mp4",
+        parse_mode: str = "HTML", reply_markup: dict[str, Any] | None = None,
+    ) -> bool:
+        """Sends an MP4 video (sendVideo) with proxy-first and direct fallback."""
+        return await self._send_media(
+            endpoint="sendVideo", field_name="video", proxy_b64_key="video_base64", mime_type="video/mp4",
+            media_bytes=video_bytes, filename=filename, caption=caption, parse_mode=parse_mode, reply_markup=reply_markup,
+        )
+
 
 telegram_service = TelegramService()

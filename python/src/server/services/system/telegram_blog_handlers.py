@@ -24,6 +24,7 @@ class TelegramBlogAction(StrEnum):
     APPROVE = "bg_ok"
     REJECT = "bg_no"
     EXPAND = "bg_exp"
+    PROMO_VIDEO = "bg_vid"
 
 
 _BLOG_PREFIXES = frozenset(action.value for action in TelegramBlogAction)
@@ -168,6 +169,63 @@ async def send_editorial_approval_photo(
         return False
 
 
+async def _handle_promo_video_callback(
+    *,
+    sb: Any,
+    post_id: str,
+    chat_id: int | str,
+    callback_id: str,
+    config: NotificationConfig,
+    post_api_fn: Callable[[str, dict[str, Any], NotificationConfig], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Generate a 15s promo video on demand from an approved blog post and send via Telegram."""
+    repo = BaseRepository(sb)
+    q_ok, q_res = await asyncio.to_thread(
+        repo.execute_query,
+        sb.table("blog_posts").select("title, content").eq("id", post_id).limit(1),
+        "Fetch blog post for 15s promo video",
+    )
+    rows = q_res.get("data", []) if q_ok and isinstance(q_res, dict) else []
+    if not rows:
+        if callback_id:
+            await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"⚠️ 找不到文章（{post_id[:8]}）"}, config)
+        return {"status": "not_found", "action": TelegramBlogAction.PROMO_VIDEO.value, "post_id": post_id}
+
+    if callback_id:
+        await post_api_fn(
+            "answerCallbackQuery",
+            {"callback_query_id": callback_id, "text": "🎬 正在產出 15s 行銷短片，請稍候..."},
+            config,
+        )
+    from .promo_video_service import generate_promo_video
+    from .telegram_service import telegram_service
+
+    post_row = rows[0]
+    post_title = str(post_row.get("title") or f"Archon Promo {post_id[:8]}")
+    try:
+        video_res = await generate_promo_video(post_title, str(post_row.get("content") or ""), config=config)
+        size_mb = video_res["video_size_bytes"] / (1024 * 1024)
+        caption = (
+            f"🎬 15s 行銷短片（9:16）｜{post_title}\n"
+            f"大小：{size_mb:.2f} MB｜LLM Tokens：{video_res['llm_input_tokens']}+{video_res['llm_output_tokens']}"
+        )
+        sent = await telegram_service.send_video(
+            video_res["video_bytes"],
+            caption=caption,
+            filename=f"bob_promo_{post_id[:8]}.mp4",
+            parse_mode="",
+        )
+        return {"status": "processed" if sent else "failed", "action": TelegramBlogAction.PROMO_VIDEO.value, "post_id": post_id}
+    except Exception as exc:
+        logger.error(f"TelegramBlogHandlers: Promo video generation failed for {post_id}: {exc}", exc_info=True)
+        await post_api_fn(
+            "sendMessage",
+            {"chat_id": str(chat_id), "text": f"⚠️ 15s 短片產出失敗（{post_id[:8]}）：{exc}"},
+            config,
+        )
+        return {"status": "failed", "action": TelegramBlogAction.PROMO_VIDEO.value, "post_id": post_id, "error": str(exc)}
+
+
 async def handle_blog_callback_query(
     *,
     action_raw: str,
@@ -180,6 +238,11 @@ async def handle_blog_callback_query(
     """Handle Bob blog approval/rejection/expand callbacks via shared ApprovalManager & chunking SSOT."""
     action = TelegramBlogAction(action_raw)
     sb = get_supabase_client()
+
+    if action == TelegramBlogAction.PROMO_VIDEO:
+        return await _handle_promo_video_callback(
+            sb=sb, post_id=post_id, chat_id=chat_id, callback_id=callback_id, config=config, post_api_fn=post_api_fn
+        )
 
     if action == TelegramBlogAction.EXPAND:
         repo = BaseRepository(sb)
@@ -246,11 +309,17 @@ async def handle_blog_callback_query(
                 word_count=len(post_content) if post_content else None,
             )
             _, pdf_bytes = await render_briefing_assets(deck, BriefingTheme.EDITORIAL, config=config)
+            promo_markup = {
+                "inline_keyboard": [
+                    [{"text": "🎬 產出 15s 行銷短片", "callback_data": f"{TelegramBlogAction.PROMO_VIDEO.value}:{post_id}"}]
+                ]
+            }
             await telegram_service.send_document(
                 pdf_bytes,
                 caption=f"📄 雜誌社論版 PDF｜{post_title}",
                 filename=f"bob_editorial_{post_id[:8]}.pdf",
                 parse_mode="",
+                reply_markup=promo_markup,
             )
         except Exception as e:
             logger.debug(f"TelegramBlogHandlers: Post-approval PDF skipped: {e}")
