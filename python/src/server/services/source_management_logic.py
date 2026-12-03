@@ -101,20 +101,14 @@ async def generate_source_title_and_metadata(
                     else:
                         source_type_info = " (detected from website)"
 
-                prompt = f"""You are creating a title for crawled content that identifies the SERVICE NAME and SOURCE TYPE.
-
-Source ID: {source_id}
-Original URL: {original_url or "Not provided"}
-Display Name: {source_context}
-{source_type_info}
-
-Content sample:
-{sample_content}
-
-Generate a title in this format: "[Service Name] [Source Type]"
-Generate only the title, nothing else."""
-
                 from src.server.services.prompt_service import prompt_service
+                prompt = prompt_service.get_prompt("SOURCE_TITLE_USER_PROMPT").format(
+                    source_id=source_id,
+                    original_url=original_url or "Not provided",
+                    source_context=source_context,
+                    source_type_info=source_type_info,
+                    sample_content=sample_content,
+                )
                 system_prompt = prompt_service.get_prompt("SOURCE_TITLE_GENERATOR")
 
                 response = await client.chat.completions.create(

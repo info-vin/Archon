@@ -115,6 +115,17 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
+### 2026-12-03：Phase 5.30 排程去重、Telegram HTML UX、Alice 情資串接與 Prompt SSOT 清理
+1.  **排程週報去重與時間窗修復**：
+    *   修復排程重複產出與時間窗對齊問題（`scheduler_service.py`、`report_service.py`、`leads_patrol.py`）。
+2.  **Telegram HTML UX 與模組 SSOT/DRY 收斂**：
+    *   升級 `telegram_formatting.py` HTML 格式化，自 `telegram_bot_gateway.py` 拆出 `telegram_blog_handlers.py`（183 行），並將 `telegram_blog_handlers.py`、`telegram_lead_handlers.py`、`telegram_bot_gateway.py` 殘留硬編碼（Telegraph timeout/author、preview/reply 字數、snippet 長度、通用窗口標籤）全數收斂至 `settings.py`（`NotificationConfig` / `CrawlerJobConfig`）SSOT。
+3.  **Alice 情資鏈路與業務開發閉環**：
+    *   更新 `sales_pitch.py`、`ai_operations.py`、`nexus_oracle_agent.py`、`agent_registry.py`、`source_management_logic.py`，強化潛客情資串接與決策者缺口警示。
+4.  **Prompt SSOT 清理與門禁公證**：
+    *   雲端已執行 `migration/20261203_cleanup_orphan_prompts_and_ssot.sql`，清除 8 個孤兒／退役 key（`ALL_PROMPTS: 60`、`Only in Python: 0`、`Remaining orphans: []`）。
+    *   本機 `ruff`、`mypy`（307 檔 0 錯誤）、`pytest`（55 passed, 0 skipped）與 `phase_audit.py --offline`（0 monoliths）全數通過。
+
 ### 2026-12-02：Phase 5.29 Telegram Blog A+B 審批卡、商業雷達去污與 Alice 雙北/ICP 硬化
 1.  **Blog A+B 混合審批卡＋紅旗檢查（復用 `GuardrailService`）**：
     *   擴充 `GuardrailService.find_red_flags` 讀取 SSOT `NotificationConfig.blog_forbidden_terms`，於 `telegram_bot_gateway.py` / `telegram_lead_handlers.py` / `blog_generator.py` 產出含「B2B 受眾、AI 評分、字數、紅旗警示、3 條核心論點、引用來源」之審批卡；僅於紅旗 0 項時建立 Telegraph Instant View（失敗自動降級），並補上 `bg_exp`（Telegram 內展開全文，復用 `split_message_chunks`）與 `NetworkConfig.frontend_url` `/brand` 編輯連結；同步於 `enduser-ui-fe/api/telegram.js` 補齊 `disable_web_page_preview` 轉發。

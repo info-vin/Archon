@@ -137,7 +137,10 @@ async def run_market_report() -> bool:
         # Qualified Leads Only: Filter for high-intent qualified leads
         success, res_dict = base_repo.execute_query(
             supabase.table("leads")
-            .select("id, company_name, job_title, status, enrichment_score, source_job_url, identified_need, track, location, salary, contact_name")
+            .select(
+                "id, company_name, job_title, status, enrichment_score, source_job_url, "
+                "identified_need, track, location, salary, contact_name, company_website, company_employees, industry"
+            )
             .eq("status", "qualified")
             .gt("created_at", last_run_time)
             .order("enrichment_score", desc=True)
@@ -184,26 +187,38 @@ async def run_market_report() -> bool:
             outreach_drafts = [await build_lead_outreach_draft(lead, supabase_client=supabase) for lead in leads[:2]]
             outreach_section = "\n\n".join(outreach_drafts)
 
-            # Terminal Delivery: Push Qualified Sales Battlecard to Telegram
+            # Terminal Delivery: Concise Radar Overview + Enriched Interactive Lead Cards
             try:
+                from src.server.services.enrichment_service import EnrichmentService
+                from src.server.services.system.telegram_bot_gateway import telegram_bot_gateway
                 from src.server.services.system.telegram_service import telegram_service
 
+                top_lines = "\n".join(
+                    f"• {lead['company_name']}（{lead.get('enrichment_score', 0)} 分｜{lead.get('location') or '雙北'}）"
+                    for lead in leads[:3]
+                )
                 telegram_report = (
-                    f"🎯 **【商業雷達：高意向合格潛客戰鬥簡報】**\n"
-                    f"📅 日期：{datetime.now(cst).strftime('%Y-%m-%d %H:%M')}\n"
-                    f"📊 本期篩選出 {len(leads)} 家具備高度系統整合痛點之目標企業：\n\n"
-                    f"{lead_summary}\n\n"
-                    f"✉️ **【客製化痛點破冰信草稿 (一鍵複製)】**\n"
-                    f"{outreach_section}\n\n"
-                    f"💡 **建議業務行動**：請直接複製上述破冰信草稿聯繫刊登窗口，或透過專業社群進行高精準痛點破冰！"
+                    f"🎯 【商業雷達總覽】{datetime.now(cst).strftime('%Y-%m-%d %H:%M')}\n"
+                    f"📊 本期篩選出 {len(leads)} 家高意向潛客：\n"
+                    f"{top_lines}\n"
+                    f"👇 詳細背景與一鍵提案請見下方互動卡片（完整草稿已寫入 Sales Follow-up 工單）。"
                 )
                 await telegram_service.send_message(telegram_report, parse_mode="")
-                logger.info("✅ Clockwork: Dispatched qualified leads battlecard to Telegram.")
-                from src.server.services.system.telegram_bot_gateway import telegram_bot_gateway
+                logger.info("✅ Clockwork: Dispatched concise leads radar overview to Telegram.")
 
                 for lead in leads[:3]:
-                    if lead.get("id"):
-                        await telegram_bot_gateway.send_lead_action_card(lead)
+                    lead_id = lead.get("id")
+                    if not lead_id:
+                        continue
+                    if (not lead.get("company_website") or not lead.get("industry")) and await EnrichmentService.enrich_lead(str(lead_id)):
+                        ok_refetch, refetch_res = base_repo.execute_query(
+                            supabase.table("leads").select("*").eq("id", lead_id).limit(1),
+                            "Refetch enriched lead for Telegram card",
+                        )
+                        refetched = refetch_res.get("data", []) if ok_refetch and isinstance(refetch_res, dict) else []
+                        if refetched:
+                            lead = refetched[0]
+                    await telegram_bot_gateway.send_lead_action_card(lead)
             except Exception as tg_err:
                 logger.warning(f"Clockwork: Telegram delivery failed: {tg_err}")
 

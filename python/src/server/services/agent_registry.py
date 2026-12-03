@@ -7,6 +7,14 @@ from functools import lru_cache
 from typing import Any, NotRequired, TypedDict, cast
 
 from src.server.config.logfire_config import get_logger
+from src.server.prompts import (
+    CLOCKWORK_SYSTEM_PROMPT,
+    DEVBOT_SYSTEM_PROMPT,
+    LIBRARIAN_SYSTEM_PROMPT,
+    MARKETBOT_SYSTEM_PROMPT,
+    POBOT_SYSTEM_PROMPT,
+    WORKFLOW_SUPERVISOR_GENERAL,
+)
 from src.server.services.prompt_service import prompt_service
 
 from ..utils import get_supabase_client
@@ -66,20 +74,20 @@ FALLBACK_AGENT_CONFIG: dict[str, FallbackAgentConfig] = {
     "supervisor": {
         "name": "Archon Supervisor",
         "model_tier": "pro",
-        "system_prompt": "You are Charlie, the Supervisor. Review the conversation history. Decide which worker should act next.",
+        "system_prompt": WORKFLOW_SUPERVISOR_GENERAL,
         "tools": [],
     },
     "market-bot": {
         "name": "Archon MarketBot",
         "model_tier": "lite",
-        "system_prompt": "You are Archon MarketBot, an expert Marketing Content Writer and blog creator. Respond in Traditional Chinese (繁體中文).",
+        "system_prompt": MARKETBOT_SYSTEM_PROMPT,
         "tools": ["search_job_market", "generate_sales_email"], # 合法
         "default_tool": "search_job_market",
     },
     "librarian": {
         "name": "Archon Librarian",
         "model_tier": "lite",
-        "system_prompt": "You are the Librarian of Archon. Manage knowledge and respond in Traditional Chinese (繁體中文).",
+        "system_prompt": LIBRARIAN_SYSTEM_PROMPT,
         "tools": [
             "rag_search_knowledge_base",
             "rag_get_available_sources",
@@ -90,19 +98,19 @@ FALLBACK_AGENT_CONFIG: dict[str, FallbackAgentConfig] = {
     "po-bot": {
         "name": "Archon POBot",
         "model_tier": "pro",
-        "system_prompt": "You are an expert Product Owner. Refine task descriptions into User Stories.",
+        "system_prompt": POBOT_SYSTEM_PROMPT,
         "tools": ["list_projects", "manage_task"], # 合法
     },
     "dev-bot": {
         "name": "Archon DevBot",
         "model_tier": "pro",
-        "system_prompt": "You are Archon DevBot, an expert software engineer. Solve tasks using tools.",
+        "system_prompt": DEVBOT_SYSTEM_PROMPT,
         "tools": ["rag_search_code_examples", "generate_logo", "apply_modification", "execute_shell_command"], # 合法
     },
     "clockwork": {
         "name": "Clockwork (Ops)",
         "model_tier": "lite",
-        "system_prompt": "You are Clockwork, the automated operations and patrol scheduler for Archon.",
+        "system_prompt": CLOCKWORK_SYSTEM_PROMPT,
         "tools": [],
     },
 }
@@ -113,6 +121,7 @@ PROMPT_NAME_MAP: dict[str, str] = {
     "librarian": "LIBRARIAN_SYSTEM_PROMPT",
     "po-bot": "POBOT_SYSTEM_PROMPT",
     "dev-bot": "DEVBOT_SYSTEM_PROMPT",
+    "clockwork": "CLOCKWORK_SYSTEM_PROMPT",
 }
 
 

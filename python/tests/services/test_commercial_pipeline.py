@@ -114,8 +114,8 @@ async def test_leads_patrol_pushes_qualified_battlecard(mock_tg_send, mock_sb_cl
 
         await leads_patrol.run_market_report()
 
-        # Must send Telegram Battlecard
+        # Must send Telegram concise radar overview
         assert mock_tg_send.called
         sent_text = mock_tg_send.call_args.args[0]
-        assert "商業雷達：高意向合格潛客戰鬥簡報" in sent_text
+        assert "商業雷達總覽" in sent_text
         assert "Target Tech" in sent_text

@@ -1,0 +1,183 @@
+"""Telegram Bob blog approval cards, Telegraph Instant View previews, and closed-loop callbacks."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+from enum import StrEnum
+from typing import Any
+
+import httpx
+
+from src.server.config.logfire_config import get_logger
+from src.server.repositories.base_repository import BaseRepository
+from src.server.schemas.settings import NotificationConfig
+from src.server.utils import get_supabase_client
+
+from .telegram_formatting import reply_callback_and_message
+
+logger = get_logger(__name__)
+
+
+class TelegramBlogAction(StrEnum):
+    APPROVE = "bg_ok"
+    REJECT = "bg_no"
+    EXPAND = "bg_exp"
+
+
+_BLOG_PREFIXES = frozenset(action.value for action in TelegramBlogAction)
+
+
+def is_blog_callback(data: str) -> bool:
+    """Return True if callback_data targets Bob's blog approval closed loop."""
+    if ":" not in data:
+        return False
+    prefix, post_id = data.split(":", 1)
+    return prefix in _BLOG_PREFIXES and bool(post_id.strip())
+
+
+async def create_telegraph_preview(title: str, content: str, config: NotificationConfig) -> str | None:
+    """Create a Telegraph Instant View preview page; return None cleanly if unconfigured or failed."""
+    token = (config.telegraph_access_token or "").strip()
+    api_url = (config.telegraph_api_url or "").strip().rstrip("/")
+    if not token or not api_url or not content.strip():
+        return None
+
+    nodes = [{"tag": "p", "children": [line.strip()]} for line in content.splitlines() if line.strip()]
+    if not nodes:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=config.telegraph_timeout) as client:
+            resp = await client.post(
+                f"{api_url}/createPage",
+                data={
+                    "access_token": token,
+                    "title": title[:256],
+                    "author_name": config.telegraph_author_name,
+                    "content": json.dumps(nodes[:200], ensure_ascii=False),
+                    "return_content": "false",
+                },
+            )
+        data = resp.json() if resp.status_code == 200 else {}
+        if isinstance(data, dict) and data.get("ok") and isinstance(data.get("result"), dict):
+            return str(data["result"].get("url") or "") or None
+    except Exception as e:
+        logger.warning(f"TelegramBlogHandlers: Telegraph preview failed (degrading cleanly): {e}")
+    return None
+
+
+def build_blog_card_payload(
+    post_id: str,
+    title: str,
+    excerpt: str,
+    chat_id: str,
+    *,
+    ai_score: int | None = None,
+    word_count: int | None = None,
+    key_points: list[str] | None = None,
+    used_references: list[str] | None = None,
+    red_flags: list[str] | None = None,
+    preview_url: str | None = None,
+    edit_url: str | None = None,
+) -> dict[str, Any]:
+    """Build an A+B hybrid Telegram approval card with key points, red-flag audit, and Instant View."""
+    meta_parts = ["受眾：B2B 決策者"]
+    if ai_score is not None:
+        meta_parts.append(f"AI 評分：{ai_score}")
+    if word_count is not None:
+        meta_parts.append(f"字數：{word_count}")
+
+    lines = ["📝 【Bob 每日文章待審核】", f"標題：{title}", " ｜ ".join(meta_parts)]
+    if red_flags:
+        lines.append(f"🚩 紅旗警示：偵測到異常詞（{', '.join(red_flags)}），建議退回重寫")
+    else:
+        lines.append("✅ 紅旗檢查通過（0 項內部詞／受眾偏移）")
+
+    snippet_limit = NotificationConfig().telegram_snippet_length
+    cleaned_points = [str(p).strip() for p in (key_points or []) if str(p).strip()][:3]
+    if cleaned_points:
+        lines.append("📌 核心論點：")
+        lines.extend(f" • {pt[:snippet_limit]}" for pt in cleaned_points)
+    elif (excerpt or "").strip():
+        lines.append(f"摘要：{excerpt.strip()[:snippet_limit]}")
+
+    refs = [str(r).strip() for r in (used_references or []) if str(r).strip()][:5]
+    if refs:
+        lines.append(f"引用來源：{'、'.join(refs)}")
+    if preview_url:
+        lines.append(f"⚡ Instant View 全文預覽：{preview_url}")
+
+    row_read: list[dict[str, str]] = [
+        {"text": "📄 展開全文 (TG內)", "callback_data": f"{TelegramBlogAction.EXPAND.value}:{post_id}"}
+    ]
+    if edit_url:
+        row_read.append({"text": "📖 後台編輯 ↗", "url": edit_url})
+    row_actions = [
+        {"text": "✅ 核准發布", "callback_data": f"{TelegramBlogAction.APPROVE.value}:{post_id}"},
+        {"text": "❌ 退回重寫", "callback_data": f"{TelegramBlogAction.REJECT.value}:{post_id}"},
+    ]
+    return {
+        "chat_id": str(chat_id),
+        "text": "\n".join(lines),
+        "disable_web_page_preview": not bool(preview_url),
+        "reply_markup": {"inline_keyboard": [row_read, row_actions]},
+    }
+
+
+async def handle_blog_callback_query(
+    *,
+    action_raw: str,
+    post_id: str,
+    chat_id: int | str,
+    callback_id: str,
+    config: NotificationConfig,
+    post_api_fn: Callable[[str, dict[str, Any], NotificationConfig], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Handle Bob blog approval/rejection/expand callbacks via shared ApprovalManager & chunking SSOT."""
+    action = TelegramBlogAction(action_raw)
+    sb = get_supabase_client()
+
+    if action == TelegramBlogAction.EXPAND:
+        repo = BaseRepository(sb)
+        ok, res = await asyncio.to_thread(
+            repo.execute_query,
+            sb.table("blog_posts").select("title, content").eq("id", post_id).limit(1),
+            "Fetch blog post for Telegram expand",
+        )
+        rows = res.get("data", []) if ok and isinstance(res, dict) else []
+        if not rows:
+            msg = f"⚠️ 找不到文章（{post_id[:8]}）"
+            if callback_id:
+                await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": msg}, config)
+            return {"status": "not_found", "action": action.value, "post_id": post_id}
+
+        from .telegram_service import telegram_service
+
+        post_row = rows[0]
+        header = f"📄 【全文檢視】{post_row.get('title') or ''}\n\n"
+        chunks = telegram_service.split_message_chunks(f"{header}{post_row.get('content') or ''}")
+        if callback_id:
+            await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"📄 展開全文（共 {len(chunks)} 則）"}, config)
+        for chunk in chunks:
+            await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": chunk, "disable_web_page_preview": True}, config)
+        return {"status": "processed", "action": action.value, "post_id": post_id, "chunks": len(chunks)}
+
+    from src.server.services.marketing.content_handler import ApprovalManager
+
+    approved = action == TelegramBlogAction.APPROVE
+    ok = await ApprovalManager(sb).process_approval(
+        item_type="blog",
+        item_id=post_id,
+        action="approve" if approved else "reject",
+        notes="Approved via Telegram" if approved else "Rejected via Telegram",
+    )
+    reply = (
+        f"✅ 已核准發布文章（{post_id[:8]}）"
+        if (ok and approved)
+        else f"📝 已退回文章重寫（{post_id[:8]}）"
+        if ok
+        else f"⚠️ 找不到或無法更新文章（{post_id[:8]}）"
+    )
+    await reply_callback_and_message(post_api_fn, config, chat_id, callback_id, reply, reply)
+    return {"status": "processed" if ok else "failed", "action": action.value, "post_id": post_id}

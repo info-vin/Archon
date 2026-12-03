@@ -205,5 +205,8 @@ class NexusOracleAgent(BaseAgent[NexusDependencies, ConsolidatedNexusState]):
         return agent
 
     def get_system_prompt(self) -> str:
-        """Get the base system prompt."""
-        return "You are Charlie's strategic dashboard orchestrator. Your objective is to digest multiple raw system metric sources and consolidate them. Ensure pending blog drafts are formatted as type: 'blog' inside short_term_kpis['pending_approvals']."
+        """Get the base system prompt from PromptService SSOT."""
+        from src.server.services.prompt_service import prompt_service
+        from src.server.services.shared_constants import PromptNameEnum
+
+        return str(prompt_service.get_prompt(PromptNameEnum.NEXUS_ORACLE_AGENT_PROMPT))

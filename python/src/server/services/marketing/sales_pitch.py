@@ -64,6 +64,8 @@ class SalesPitchGenerator:
                     ("Salary", "salary"),
                     ("Contact", "contact_name"),
                     ("Industry", "industry"),
+                    ("Employees", "company_employees"),
+                    ("Website", "company_website"),
                     ("Identified Need", "identified_need"),
                 ):
                     val = context.get(key)

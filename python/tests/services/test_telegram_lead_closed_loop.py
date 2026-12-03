@@ -99,9 +99,21 @@ def test_build_lead_card_payload_tracks_and_64byte_limit() -> None:
     assert all(len(cb.encode("utf-8")) <= 64 for cb in both_buttons)
     assert all(is_lead_callback(cb) for cb in both_buttons)
 
-    alice_payload = build_lead_card_payload({**base, "track": "alice"}, "10001")
+    alice_payload = build_lead_card_payload(
+        {
+            **base,
+            "track": "alice",
+            "company_website": "https://example.com",
+            "industry": "生技醫療",
+            "company_employees": "80人",
+        },
+        "10001",
+    )
     alice_row0 = [btn["callback_data"] for btn in alice_payload["reply_markup"]["inline_keyboard"][0]]
     assert alice_row0 == [f"ld_a:{lead_id}"]
+    assert "產業：生技醫療 | 規模：80人" in alice_payload["text"]
+    alice_urls = [btn["url"] for btn in alice_payload["reply_markup"]["inline_keyboard"][1]]
+    assert "https://example.com" in alice_urls
 
 
 @pytest.mark.asyncio

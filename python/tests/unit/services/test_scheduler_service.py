@@ -295,6 +295,27 @@ async def test_schedule_stateful_job_skips_last_run_on_false():
 
 
 @pytest.mark.asyncio
+async def test_acquire_job_lease_prevents_concurrent_duplicate_run():
+    from datetime import UTC, datetime
+    from unittest.mock import MagicMock
+
+    recent_iso = datetime.now(UTC).isoformat()
+    svc_mock = MagicMock()
+    svc_mock.get_setting.return_value = recent_iso
+
+    with patch("src.server.services.settings_service.SettingsService", return_value=svc_mock):
+        acquired = await scheduler_service._acquire_job_lease("daily_executive_summary", cooldown_secs=120)
+    assert acquired is False
+    svc_mock.set_setting.assert_not_called()
+
+    svc_mock.get_setting.return_value = None
+    with patch("src.server.services.settings_service.SettingsService", return_value=svc_mock):
+        acquired_fresh = await scheduler_service._acquire_job_lease("daily_executive_summary", cooldown_secs=120)
+    assert acquired_fresh is True
+    svc_mock.set_setting.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_task_dispatcher_clears_reclaimed_retry_before_dispatch():
     from unittest.mock import AsyncMock, MagicMock
 

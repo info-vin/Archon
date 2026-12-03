@@ -7,6 +7,8 @@ from __future__ import annotations
 import base64
 import json
 import re
+from collections.abc import Awaitable, Callable
+from html import escape
 from typing import Any
 
 import httpx
@@ -113,3 +115,77 @@ def build_media_direct_form(
     if reply_markup:
         form["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
     return form
+
+
+def _format_inline_telegram_html(escaped_line: str) -> str:
+    """Convert markdown inline bold, code, and links on an HTML-escaped line."""
+    out = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2">\1</a>', escaped_line)
+    out = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", out)
+    out = re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
+    return out
+
+
+def markdown_report_to_telegram_html(text: str) -> str:
+    """Convert Markdown executive reports (headings, bold, GFM tables) to clean Telegram HTML."""
+    if not text:
+        return ""
+
+    out_lines: list[str] = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            out_lines.append("")
+            continue
+        if re.match(r"^-{3,}$", stripped):
+            out_lines.append("────────────")
+            continue
+        if re.match(r"^\|[\s:\-|]+\|$", stripped):
+            continue
+
+        heading_match = re.match(r"^#{1,6}\s+(.+)$", stripped)
+        if heading_match:
+            clean_heading = heading_match.group(1).replace("**", "").strip()
+            out_lines.append(f"<b>{escape(clean_heading, quote=False)}</b>")
+            continue
+
+        if stripped.startswith("|") and stripped.endswith("|"):
+            cells = [c.replace("**", "").strip() for c in stripped.strip("|").split("|")]
+            cells = [c for c in cells if c]
+            if not cells:
+                continue
+            if len(cells) == 1:
+                out_lines.append(f"• {escape(cells[0], quote=False)}")
+            elif len(cells) == 2:
+                out_lines.append(f"• <b>{escape(cells[0], quote=False)}</b>：{escape(cells[1], quote=False)}")
+            else:
+                rest = "｜".join(escape(c, quote=False) for c in cells[1:])
+                out_lines.append(f"• <b>{escape(cells[0], quote=False)}</b>：{rest}")
+            continue
+
+        escaped = escape(raw_line, quote=False)
+        out_lines.append(_format_inline_telegram_html(escaped))
+
+    collapsed = re.sub(r"\n{3,}", "\n\n", "\n".join(out_lines))
+    return collapsed.strip()
+
+
+async def reply_callback_and_message(
+    post_api_fn: Callable[[str, dict[str, Any], Any], Awaitable[dict[str, Any]]],
+    config: Any,
+    chat_id: int | str,
+    callback_id: str,
+    callback_text: str,
+    message_text: str,
+    *,
+    reply_markup: dict[str, Any] | None = None,
+    disable_preview: bool = False,
+) -> None:
+    """Shared DRY helper to acknowledge a Telegram callback query and send a follow-up message."""
+    if callback_id:
+        await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": callback_text}, config)
+    payload: dict[str, Any] = {"chat_id": str(chat_id), "text": message_text}
+    if disable_preview:
+        payload["disable_web_page_preview"] = True
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    await post_api_fn("sendMessage", payload, config)

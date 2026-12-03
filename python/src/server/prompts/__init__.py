@@ -254,6 +254,38 @@ ALICE_INFER_NEED_DEFAULT = (
     "Desc: {desc}"
 )
 
+MARKETBOT_SYSTEM_PROMPT = "You are Archon MarketBot, an expert Marketing Content Writer and blog creator. Respond in Traditional Chinese (繁體中文)."
+POBOT_SYSTEM_PROMPT = "You are an expert Product Owner. Refine task descriptions into User Stories."
+DEVBOT_SYSTEM_PROMPT = "You are Archon DevBot, an expert software engineer. Solve tasks using tools."
+CLOCKWORK_SYSTEM_PROMPT = "You are Clockwork, the automated operations and patrol scheduler for Archon."
+
+SOURCE_TITLE_USER_PROMPT = (
+    "You are creating a title for crawled content that identifies the SERVICE NAME and SOURCE TYPE.\n\n"
+    "Source ID: {source_id}\n"
+    "Original URL: {original_url}\n"
+    "Display Name: {source_context}\n"
+    "{source_type_info}\n\n"
+    "Content sample:\n"
+    "{sample_content}\n\n"
+    'Generate a title in this format: "[Service Name] [Source Type]"\n'
+    "Generate only the title, nothing else."
+)
+
+POBOT_REFINEMENT_PROMPT = (
+    "You are POBot, an expert Product Owner.\n"
+    "Refine the following task into a professional, structured specification.\n\n"
+    "TASK TITLE: {title}\n"
+    "RAW DESCRIPTION: {description}\n\n"
+    "RELEVANT PROJECT CONTEXT (from RAG):\n"
+    "{context_str}\n\n"
+    "FORMAT:\n"
+    "1. **Goal**: One sentence high-level goal.\n"
+    '2. **User Stories**: At least 2-3 stories in "As a... I want to... so that..." format.\n'
+    "3. **Acceptance Criteria**: Detailed bullet points.\n"
+    "4. **Technical Considerations**: Constraints or hints (based on context if applicable).\n\n"
+    "KEEP IT CONCISE AND ACTIONABLE."
+)
+
 ALL_PROMPTS = {
     "SVG_LOGO_SYSTEM": SVG_LOGO_SYSTEM_PROMPT,
     "BLOG_DRAFT": BLOG_DRAFT_SYSTEM_PROMPT,
@@ -266,6 +298,13 @@ ALL_PROMPTS = {
     "MONTHLY_EXECUTIVE_SUMMARY": MONTHLY_EXECUTIVE_SUMMARY_DEFAULT,
     "ENGINEERING_RETRO_DEFAULT": ENGINEERING_RETRO_DEFAULT,
     "LIBRARIAN_SYSTEM": LIBRARIAN_SYSTEM_PROMPT,
+    "LIBRARIAN_SYSTEM_PROMPT": LIBRARIAN_SYSTEM_PROMPT,
+    "MARKETBOT_SYSTEM_PROMPT": MARKETBOT_SYSTEM_PROMPT,
+    "POBOT_SYSTEM_PROMPT": POBOT_SYSTEM_PROMPT,
+    "DEVBOT_SYSTEM_PROMPT": DEVBOT_SYSTEM_PROMPT,
+    "CLOCKWORK_SYSTEM_PROMPT": CLOCKWORK_SYSTEM_PROMPT,
+    "SOURCE_TITLE_USER_PROMPT": SOURCE_TITLE_USER_PROMPT,
+    "POBOT_REFINEMENT_PROMPT": POBOT_REFINEMENT_PROMPT,
     "EMBED_CONTEXT_GENERATOR": EMBED_CONTEXT_GENERATOR_PROMPT,
     "data_extraction_prompt": DATA_EXTRACTION_PROMPT_DEFAULT,
     "DATA_EXTRACTION_EXPERT": DATA_EXTRACTION_EXPERT_PROMPT,

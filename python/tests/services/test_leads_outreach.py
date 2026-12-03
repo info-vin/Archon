@@ -87,10 +87,10 @@ async def test_run_market_report_creates_outreach_and_followup_task(
     # Verify Market task created
     assert mock_create_task.call_count == 2
 
-    # Verify Telegram message includes outreach draft
+    # Verify Telegram concise radar overview includes company name
     mock_tg_send.assert_awaited_once()
     tg_content = mock_tg_send.call_args[0][0]
-    assert "客製化痛點破冰信草稿" in tg_content
+    assert "商業雷達總覽" in tg_content
     assert "聯發創想股份有限公司" in tg_content
 
     # Verify Sales follow-up task

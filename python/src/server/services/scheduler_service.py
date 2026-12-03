@@ -175,6 +175,24 @@ class SchedulerService:
         )
         logger.info(f"✅ Scheduled Stateless: {job_id} (Start: +{delay_mins}m, Loop: {interval_mins}m)")
 
+    async def _acquire_job_lease(self, job_id: str, cooldown_secs: int = 120) -> bool:
+        """Prevent near-simultaneous cross-instance runs (e.g. local + HF Space) via short lease key."""
+        try:
+            from src.server.services.settings_service import SettingsService
+
+            svc = SettingsService()
+            lease_key = f"SCHEDULER_LEASE_{job_id.upper()}"
+            now_utc = datetime.now(UTC)
+            raw = svc.get_setting(lease_key)
+            if raw:
+                lease_dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if (now_utc - lease_dt).total_seconds() < cooldown_secs:
+                    return False
+            svc.set_setting(lease_key, now_utc.isoformat())
+        except Exception as e:
+            logger.debug(f"Scheduler: Lease check skipped for {job_id}: {e}")
+        return True
+
     def _build_stateful_wrapper(
         self,
         job_func: Callable[..., Any],
@@ -187,6 +205,9 @@ class SchedulerService:
         async def wrapper() -> None:
             should_run, reason = await check_func(job_id, trigger=trigger) if trigger is not None else await check_func(job_id)
             if should_run:
+                if not await self._acquire_job_lease(job_id):
+                    logger.info(f"⏭️ {label.split(' ', 1)[-1]}: Skipped '{job_id}' (Active cross-instance lease)")
+                    return
                 logger.info(f"{label}: Executing stateful job '{job_id}'")
                 try:
                     result = await job_func()

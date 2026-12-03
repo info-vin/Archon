@@ -141,7 +141,7 @@ async def test_run_weekly_executive_summary_success(
     mock_send_telegram.assert_awaited_once()
     tg_msg = mock_send_telegram.call_args[0][0]
     assert "Mocked Weekly Map-Reduce Output" in tg_msg
-    assert "🎧 **Listen to Podcast**: [Audio Link](https://mock.supabase.co/storage/audio.wav)" in tg_msg
+    assert '🎧 <b>Listen to Podcast</b>: <a href="https://mock.supabase.co/storage/audio.wav">Audio Link</a>' in tg_msg
     assert "星環 Weekly 已產出" in tg_msg
     assert "👉 完整數據與儀表板請至 Admin UI 查看" in tg_msg
 
@@ -269,8 +269,45 @@ async def test_send_summary_telegram_weekly_does_not_record_delivery(mock_send_t
         task_id="weekly-1",
     )
     assert success is True
+    assert mock_send_telegram.await_args.kwargs["parse_mode"] == "HTML"
     assert mock_send_telegram.await_args.kwargs["record_delivery"] is False
     mock_dispatch_voice.assert_not_awaited()
+
+
+def test_markdown_report_to_telegram_html_renders_clean_html():
+    from src.server.services.system.telegram_formatting import markdown_report_to_telegram_html
+
+    raw_md = (
+        "### 🎯 下一步行動\n"
+        "1. **優先跟進** `Acme <Corp>`\n\n"
+        "---\n\n"
+        "### 📊 佐證數據\n"
+        "| 營運指標項目 | 數據表現 | 備註說明 |\n"
+        "| :--- | :--- | :--- |\n"
+        "| **新增潛客總數** | 21 家 | qualified 12 家 |\n"
+    )
+    rendered = markdown_report_to_telegram_html(raw_md)
+    assert "###" not in rendered
+    assert "| :--- |" not in rendered
+    assert "<b>🎯 下一步行動</b>" in rendered
+    assert "<b>優先跟進</b> <code>Acme &lt;Corp&gt;</code>" in rendered
+    assert "• <b>新增潛客總數</b>：21 家｜qualified 12 家" in rendered
+
+
+@pytest.mark.asyncio
+async def test_create_summary_task_and_log_skips_duplicate_same_day_task():
+    with (
+        patch("src.server.services.scheduler.utils.get_default_project_id", return_value="proj-1"),
+        patch.object(report_service, "execute_query", return_value=(True, {"data": [{"id": "existing-1", "status": "done"}]})),
+        patch("src.server.services.projects.task_service.task_service.create_task", new_callable=AsyncMock) as mock_create,
+    ):
+        await report_service._create_summary_task_and_log(
+            days=1,
+            title_prefix="Daily",
+            task_desc="Summary",
+            log_details={"type": "daily_executive_summary"},
+        )
+    mock_create.assert_not_awaited()
 
 
 def test_get_logs_context_aggregation_and_sanitization():

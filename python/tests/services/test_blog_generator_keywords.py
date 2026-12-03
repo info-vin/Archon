@@ -143,7 +143,7 @@ async def test_draft_daily_market_report_physical_sends_telegram_card_on_success
 async def test_telegram_blog_approval_callbacks() -> None:
     from src.server.schemas.settings import NotificationConfig
     from src.server.services.guardrail_service import GuardrailService
-    from src.server.services.system.telegram_lead_handlers import (
+    from src.server.services.system.telegram_blog_handlers import (
         build_blog_card_payload,
         handle_blog_callback_query,
         is_blog_callback,
@@ -181,7 +181,7 @@ async def test_telegram_blog_approval_callbacks() -> None:
     post_api_fn = AsyncMock(return_value={"ok": True})
     mock_process = AsyncMock(return_value=True)
     with (
-        patch("src.server.services.system.telegram_lead_handlers.get_supabase_client", return_value=MagicMock()),
+        patch("src.server.services.system.telegram_blog_handlers.get_supabase_client", return_value=MagicMock()),
         patch("src.server.services.marketing.content_handler.ApprovalManager.process_approval", mock_process),
     ):
         res = await handle_blog_callback_query(
@@ -202,13 +202,13 @@ async def test_telegram_blog_approval_callbacks() -> None:
 @pytest.mark.asyncio
 async def test_telegram_blog_expand_and_telegraph_degradation() -> None:
     from src.server.schemas.settings import NotificationConfig
+    from src.server.services.system.telegram_blog_handlers import handle_blog_callback_query
     from src.server.services.system.telegram_bot_gateway import TelegramBotGateway
-    from src.server.services.system.telegram_lead_handlers import handle_blog_callback_query
 
     post_api_fn = AsyncMock(return_value={"ok": True})
     mock_sb = MagicMock()
     with (
-        patch("src.server.services.system.telegram_lead_handlers.get_supabase_client", return_value=mock_sb),
+        patch("src.server.services.system.telegram_blog_handlers.get_supabase_client", return_value=mock_sb),
         patch(
             "src.server.repositories.base_repository.BaseRepository.execute_query",
             return_value=(True, {"data": [{"title": "Title A", "content": "Paragraph 1\nParagraph 2"}]}),

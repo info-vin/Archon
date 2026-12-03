@@ -108,12 +108,16 @@ class NotificationConfig(BaseModel):
     telegram_timeout: float = Field(default=30.0, alias="TELEGRAM_TIMEOUT")
     telegram_retries: int = Field(default=3, alias="TELEGRAM_RETRIES")
     telegram_snippet_length: int = Field(default=150, alias="TELEGRAM_SNIPPET_LENGTH")
+    telegram_preview_max_chars: int = Field(default=800, alias="TELEGRAM_PREVIEW_MAX_CHARS")
+    telegram_reply_max_chars: int = Field(default=3100, alias="TELEGRAM_REPLY_MAX_CHARS")
     blog_forbidden_terms: str = Field(
         default="Decisions API,A類,B類,C類,信心,求職,應徵,面試,履歷",
         alias="BLOG_FORBIDDEN_TERMS",
     )
     telegraph_api_url: str = Field(default="https://api.telegra.ph", alias="TELEGRAPH_API_URL")
     telegraph_access_token: str | None = Field(default=None, alias="TELEGRAPH_ACCESS_TOKEN")
+    telegraph_timeout: float = Field(default=5.0, alias="TELEGRAPH_TIMEOUT")
+    telegraph_author_name: str = Field(default="Archon Bob", alias="TELEGRAPH_AUTHOR_NAME")
 
     @model_validator(mode="before")
     @classmethod
@@ -264,6 +268,7 @@ class CrawlerJobConfig(BaseModel):
     dual_track_exclude_title_keywords: str = Field(default="實習,工讀,兼職,intern,儲備人才", alias="DUAL_TRACK_EXCLUDE_TITLE_KEYWORDS")
     dual_track_exclude_salary_keywords: str = Field(default="時薪", alias="DUAL_TRACK_EXCLUDE_SALARY_KEYWORDS")
     lead_followup_days: int = Field(default=3, alias="LEAD_FOLLOWUP_DAYS")
+    generic_contact_labels: str = Field(default="HR,未提供", alias="GENERIC_CONTACT_LABELS")
     linkedin_xray_roles: str = Field(
         default="CEO OR CTO OR VP OR 總經理 OR 執行長 OR 資訊長",
         alias="LINKEDIN_XRAY_ROLES",

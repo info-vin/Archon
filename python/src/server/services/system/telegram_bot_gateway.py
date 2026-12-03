@@ -23,6 +23,12 @@ from src.server.services.guardrail_service import GuardrailService
 from src.server.services.settings_service import SettingsService
 from src.server.utils import get_supabase_client
 
+from .telegram_blog_handlers import (
+    build_blog_card_payload,
+    create_telegraph_preview,
+    handle_blog_callback_query,
+    is_blog_callback,
+)
 from .telegram_command_handlers import (
     create_inbound_task,
     dispatch_inbound_task,
@@ -31,13 +37,10 @@ from .telegram_command_handlers import (
     send_task_completion_notification,
 )
 from .telegram_executive_card import handle_executive_decision_callback, is_executive_decision_callback
+from .telegram_formatting import reply_callback_and_message
 from .telegram_lead_handlers import (
-    build_blog_card_payload,
     build_lead_card_payload,
-    create_telegraph_preview,
-    handle_blog_callback_query,
     handle_lead_callback_query,
-    is_blog_callback,
     is_lead_callback,
 )
 from .telegram_service import telegram_service
@@ -110,7 +113,7 @@ class TelegramBotGateway:
 
         payload: dict[str, Any] = {
             "chat_id": str(target_chat),
-            "text": f"🛡️ *待審批動作*\n*{title}*\n\n{summary[:800]}",
+            "text": f"🛡️ *待審批動作*\n*{title}*\n\n{summary[:cfg.telegram_preview_max_chars]}",
             "parse_mode": "Markdown",
             "reply_markup": {
                 "inline_keyboard": [
@@ -257,9 +260,7 @@ class TelegramBotGateway:
             if approved
             else f"❌ 已退回 ({item_id[:8]})。"
         )
-        if callback_id:
-            await self._post_telegram_api("answerCallbackQuery", {"callback_query_id": callback_id, "text": reply_text}, config)
-        await self._post_telegram_api("sendMessage", {"chat_id": str(chat_id), "text": reply_text}, config)
+        await reply_callback_and_message(self._post_telegram_api, config, chat_id, callback_id, reply_text, reply_text)
         return {"status": "processed", "action": action.value, "approval_id": item_id, "resumed": resumed}
 
     async def _handle_message(

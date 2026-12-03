@@ -211,6 +211,22 @@ class ReportService(BaseRepository):
         end_date = datetime.now(CST)
         start_date = end_date - timedelta(days=days)
         task_title = f"[{title_prefix}] Executive Summary ({start_date.strftime('%Y-%m-%d')} ~ {end_date.strftime('%Y-%m-%d')})"
+        dedup_ok, dedup_res = self.execute_query(
+            self.supabase_client.table("archon_tasks")  # 合法
+            .select("id, status")
+            .eq("title", task_title)
+            .neq("status", "failed")
+            .limit(1),
+            "Check existing summary task",
+            require_data=False,
+        )
+        existing_tasks = dedup_res.get("data") if dedup_ok and isinstance(dedup_res, dict) else None
+        if isinstance(existing_tasks, list) and existing_tasks:
+            logger.info(
+                f"⏭️ ReportService: Skipping duplicate {title_prefix} summary; existing task {existing_tasks[0].get('id')}"
+            )
+            return
+
         success, tr = await task_service.create_task(
             project_id=p_id, title=task_title, description=task_desc, assignee_id=assignee_id, feature=feature
         )
@@ -244,19 +260,25 @@ class ReportService(BaseRepository):
         self, title_prefix: str, content: str, task_id: str,
         start_date: datetime | None = None, end_date: datetime | None = None,
     ) -> bool:
-        """Dispatches finished executive summary content to Telegram with Admin UI deep link and Dual-Voice Briefings."""
+        """Dispatches finished executive summary content to Telegram as clean HTML with Admin UI link."""
+        from html import escape
+
         from src.server.schemas.settings import NetworkConfig
         from src.server.services.report_enrichment_service import report_enrichment_service
+        from src.server.services.system.telegram_formatting import markdown_report_to_telegram_html
         from src.server.services.system.telegram_service import telegram_service
 
-        frontend_url = NetworkConfig().frontend_url
+        frontend_url = NetworkConfig().frontend_url.rstrip("/")
         date_str = f"📅 區間: {start_date.strftime('%Y-%m-%d')} ~ {end_date.strftime('%Y-%m-%d')}\n\n" if start_date and end_date else ""
+        header = escape(f"🚨 [Archon 系統通知] 星環 {title_prefix} 已產出", quote=False)
+        body_html = markdown_report_to_telegram_html(content.strip())
+        dashboard_url = escape(f"{frontend_url}/#/dashboard?taskId={task_id}", quote=True)
         telegram_msg = (
-            f"🚨 **[Archon 系統通知] 星環 {title_prefix} 已產出**\n{date_str}{content.strip()}\n\n"
-            f"👉 完整數據與儀表板請至 Admin UI 查看：[點擊前往]({frontend_url}/#/dashboard?taskId={task_id})"
+            f"<b>{header}</b>\n{date_str}{body_html}\n\n"
+            f'👉 完整數據與儀表板請至 Admin UI 查看：<a href="{dashboard_url}">點擊前往</a>'
         )
         is_sent = await telegram_service.send_message(
-            telegram_msg, record_delivery=title_prefix.startswith("Daily")
+            telegram_msg, parse_mode="HTML", record_delivery=title_prefix.startswith("Daily")
         )
         if title_prefix == "Daily":
             await report_enrichment_service.dispatch_dual_voice_briefings(content)

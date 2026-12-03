@@ -40,30 +40,13 @@ async def refine_task_description_logic(supabase_client: 'Client', title: str, d
             context_str = "\n".join(snippets)
             logger.info(f"POBot RAG found {len(snippets)} context snippets")
 
-        # 2. Construct Prompt with Context
-        prompt = (
-            textwrap.dedent(
-                f"""
-            You are POBot, an expert Product Owner.
-            Refine the following task into a professional, structured specification.
+        # 2. Construct Prompt with Context via PromptService SSOT
+        from src.server.services.prompt_service import prompt_service
 
-            TASK TITLE: {title}
-            RAW DESCRIPTION: {description}
-
-            RELEVANT PROJECT CONTEXT (from RAG):
-            {{context_str}}
-
-            FORMAT:
-            1. **Goal**: One sentence high-level goal.
-            2. **User Stories**: At least 2-3 stories in "As a... I want to... so that..." format.
-            3. **Acceptance Criteria**: Detailed bullet points.
-            4. **Technical Considerations**: Constraints or hints (based on context if applicable).
-
-            KEEP IT CONCISE AND ACTIONABLE.
-        """
-            )
-            .format(context_str=context_str)
-            .strip()
+        prompt = prompt_service.get_prompt("POBOT_REFINEMENT_PROMPT").format(
+            title=title,
+            description=description,
+            context_str=context_str,
         )
 
         # 3. Generate Content using official SDK
