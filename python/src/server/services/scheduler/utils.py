@@ -15,7 +15,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from src.server.config.logfire_config import get_logger
 from src.server.repositories.base_repository import BaseRepository
 from src.server.schemas.settings import ProjectConfig, SchedulerConfig
-from src.server.services.shared_constants import AI_AGENT_ROLES, AgentUUIDs
+from src.server.services.shared_constants import AgentUUIDs, normalize_agent_identity  # noqa: F401
 from src.server.utils import get_supabase_client
 
 logger = get_logger(__name__)
@@ -122,24 +122,7 @@ def get_default_project_id(supabase: Any = None, error_context: str = "Get defau
     return None
 
 
-def normalize_agent_identity(agent_id_or_name: str | None) -> tuple[str, str]:
-    """
-    Resolves any agent UUID or display name to (canonical_uuid, display_name) using AI_AGENT_ROLES SSOT.
-    If not an AI agent in AI_AGENT_ROLES, returns (str(agent_id_or_name), str(agent_id_or_name)).
-    """
-    if not agent_id_or_name:
-        return "", ""
 
-    raw = str(agent_id_or_name).strip()
-    for role_name, role_uuid in AI_AGENT_ROLES.items():
-        if raw == role_uuid or raw == role_name:
-            return role_uuid, role_name
-
-    for role_name, role_uuid in AI_AGENT_ROLES.items():
-        if role_name.startswith(raw) or raw in role_name:
-            return role_uuid, role_name
-
-    return raw, raw
 
 
 def log_patrol_event(

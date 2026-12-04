@@ -391,6 +391,26 @@ def test_manual_job_map_and_last_run_prefix_ssot():
         assert scheduler_service.last_run_prefix() == "HF_LAST_RUN_"
 
 
+def test_supervisor_config_independent_of_apscheduler_and_fallback_header():
+    from src.server.services.agent_registry import get_agent_config
+    from src.server.services.agent_service import AgentService
+    from src.server.services.shared_constants import AgentUUIDs, normalize_agent_identity
+
+    canon_id, _ = normalize_agent_identity(AgentUUIDs.SUPERVISOR)
+    assert canon_id == AgentUUIDs.SUPERVISOR
+
+    with patch.dict("sys.modules", {"apscheduler": None, "apscheduler.triggers": None}):
+        cfg = get_agent_config(AgentUUIDs.SUPERVISOR)
+    assert cfg is not None
+
+    err_header = AgentService._format_fallback_header("Supervisor Error: No module named 'apscheduler'")
+    assert "No module named 'apscheduler'" in err_header
+    assert "未能在時限內收斂" not in err_header
+    timeout_header = AgentService._format_fallback_header("Workflow execution timeout after 300s")
+    assert "未能在時限內收斂" in timeout_header
+
+
+
 
 
 

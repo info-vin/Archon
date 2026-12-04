@@ -222,7 +222,7 @@ class AgentService:
                         task_type=task_type,
                         task_data=task_data,
                         log_label="WorkflowEngine failed for Daily Summary",
-                        fallback_header="⚠️ **【注意】多 Agent 協同討論未能在時限內收斂 (Fallback 降級報告)**",
+                        fallback_header=self._format_fallback_header(str(err_msg)),
                     )
 
         except httpx.RequestError as net_err:
@@ -259,7 +259,7 @@ class AgentService:
                     task_type=task_type,
                     task_data=task_data,
                     log_label="In-process WorkflowEngine failed for Daily Summary",
-                    fallback_header="⚠️ **【注意】多 Agent 協同討論未能在時限內收斂 (Fallback 降級報告)**",
+                    fallback_header=self._format_fallback_header(str(err_msg)),
                 )
                 return
             except Exception as in_proc_err:
@@ -319,6 +319,13 @@ class AgentService:
             await telegram_bot_gateway.notify_task_completion(
                 task_id=task_id, task_title=task_title, content=str(final_result), success=True
             )
+
+    @staticmethod
+    def _format_fallback_header(err_msg: str) -> str:
+        clean_err = " ".join(str(err_msg or "Unknown error").split())[:160]
+        if "timeout" in clean_err.lower() or "超時" in clean_err or "時限" in clean_err:
+            return "⚠️ **【注意】多 Agent 協同討論未能在時限內收斂 (Fallback 降級報告)**"
+        return f"⚠️ **【注意】多 Agent 協同執行失敗：{clean_err} (Fallback 降級報告)**"
 
     async def _handle_workflow_failure(
         self,

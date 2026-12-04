@@ -188,8 +188,7 @@ def get_agent_config(agent_id: str) -> DynamicAgentConfig | None:
     Retrieves the configuration for a specific agent dynamically from database.
     Fallback to FALLBACK_AGENT_CONFIG if database is unavailable.
     """
-    from .scheduler.utils import normalize_agent_identity
-    from .shared_constants import AgentUUIDs
+    from .shared_constants import AgentUUIDs, normalize_agent_identity
 
     canonical_id, _ = normalize_agent_identity(agent_id)
 

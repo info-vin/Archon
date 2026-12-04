@@ -139,3 +139,23 @@ AI_AGENT_ROLES = {
     AgentNames.PO_BOT: AgentUUIDs.PO_BOT,
     AgentNames.CLOCKWORK: AgentUUIDs.CLOCKWORK,
 }
+
+
+def normalize_agent_identity(agent_id_or_name: str | None) -> tuple[str, str]:
+    """
+    Resolves any agent UUID or display name to (canonical_uuid, display_name) using AI_AGENT_ROLES SSOT.
+    If not an AI agent in AI_AGENT_ROLES, returns (str(agent_id_or_name), str(agent_id_or_name)).
+    """
+    if not agent_id_or_name:
+        return "", ""
+
+    raw = str(agent_id_or_name).strip()
+    for role_name, role_uuid in AI_AGENT_ROLES.items():
+        if raw == role_uuid or raw == role_name:
+            return role_uuid, role_name
+
+    for role_name, role_uuid in AI_AGENT_ROLES.items():
+        if role_name.startswith(raw) or raw in role_name:
+            return role_uuid, role_name
+
+    return raw, raw

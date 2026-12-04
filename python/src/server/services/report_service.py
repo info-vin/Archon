@@ -120,9 +120,6 @@ class ReportService(BaseRepository):
                 await asyncio.sleep(0)
                 await task_service.update_task(task_id, {"status": "done"})
             logger.info(f"✅ ReportService: Created {title_prefix} Executive Summary task {task_id}.")
-            if dispatch_agent:
-                from src.server.services.agent_service import agent_service
-                asyncio.create_task(agent_service.run_agent_task(task_id=task_id, agent_id=assignee_id))
             insert_query = self.supabase_client.table("archon_logs").insert( # 合法
                 {
                     "source": "report-service", "level": "INFO",
