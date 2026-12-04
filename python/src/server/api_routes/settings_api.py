@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from src.server.models.auth_models import UserProfileDTO
-from src.server.schemas.settings import (
+from src.server.schemas.api_common import (
     CredentialCreate,
     CredentialDeleteResponse,
     CredentialResponse,
@@ -18,7 +18,7 @@ from src.server.schemas.settings import (
     CredentialStatusItem,
     CredentialStatusRequest,
     CredentialUpdateResponse,
-    DatabaseMetricsResponse,
+    SettingsDatabaseMetricsResponse,
     SingleCredentialResponse,
     UserPasswordResetResponse,
     UserUpdateRequest,
@@ -49,8 +49,8 @@ def get_credential_service() -> Any:
     return credential_service
 
 
-@router.get("/database/metrics", response_model=DatabaseMetricsResponse)
-async def database_metrics(current_user: UserProfileDTO = Depends(get_current_user)) -> DatabaseMetricsResponse:
+@router.get("/database/metrics", response_model=SettingsDatabaseMetricsResponse)
+async def database_metrics(current_user: UserProfileDTO = Depends(get_current_user)) -> SettingsDatabaseMetricsResponse:
     """Get database metrics and statistics. Frontend expectation."""
     try:
         settings_service = SettingsService()
@@ -61,7 +61,7 @@ async def database_metrics(current_user: UserProfileDTO = Depends(get_current_us
         total = sum(int(v) for v in tables_info.values() if isinstance(v, (int, float))) if isinstance(tables_info, dict) else 0
         from typing import Any, cast
 
-        return DatabaseMetricsResponse(
+        return SettingsDatabaseMetricsResponse(
             status="healthy",
             database="supabase",
             tables=cast(dict[str, Any], tables_info),

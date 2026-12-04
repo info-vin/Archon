@@ -209,3 +209,72 @@ class LeadsIngestResponse(BaseModel):
     status: str = Field(default="success", description="Ingestion status")
     received: int = Field(..., description="Number of jobs received")
     saved: int = Field(..., description="Number of qualified/archived leads persisted")
+
+
+class CredentialCreate(BaseModel):
+    key: str
+    value: str
+    is_encrypted: bool = False
+    category: str = "ai"
+    description: str | None = None
+
+
+class CredentialResponse(BaseModel):
+    key: str
+    value: str | None = None
+    encrypted_value: str | None = None
+    is_encrypted: bool = False
+    category: str | None = None
+    description: str | None = None
+    updated_at: str | None = None
+
+
+class CredentialStatusItem(BaseModel):
+    key: str
+    has_value: bool
+
+
+class CredentialStatusRequest(BaseModel):
+    keys: list[str]
+
+
+class UserUpdateRequest(BaseModel):
+    name: str | None = None
+    full_name: str | None = None
+    avatar: str | None = None
+    role: str | None = None
+    department: str | None = None
+
+
+class SettingsDatabaseMetricsResponse(BaseModel):
+    status: str
+    database: str
+    tables: dict[str, Any]
+    total_records: int
+    timestamp: str
+
+
+class UserPasswordResetResponse(BaseModel):
+    success: bool
+    message: str
+
+
+class CredentialDeleteResponse(BaseModel):
+    status: str
+    success: bool
+
+
+class CredentialUpdateResponse(BaseModel):
+    success: bool
+    message: str
+
+
+class CredentialsByCategoryResponse(BaseModel):
+    credentials: dict[str, Any]
+
+
+class SingleCredentialResponse(BaseModel):
+    key: str
+    value: Any
+    is_encrypted: bool | None = False
+    category: str | None = None

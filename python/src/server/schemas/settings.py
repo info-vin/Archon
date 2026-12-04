@@ -3,50 +3,20 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
-
-class CredentialCreate(BaseModel):
-    key: str
-    value: str
-    is_encrypted: bool = False
-    category: str = "ai"
-    description: str | None = None
-
-
-class CredentialResponse(BaseModel):
-    key: str
-    value: str | None = None
-    encrypted_value: str | None = None
-    is_encrypted: bool = False
-    category: str | None = None
-    description: str | None = None
-    updated_at: str | None = None
-
-
-class CredentialStatusItem(BaseModel):
-    key: str
-    has_value: bool
-
-
-class CredentialStatusResponse(BaseModel):
-    provider: str
-    status: str
-    message: str | None = None
-
-
-class CredentialStatusRequest(BaseModel):
-    keys: list[str]
-
-
-class UserUpdateRequest(BaseModel):
-    name: str | None = None
-    full_name: str | None = None
-    avatar: str | None = None
-    role: str | None = None
-    department: str | None = None
-
 # ---------------------------------------------------------
 # Job Configuration Models (SSOT)
 # ---------------------------------------------------------
+
+
+def _hydrate_env_keys(data: Any, keys: tuple[str, ...]) -> Any:
+    """Fill missing config dict entries from environment variables without overriding explicit values."""
+    if not isinstance(data, dict):
+        return data
+    for key in keys:
+        val = os.getenv(key)
+        if val is not None and not data.get(key):
+            data[key] = val
+    return data
 
 class PruningConfig(BaseModel):
     max_size_mb: float = Field(default=500.0, alias="PRUNING_MAX_SIZE_MB")
@@ -80,23 +50,21 @@ class NetworkConfig(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def load_from_env(cls, data: dict) -> dict:
-        keys = [
-            "AGENTS_SERVICE_URL",
-            "MCP_SERVICE_URL",
-            "LLM_BASE_URL",
-            "ANTHROPIC_BASE_URL",
-            "OPENROUTER_BASE_URL",
-            "GOOGLE_BASE_URL",
-            "HF_BASE_URL",
-            "FRONTEND_URL",
-            "HUGGINGFACE_ENDPOINT",
-        ]
-        for k in keys:
-            val = os.getenv(k)
-            if val is not None and k not in data:
-                data[k] = val
-        return data
+    def load_from_env(cls, data: Any) -> Any:
+        return _hydrate_env_keys(
+            data,
+            (
+                "AGENTS_SERVICE_URL",
+                "MCP_SERVICE_URL",
+                "LLM_BASE_URL",
+                "ANTHROPIC_BASE_URL",
+                "OPENROUTER_BASE_URL",
+                "GOOGLE_BASE_URL",
+                "HF_BASE_URL",
+                "FRONTEND_URL",
+                "HUGGINGFACE_ENDPOINT",
+            ),
+        )
 
 class NotificationConfig(BaseModel):
     telegram_api_base_url: str = Field(default="https://api.telegram.org", alias="TELEGRAM_API_BASE_URL")
@@ -145,22 +113,19 @@ class NotificationConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def load_from_env(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        for key in (
-            "TELEGRAM_API_BASE_URL",
-            "TELEGRAM_TOKEN",
-            "TELEGRAM_PROXY_URL",
-            "TELEGRAM_TO",
-            "TELEGRAM_WEBHOOK_SECRET",
-            "TELEGRAM_ALLOWED_CHAT_IDS",
-            "TELEGRAPH_API_URL",
-            "TELEGRAPH_ACCESS_TOKEN",
-        ):
-            val = os.getenv(key)
-            if val is not None and not data.get(key):
-                data[key] = val
-        return data
+        return _hydrate_env_keys(
+            data,
+            (
+                "TELEGRAM_API_BASE_URL",
+                "TELEGRAM_TOKEN",
+                "TELEGRAM_PROXY_URL",
+                "TELEGRAM_TO",
+                "TELEGRAM_WEBHOOK_SECRET",
+                "TELEGRAM_ALLOWED_CHAT_IDS",
+                "TELEGRAPH_API_URL",
+                "TELEGRAPH_ACCESS_TOKEN",
+            ),
+        )
 
 class BudgetConfig(BaseModel):
     weekly_budget_threshold: float = Field(default=0.25, alias="WEEKLY_BUDGET_THRESHOLD")
@@ -351,37 +316,3 @@ class RagConfig(BaseModel):
 
 class ProjectConfig(BaseModel):
     default_business_project: str = Field(default="", alias="default_business_project")
-
-
-class DatabaseMetricsResponse(BaseModel):
-    status: str
-    database: str
-    tables: dict[str, Any]
-    total_records: int
-    timestamp: str
-
-
-class UserPasswordResetResponse(BaseModel):
-    success: bool
-    message: str
-
-
-class CredentialDeleteResponse(BaseModel):
-    status: str
-    success: bool
-
-
-class CredentialUpdateResponse(BaseModel):
-    success: bool
-    message: str
-
-
-class CredentialsByCategoryResponse(BaseModel):
-    credentials: dict[str, Any]
-
-
-class SingleCredentialResponse(BaseModel):
-    key: str
-    value: Any
-    is_encrypted: bool | None = False
-    category: str | None = None
