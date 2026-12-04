@@ -50,6 +50,30 @@ class JobBoardService(BaseRepository):
             return {row["source_job_url"] for row in result.get("data", []) if row.get("source_job_url")}
         return set()
 
+    def _fetch_excluded_companies(self, company_names: list[str], reasons_csv: str) -> set[str]:
+        """Bulk-check previously negative-archived companies so they are not re-suggested to David."""
+        names = [c.strip() for c in company_names if c and c.strip()]
+        reasons = {r.strip().lower() for r in (reasons_csv or "").split(",") if r.strip()}
+        if not names or not reasons:
+            return set()
+        query = (
+            self.supabase.table("leads")
+            .select("company_name,auto_archived_reason")
+            .eq("status", "archived")
+            .in_("company_name", names)
+        )  # 合法
+        success, result = self.execute_query(query, "Fetch archived negative-memory companies")
+        rows = result.get("data") if success and isinstance(result, dict) else None
+        if isinstance(rows, list):
+            return {
+                str(row["company_name"]).strip().lower()
+                for row in rows
+                if isinstance(row, dict)
+                and row.get("company_name")
+                and str(row.get("auto_archived_reason") or "").strip().lower() in reasons
+            }
+        return set()
+
     def _get_crawler_config(self) -> CrawlerJobConfig:
         from ..services.settings_service import load_settings_model
 
@@ -142,9 +166,14 @@ class JobBoardService(BaseRepository):
         jobs_to_insert: list[JobData] = []
         rejected_logs: list[dict[str, Any]] = []
 
-        # FIX N+1 SELECT: Bulk query existing URLs via shared helper
+        # FIX N+1 SELECT: Bulk query existing URLs & negative-memory archived companies
         job_urls = [job.url for job in jobs if job.url]
         existing_urls = self._fetch_existing_urls(job_urls)
+        crawler_cfg = self._get_crawler_config()
+        excluded_companies = self._fetch_excluded_companies(
+            [job.company for job in jobs if job.company],
+            crawler_cfg.david_negative_archive_reasons,
+        )
 
         baseline_embedding = await self.evaluator.get_hyde_baseline_embedding()
 
@@ -226,6 +255,7 @@ class JobBoardService(BaseRepository):
                     judge_result.category,
                     config=config,
                     judge_reason=judge_result.reason,
+                    excluded_companies=excluded_companies,
                 )
                 if track == LeadTrackEnum.REJECTED.value:
                     rejected_logs.append(

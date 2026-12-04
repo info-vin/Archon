@@ -391,3 +391,37 @@ async def test_b2b_quality_issues_and_ssrf_guard() -> None:
     assert await _fetch_company_website_snippet("http://169.254.169.254/latest/meta-data/") == ""
 
 
+def test_david_qualitative_safeguards_and_title_inflation_warning() -> None:
+    from src.server.services.crawling.clients.job104_client import JobData
+    from src.server.services.crawling.lead_evaluator import classify_dual_track, detect_title_inflation_warning
+
+    tiktok_job = JobData(
+        title="AI 應用暨流程自動化主管",
+        company="永恆跨境數位有限公司",
+        location="台北市松山區",
+        description="TikTok 台灣區正式官方廣告代理商",
+    )
+    assert classify_dual_track(tiktok_job, category="C") == "rejected"
+    assert classify_dual_track(tiktok_job, category="A") == "alice"
+
+    normal_job = JobData(title="資深AI架構師", company="維田科技股份有限公司", location="新北市中和區")
+    assert classify_dual_track(normal_job, category="C", excluded_companies={"維田科技股份有限公司"}) == "rejected"
+
+    assert detect_title_inflation_warning("AI 營運自動化架構師", "15人", "月薪45,000元") is not None
+    assert detect_title_inflation_warning("資深 AI 架構師", "200人", "待遇面議") is None
+
+    card = build_lead_card_payload(
+        {
+            "id": "lead-warn-1",
+            "company_name": "京采國際",
+            "job_title": "AI 營運自動化架構師",
+            "location": "新北市三重區",
+            "company_employees": "15人",
+            "salary": "月薪45,000元",
+        },
+        chat_id="10001",
+    )
+    assert "落差警示" in card["text"]
+
+
+

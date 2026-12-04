@@ -75,6 +75,11 @@ def build_lead_card_payload(
     if industry or employees:
         lines.append(f"產業：{industry or '未提供'} | 規模：{employees or '未提供'}")
     lines.append(f"薪資：{salary} | 窗口：{contact_name}")
+    from src.server.services.crawling.lead_evaluator import detect_title_inflation_warning
+
+    inflation_warn = detect_title_inflation_warning(job_title, employees, salary)
+    if inflation_warn:
+        lines.append(inflation_warn)
     if need_snippet:
         lines.append(f"切入點：{need_snippet}")
 

@@ -113,11 +113,36 @@ def check_pre_llm_hard_filters(job: JobData, config: CrawlerJobConfig | None = N
     return ok, reason
 
 
+def detect_title_inflation_warning(
+    title: str,
+    employees: str | None,
+    salary: str | None,
+    config: CrawlerJobConfig | None = None,
+) -> str | None:
+    """Warn when a senior/architect title appears alongside small headcount or sub-market monthly salary."""
+    cfg = config or CrawlerJobConfig()
+    title_lower = (title or "").lower()
+    if not any(kw in title_lower for kw in _split_csv_lower(cfg.david_senior_title_keywords)):
+        return None
+    emp_nums = [int(n) for n in re.findall(r"\d+", employees or "")]
+    if emp_nums and max(emp_nums) < cfg.david_title_inflation_min_employees:
+        return f"⚠️ 規模與高階頭銜落差警示（規模 {employees}，建議先核實資本額與實際職責）"
+    sal_text = salary or ""
+    wan_match = re.search(r"(\d+(?:\.\d+)?)\s*萬", sal_text)
+    if wan_match and float(wan_match.group(1)) * 10000 < cfg.david_title_inflation_min_salary:
+        return f"⚠️ 薪資與高階頭銜落差警示（{sal_text}，建議先核實實際薪資帶）"
+    num_match = re.search(r"(\d[\d,]{3,})", sal_text)
+    if num_match and int(num_match.group(1).replace(",", "")) < cfg.david_title_inflation_min_salary:
+        return f"⚠️ 薪資與高階頭銜落差警示（{sal_text}，建議先核實實際薪資帶）"
+    return None
+
+
 def classify_dual_track(
     job: JobData,
     category: str,
     config: CrawlerJobConfig | None = None,
     judge_reason: str = "",
+    excluded_companies: set[str] | None = None,
 ) -> str:
     """Classify a 104 job into dual-track targets using CrawlerJobConfig SSOT settings."""
     cfg = config or CrawlerJobConfig()
@@ -126,14 +151,21 @@ def classify_dual_track(
         return LeadTrackEnum.REJECTED.value
 
     reason_excluded_kws = _split_csv_lower(cfg.david_exclude_reason_keywords)
+    content_excluded_kws = _split_csv_lower(cfg.david_exclude_content_keywords)
+    david_haystack = f"{job.company} {job.title} {job.industry or ''} {job.description_full or job.description or ''}".lower()
+    company_key = (job.company or "").strip().lower()
+    david_blocked = (
+        bool(excluded_companies and company_key in excluded_companies)
+        or any(kw in david_haystack for kw in content_excluded_kws)
+    )
     alice_eligible = (category in ("A", "B")) and alice_region_ok
     is_c_excluded_for_david = category == "C" and any(
         kw in (judge_reason or "").lower() for kw in reason_excluded_kws
     )
 
-    if david_region_ok and alice_eligible:
+    if david_region_ok and not david_blocked and alice_eligible:
         return LeadTrackEnum.BOTH.value
-    if david_region_ok and category != "X" and not is_c_excluded_for_david:
+    if david_region_ok and not david_blocked and category != "X" and not is_c_excluded_for_david:
         return LeadTrackEnum.DAVID.value
     if alice_eligible:
         return LeadTrackEnum.ALICE.value

@@ -254,6 +254,17 @@ class CrawlerJobConfig(BaseModel):
     david_allowed_regions: str = Field(default="台北市,臺北市,新北市", alias="DAVID_ALLOWED_REGIONS")
     david_excluded_regions: str = Field(default="內湖,汐止", alias="DAVID_EXCLUDED_REGIONS")
     david_exclude_reason_keywords: str = Field(default="SI,系統整合,派遣,獵頭", alias="DAVID_EXCLUDE_REASON_KEYWORDS")
+    david_exclude_content_keywords: str = Field(default="tiktok", alias="DAVID_EXCLUDE_CONTENT_KEYWORDS")
+    david_senior_title_keywords: str = Field(
+        default="架構師,architect,總監,director,cto,vp,主管,chief",
+        alias="DAVID_SENIOR_TITLE_KEYWORDS",
+    )
+    david_title_inflation_min_employees: int = Field(default=30, alias="DAVID_TITLE_INFLATION_MIN_EMPLOYEES")
+    david_title_inflation_min_salary: int = Field(default=60000, alias="DAVID_TITLE_INFLATION_MIN_SALARY")
+    david_negative_archive_reasons: str = Field(
+        default="telegram_skipped,user_excluded_tiktok,cost_oriented_company,low_capital_title_inflation",
+        alias="DAVID_NEGATIVE_ARCHIVE_REASONS",
+    )
     alice_allowed_regions: str = Field(default="台北市,臺北市,新北市", alias="ALICE_ALLOWED_REGIONS")
     alice_excluded_regions: str = Field(default="", alias="ALICE_EXCLUDED_REGIONS")
     dual_track_remote_keywords: str = Field(default="遠端,remote,wfh,居家辦公,在家工作", alias="DUAL_TRACK_REMOTE_KEYWORDS")
