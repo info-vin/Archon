@@ -197,6 +197,7 @@ class SchedulerService:
         # --- Category 3: Stateful Periodic / Weekly / Monthly Business Jobs ---
         weekly_h, weekly_m = self._parse_dynamic_hf_time(config, offset_hours=2)
         await self._schedule_stateful_job(self._run_auto_fetch_leads, "alice_auto_fetch", 5, self._should_run_scheduled_job, IntervalTrigger(hours=config.alice_auto_fetch_interval_hours))
+        await self._schedule_stateful_job(self._run_ui_health_check, "ui_health_check", 6, self._should_run_scheduled_job, IntervalTrigger(hours=config.ui_health_check_interval_hours))
         await self._schedule_stateful_job(self._run_whitelist_crawler_patrol, "whitelist_crawler_patrol", 28, self._should_run_scheduled_job, CronTrigger(day_of_week=config.whitelist_crawler_patrol_days, hour=config.whitelist_crawler_patrol_hour, minute=config.whitelist_crawler_patrol_minute, timezone=tz))
         await self._schedule_stateful_job(self._run_weekly_executive_summary, "weekly_executive_summary", 38, self._should_run_scheduled_job, CronTrigger(day_of_week=config.weekly_executive_summary_days, hour=weekly_h, minute=weekly_m, timezone=tz))
         await self._schedule_stateful_job(self._run_monthly_executive_summary, "monthly_executive_summary", 42, self._should_run_scheduled_job, CronTrigger(day=config.monthly_summary_day, hour=config.monthly_summary_hour, minute=config.monthly_summary_minute, timezone=tz))
@@ -252,6 +253,9 @@ class SchedulerService:
     @API_RETRY_POLICY
     async def _run_engineering_retrospective(self) -> None: await tech_debt_patrol.run_engineering_retrospective()
 
+    async def _run_ui_health_check(self) -> bool:
+        return await patrol.run_ui_health_check()
+
     @API_RETRY_POLICY
     async def _run_auto_fetch_leads(self) -> bool:
         ok = await leads_patrol.run_auto_fetch_leads()
@@ -276,6 +280,7 @@ class SchedulerService:
             "task_dispatcher": svc._run_task_dispatcher,
             "system_probe_cleanup": svc._cleanup_system_probes,
             "alice_auto_fetch": svc._run_auto_fetch_leads,
+            "ui_health_check": svc._run_ui_health_check,
             "bob_market_report": svc._run_market_report,
             "prune_stale_leads": svc._run_prune_stale_leads,
             "whitelist_crawler_patrol": svc._run_whitelist_crawler_patrol,

@@ -221,6 +221,7 @@ class SchedulerConfig(BaseModel):
     prune_stale_leads_hour: int = Field(default=11, alias="PRUNE_STALE_LEADS_HOUR")
     prune_stale_leads_minute: int = Field(default=55, alias="PRUNE_STALE_LEADS_MINUTE")
     alice_auto_fetch_interval_hours: int = Field(default=12, alias="ALICE_AUTO_FETCH_INTERVAL_HOURS")
+    ui_health_check_interval_hours: int = Field(default=1, alias="UI_HEALTH_CHECK_INTERVAL_HOURS")
     business_sentinel_hour: int = Field(default=8, alias="BUSINESS_SENTINEL_HOUR")
     business_sentinel_minute: int = Field(default=40, alias="BUSINESS_SENTINEL_MINUTE")
     stale_lead_threshold_days: int = Field(default=14, alias="STALE_LEAD_THRESHOLD_DAYS")

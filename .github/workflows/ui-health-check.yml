@@ -1,5 +1,10 @@
 name: Web UI Health Check
 
+# 備援路徑。主要檢查是後端 Clockwork 的 ui_health_check（每小時，只在本機 docker 執行；
+# HF Space 有 SPACE_ID 時跳過，避免兩邊同時發 Telegram）。GitHub 自 2026-12-01 起
+# 常丟棄下面的每小時 cron，此 workflow 只在腳本失敗時補發同一則 Telegram。
+# 不要改 cron、on、permissions 或 secrets。
+
 on:
   push:
     branches: [ feat/twins ]

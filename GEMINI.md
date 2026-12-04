@@ -115,6 +115,11 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
+### 2026-12-04：Web UI 健康檢查改由本機 Clockwork 每小時執行（GitHub cron 僅備援）
+1.  **問題**：`.github/workflows/ui-health-check.yml` 的 `17 * * * *` 自 2026-12-01 起被 GitHub 丟棄，大約一天只跑一次。探測是 `scripts/web_health_check.py` 對 `https://archon-jet.vercel.app/` 與 `https://archon-enduser.vercel.app/` 做 httpx GET（預期 200、5 次指數退避、10 秒逾時），失敗才發 Telegram。
+2.  **修復**：探測抽成 `patrol.check_web_ui_health`，腳本改為呼叫它，workflow 仍可當備援。Clockwork 新增每小時 `ui_health_check`，沿用 `alice_auto_fetch` 的 `SPACE_ID` 開關，只在本機 docker 執行（HF Space 於 `17:18`–`07:20` 休眠，無法每小時探活，也不能和本機重複發訊）。失敗時以 `TelegramService.send_message` 送出與 workflow 相同的訊息；每次執行經 `log_patrol_event` 寫入既有 `archon_logs`。未改 cron、`on`、permissions、secrets，也未改 `ci.yml` / `deploy-hf.yml`。
+3.  **驗收**：連續 48 小時、每天至少 20 筆 `ui_health_check` 檢查紀錄；任一站台倒下後 1 小時內收到一則 Telegram。
+
 ### 2026-12-03：Phase 5.34 Bob 15 秒行銷短片（Hook + As-Is → To-Be + CTA）與 Telegram 按鈕閉環
 1.  **SSOT 與 15s 短片管線（路線 B：Playwright + Gemini TTS + FFmpeg）**：
     *   於 `settings.py`（`NotificationConfig`）新增 `promo_video_*` 全組規格 SSOT（`1080x1920`、`15s`、`75` 字上限、`crf=24` / `1200k` 控制體積 `< 2.5 MB` 以相容 Vercel Proxy `4.5 MB` 上限）；於 `prompts/__init__.py` 新增 `BOB_PROMO_VIDEO_SCRIPT`。

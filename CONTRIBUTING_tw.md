@@ -370,6 +370,7 @@ Phase 4.4.5 引入了 **Clockwork** 進行系統自動檢測。
     SELECT * FROM archon_logs WHERE source = 'clockwork-scheduler' ORDER BY created_at DESC;
     ```
 *   **手動觸發**: 目前 Clockwork 隨 Server 啟動 (每 6 小時一次)。若需立即測試探針邏輯，請直接執行 `make probe`。
+*   **Web UI 健康檢查（`ui_health_check`）**: 每小時由本機 Clockwork 執行。環境有 `SPACE_ID`（Hugging Face Space）時跳過，與 `alice_auto_fetch` 同一個開關，避免 Space 與本機 docker 各發一次 Telegram。Space 於 `HF_SLEEP_START`–`HF_SLEEP_END`（預設 `17:18`–`07:20`）休眠，無法承擔每小時探活。成功與失敗都寫入 `archon_logs`（`source = clockwork-scheduler`，`details.job_name = ui_health_check`）。GitHub Actions `ui-health-check.yml` 只作備援，其 cron 維持 `17 * * * *`。
 
 ### 3.7 戰略級全系統驗證協議 (System Validation Protocols)
 

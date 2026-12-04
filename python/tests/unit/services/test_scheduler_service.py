@@ -65,6 +65,10 @@ async def test_scheduler_jobs_configuration():
     token_minute_field = next(f for f in token_trigger.fields if f.name == "minute")
     from src.server.schemas.settings import SchedulerConfig
     config = SchedulerConfig()
+    health_trigger = job_triggers.get("ui_health_check_recurring")
+    assert isinstance(health_trigger, IntervalTrigger)
+    assert config.ui_health_check_interval_hours == 1
+    assert health_trigger.interval == timedelta(hours=config.ui_health_check_interval_hours)
     assert str(token_hour_field) == str(config.dynamic_token_analysis_hour)
     assert str(token_minute_field) == str(config.dynamic_token_analysis_minute)
 
@@ -80,7 +84,7 @@ async def test_scheduler_jobs_configuration():
     whitelist_trigger = job_triggers.get("whitelist_crawler_patrol_recurring")
     assert isinstance(whitelist_trigger, CronTrigger)
     assert str(next(f for f in whitelist_trigger.fields if f.name == "day_of_week")) == config.whitelist_crawler_patrol_days
-    assert len(job_triggers) == 21
+    assert len(job_triggers) == 23
 
     # When explicitly enabled via ENABLE_ENGINEERING_AUDIT_JOBS=True, verify monthly_agent_rules_compaction
     with patch(
@@ -380,6 +384,7 @@ async def test_should_run_scheduled_job_handles_interval_execution_drift():
 def test_manual_job_map_and_last_run_prefix_ssot():
     job_map = scheduler_service.get_manual_job_map()
     assert "whitelist_crawler_patrol" in job_map
+    assert "ui_health_check" in job_map
     assert "weekly_executive_summary" in job_map
     assert "monthly_executive_summary" in job_map
     assert "model_verification" not in job_map

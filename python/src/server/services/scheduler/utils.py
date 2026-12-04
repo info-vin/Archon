@@ -235,7 +235,10 @@ async def should_run_scheduled_job_flow(
     """Check interval/cron schedule readiness including 10% drift tolerance."""
     from src.server.config.config import get_config
 
-    if job_id == "alice_auto_fetch" and get_config().space_id is not None:
+    # Hugging Face sets SPACE_ID. alice_auto_fetch needs a residential IP.
+    # ui_health_check must keep firing through the Space sleep window
+    # (HF_SLEEP_START–HF_SLEEP_END) and must not alert from Space and local docker.
+    if job_id in {"alice_auto_fetch", "ui_health_check"} and get_config().space_id is not None:
         return False, "Skipped in remote cloud environment"
 
     last_run = await get_last_run_fn(job_id)
