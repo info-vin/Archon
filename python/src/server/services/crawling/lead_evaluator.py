@@ -80,6 +80,39 @@ def _is_region_eligible(
     return True
 
 
+def _evaluate_hard_filters_and_regions(job: JobData, cfg: CrawlerJobConfig) -> tuple[bool, str, bool, bool]:
+    """Evaluate zero-LLM-cost hard filters and track region eligibility from SSOT settings."""
+    exclude_titles = _split_csv_lower(cfg.dual_track_exclude_title_keywords)
+    exclude_salaries = _split_csv_exact(cfg.dual_track_exclude_salary_keywords)
+    title_lower = (job.title or "").lower()
+    salary_text = job.salary or ""
+    if any(kw in title_lower for kw in exclude_titles):
+        return False, "excluded_title", False, False
+    if any(kw in salary_text for kw in exclude_salaries):
+        return False, "excluded_salary", False, False
+
+    remote_keywords = _split_csv_lower(cfg.dual_track_remote_keywords)
+    location_text = job.location or ""
+    combined_remote_text = f"{job.title or ''} {location_text} {job.description or ''}".lower()
+    is_remote = any(kw in combined_remote_text for kw in remote_keywords)
+
+    david_ok = _is_region_eligible(
+        location_text, is_remote, _split_csv_exact(cfg.david_allowed_regions), _split_csv_exact(cfg.david_excluded_regions)
+    )
+    alice_ok = _is_region_eligible(
+        location_text, is_remote, _split_csv_exact(cfg.alice_allowed_regions), _split_csv_exact(cfg.alice_excluded_regions)
+    )
+    if location_text.strip() and not david_ok and not alice_ok:
+        return False, "out_of_region", False, False
+    return True, "", david_ok, alice_ok
+
+
+def check_pre_llm_hard_filters(job: JobData, config: CrawlerJobConfig | None = None) -> tuple[bool, str]:
+    """Return (True, '') if job passes zero-false-negative pre-LLM hard filters (title/salary/region)."""
+    ok, reason, _, _ = _evaluate_hard_filters_and_regions(job, config or CrawlerJobConfig())
+    return ok, reason
+
+
 def classify_dual_track(
     job: JobData,
     category: str,
@@ -88,34 +121,19 @@ def classify_dual_track(
 ) -> str:
     """Classify a 104 job into dual-track targets using CrawlerJobConfig SSOT settings."""
     cfg = config or CrawlerJobConfig()
-    exclude_titles = _split_csv_lower(cfg.dual_track_exclude_title_keywords)
-    exclude_salaries = _split_csv_exact(cfg.dual_track_exclude_salary_keywords)
-    remote_keywords = _split_csv_lower(cfg.dual_track_remote_keywords)
-    david_allowed = _split_csv_exact(cfg.david_allowed_regions)
-    david_excluded = _split_csv_exact(cfg.david_excluded_regions)
-    alice_allowed = _split_csv_exact(cfg.alice_allowed_regions)
-    alice_excluded = _split_csv_exact(cfg.alice_excluded_regions)
-    reason_excluded_kws = _split_csv_lower(cfg.david_exclude_reason_keywords)
-
-    title_lower = (job.title or "").lower()
-    salary_text = job.salary or ""
-    if any(kw in title_lower for kw in exclude_titles) or any(kw in salary_text for kw in exclude_salaries):
+    hard_ok, _, david_region_ok, alice_region_ok = _evaluate_hard_filters_and_regions(job, cfg)
+    if not hard_ok:
         return LeadTrackEnum.REJECTED.value
 
-    location_text = job.location or ""
-    combined_remote_text = f"{job.title or ''} {location_text} {job.description or ''}".lower()
-    is_remote = any(kw in combined_remote_text for kw in remote_keywords)
-    david_eligible = _is_region_eligible(location_text, is_remote, david_allowed, david_excluded)
-    alice_eligible = (category in ("A", "B")) and _is_region_eligible(
-        location_text, is_remote, alice_allowed, alice_excluded
-    )
+    reason_excluded_kws = _split_csv_lower(cfg.david_exclude_reason_keywords)
+    alice_eligible = (category in ("A", "B")) and alice_region_ok
     is_c_excluded_for_david = category == "C" and any(
         kw in (judge_reason or "").lower() for kw in reason_excluded_kws
     )
 
-    if david_eligible and alice_eligible:
+    if david_region_ok and alice_eligible:
         return LeadTrackEnum.BOTH.value
-    if david_eligible and category != "X" and not is_c_excluded_for_david:
+    if david_region_ok and category != "X" and not is_c_excluded_for_david:
         return LeadTrackEnum.DAVID.value
     if alice_eligible:
         return LeadTrackEnum.ALICE.value

@@ -81,6 +81,7 @@ def build_blog_card_payload(
     red_flags: list[str] | None = None,
     preview_url: str | None = None,
     edit_url: str | None = None,
+    config: NotificationConfig | None = None,
 ) -> dict[str, Any]:
     """Build an A+B hybrid Telegram approval card with key points, red-flag audit, and Instant View."""
     meta_parts = ["受眾：B2B 決策者"]
@@ -95,7 +96,7 @@ def build_blog_card_payload(
     else:
         lines.append("✅ 紅旗檢查通過（0 項內部詞／受眾偏移）")
 
-    snippet_limit = NotificationConfig().telegram_snippet_length
+    snippet_limit = (config or NotificationConfig()).telegram_snippet_length
     cleaned_points = [str(p).strip() for p in (key_points or []) if str(p).strip()][:3]
     if cleaned_points:
         lines.append("📌 核心論點：")
@@ -287,6 +288,11 @@ async def handle_blog_callback_query(
     )
     await reply_callback_and_message(post_api_fn, config, chat_id, callback_id, reply, reply)
     if ok and approved:
+        promo_markup = {
+            "inline_keyboard": [
+                [{"text": "🎬 產出 15s 行銷短片", "callback_data": f"{TelegramBlogAction.PROMO_VIDEO.value}:{post_id}"}]
+            ]
+        }
         try:
             from .briefing_payloads import build_editorial_deck_payload
             from .briefing_renderer import BriefingTheme, render_briefing_assets
@@ -304,16 +310,11 @@ async def handle_blog_callback_query(
             post_content = str(post_row.get("content") or "")
             deck = build_editorial_deck_payload(
                 title=post_title,
-                excerpt=post_content[:180],
+                excerpt=post_content[: config.telegram_snippet_length],
                 ai_score=post_row.get("ai_score"),
                 word_count=len(post_content) if post_content else None,
             )
             _, pdf_bytes = await render_briefing_assets(deck, BriefingTheme.EDITORIAL, config=config)
-            promo_markup = {
-                "inline_keyboard": [
-                    [{"text": "🎬 產出 15s 行銷短片", "callback_data": f"{TelegramBlogAction.PROMO_VIDEO.value}:{post_id}"}]
-                ]
-            }
             await telegram_service.send_document(
                 pdf_bytes,
                 caption=f"📄 雜誌社論版 PDF｜{post_title}",
@@ -322,5 +323,14 @@ async def handle_blog_callback_query(
                 reply_markup=promo_markup,
             )
         except Exception as e:
-            logger.debug(f"TelegramBlogHandlers: Post-approval PDF skipped: {e}")
+            logger.warning(f"TelegramBlogHandlers: Post-approval PDF skipped, sending promo button fallback: {e}")
+            await post_api_fn(
+                "sendMessage",
+                {
+                    "chat_id": str(chat_id),
+                    "text": f"🎬 文章已核准發布（{post_id[:8]}），可點擊下方按鈕產出 15s 行銷短片：",
+                    "reply_markup": promo_markup,
+                },
+                config,
+            )
     return {"status": "processed" if ok else "failed", "action": action.value, "post_id": post_id}

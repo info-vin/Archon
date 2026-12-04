@@ -16,8 +16,8 @@ from ..utils import get_supabase_client
 
 # Import crawler client & evaluator
 from .crawling.clients.job104_client import CrawlerBlockedException, Job104Crawler, JobData
-from .crawling.helpers.lead_triage import LeadDataDTO, apply_ab_quota, build_lead_dto
-from .crawling.lead_evaluator import classify_dual_track
+from .crawling.helpers.lead_triage import LeadDataDTO, apply_ab_quota, build_lead_dto, build_triage_rejection_log
+from .crawling.lead_evaluator import check_pre_llm_hard_filters, classify_dual_track
 from .shared_constants import LeadTrackEnum
 
 logger = get_logger(__name__)
@@ -51,13 +51,9 @@ class JobBoardService(BaseRepository):
         return set()
 
     def _get_crawler_config(self) -> CrawlerJobConfig:
-        from ..services.settings_service import SettingsService
-        try:
-            settings = SettingsService(self.supabase)
-            return CrawlerJobConfig.model_validate(settings.get_all_settings())
-        except Exception as e:
-            logger.warning(f"Failed to parse CrawlerJobConfig, falling back to defaults: {e}")
-            return CrawlerJobConfig()
+        from ..services.settings_service import load_settings_model
+
+        return load_settings_model(CrawlerJobConfig, self.supabase)
 
     def _log_archon(self, source: str, level: str, message: str) -> None:
         try:
@@ -159,19 +155,11 @@ class JobBoardService(BaseRepository):
                 # RAG Vector Matching against HyDE Baseline
                 if not baseline_embedding:
                     logger.error(f"Lead discarded. HyDE Baseline missing, failing fast. Company: {job.company}")
-                    rejected_logs.append({
-                        "source": "job_board_service_triage",
-                        "level": "INFO",
-                        "message": f"Lead rejected [layer1_baseline_missing]: {job.company} - {job.title}",
-                        "details": {
-                            "stage": "layer1_baseline_missing",
-                            "company": job.company,
-                            "job_title": job.title,
-                            "url": job.url,
-                            "keyword": job.keyword,
-                            "reason": "HyDE Baseline missing",
-                        },
-                    })
+                    rejected_logs.append(
+                        build_triage_rejection_log(
+                            stage="layer1_baseline_missing", job=job, reason="HyDE Baseline missing"
+                        )
+                    )
                     return None
 
                 from ..services.embeddings.embedding_service import create_embedding
@@ -188,44 +176,48 @@ class JobBoardService(BaseRepository):
 
                 # Layer 1: Fast Fail on Vector Similarity (G1 structured rejection log)
                 if sim < threshold:
-                    rejected_logs.append({
-                        "source": "job_board_service_triage",
-                        "level": "INFO",
-                        "message": f"Lead rejected [layer1_similarity]: {job.company} - {job.title}",
-                        "details": {
-                            "stage": "layer1_similarity",
-                            "company": job.company,
-                            "job_title": job.title,
-                            "url": job.url,
-                            "keyword": job.keyword,
-                            "similarity": round(sim, 4),
-                            "threshold": threshold,
-                            "category": "X",
-                            "confidence": 0.0,
-                            "reason": f"Similarity {sim:.3f} < {threshold}",
-                        },
-                    })
+                    rejected_logs.append(
+                        build_triage_rejection_log(
+                            stage="layer1_similarity",
+                            job=job,
+                            similarity=round(sim, 4),
+                            threshold=threshold,
+                            category="X",
+                            confidence=0.0,
+                            reason=f"Similarity {sim:.3f} < {threshold}",
+                        )
+                    )
+                    return None
+
+                # Layer 1.5: Zero-false-negative pre-LLM hard filters (intern/hourly/out-of-region)
+                pre_ok, pre_reason = check_pre_llm_hard_filters(job, config=config)
+                if not pre_ok:
+                    rejected_logs.append(
+                        build_triage_rejection_log(
+                            stage="layer1_5_hard_filter",
+                            message_tag=f"layer1_5_hard_filter:{pre_reason}",
+                            job=job,
+                            location=job.location,
+                            salary=job.salary,
+                            reason=pre_reason,
+                        )
+                    )
                     return None
 
                 # Layer 2: Structured LLM Classification A/B/C/X + G4 rejection reason
                 judge_result = await self.evaluator.evaluate_lead_structured(job)
                 if judge_result.category == "X":
-                    rejected_logs.append({
-                        "source": "job_board_service_triage",
-                        "level": "INFO",
-                        "message": f"Lead rejected [layer2_llm_judge:{judge_result.category}]: {job.company} - {job.title}",
-                        "details": {
-                            "stage": "layer2_llm_judge",
-                            "company": job.company,
-                            "job_title": job.title,
-                            "url": job.url,
-                            "keyword": job.keyword,
-                            "similarity": round(sim, 4),
-                            "category": judge_result.category,
-                            "confidence": judge_result.confidence,
-                            "reason": judge_result.reason,
-                        },
-                    })
+                    rejected_logs.append(
+                        build_triage_rejection_log(
+                            stage="layer2_llm_judge",
+                            message_tag=f"layer2_llm_judge:{judge_result.category}",
+                            job=job,
+                            similarity=round(sim, 4),
+                            category=judge_result.category,
+                            confidence=judge_result.confidence,
+                            reason=judge_result.reason,
+                        )
+                    )
                     return None
 
                 # Dual-track classification (David job search vs Alice B2B consulting)
@@ -236,22 +228,16 @@ class JobBoardService(BaseRepository):
                     judge_reason=judge_result.reason,
                 )
                 if track == LeadTrackEnum.REJECTED.value:
-                    rejected_logs.append({
-                        "source": "job_board_service_triage",
-                        "level": "INFO",
-                        "message": f"Lead rejected [layer2_dual_track_filter]: {job.company} - {job.title}",
-                        "details": {
-                            "stage": "layer2_dual_track_filter",
-                            "company": job.company,
-                            "job_title": job.title,
-                            "url": job.url,
-                            "keyword": job.keyword,
-                            "location": job.location,
-                            "salary": job.salary,
-                            "category": judge_result.category,
-                            "reason": judge_result.reason or "Excluded by dual-track filter (intern/hourly or ineligible)",
-                        },
-                    })
+                    rejected_logs.append(
+                        build_triage_rejection_log(
+                            stage="layer2_dual_track_filter",
+                            job=job,
+                            location=job.location,
+                            salary=job.salary,
+                            category=judge_result.category,
+                            reason=judge_result.reason or "Excluded by dual-track filter (intern/hourly or ineligible)",
+                        )
+                    )
                     return None
 
                 # Generate the identified need only if it passes both layers (clean B2B text, no internal labels)

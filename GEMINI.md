@@ -115,6 +115,15 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
+### 2026-12-04：Gemini 費用對帳、Layer 1.5 零誤殺前置與 3 日反向 Code Review（SSOT / DRY / 瘦身）
+1.  **Gemini 每日費用對帳與 Layer 1.5 零誤殺前置**：
+    *   比對 `git log` 與雲端 `token_usage` / `archon_logs`，確認 `11/30` 綠線（`llm_client_call` `$0.187`）源於重構前 `Auto-Repair` 僵屍重試，而 `12/02–12/03` 藍線（`LEAD_DECISION` `$0.111 / $0.118`）主因雙北 `C` 類語意篩選（保留「內湖/汐止」給 Alice、`gemini-decision-1` 日花費僅 ~NT\$3.7）。
+    *   於 `lead_evaluator.py` 抽取共用 `_evaluate_hard_filters_and_regions` / `check_pre_llm_hard_filters` 供 `job_board_service.py`（Layer 1.5 `layer1_5_hard_filter`）與 `classify_dual_track` 複用，僅前置「實習／時薪／明確非遠端純外縣市」三項零誤殺條件。
+2.  **SSOT 斷鏈修補、按鈕防呆、DRY 合併與瘦身**：
+    *   **SSOT 補齊**：`patrol.py` 補傳 `supabase` 至 `load_scheduler_config(supabase)`；`telegram_blog_handlers.py`、`telegram_lead_handlers.py` 與 `telegram_bot_gateway.py` 改用 DB 載入之 `config`；`promo_video_service.py` 轉場、最大加速比與預設 CTA 文案收斂至 `NotificationConfig`。
+    *   **防呆與 DRY**：`telegram_blog_handlers.py` 於 PDF 渲染異常時仍透過 fallback 訊息保留 `🎬 產出 15s 行銷短片` 按鈕；於 `settings_service.py` 新增共用 `load_settings_model`、於 `briefing_renderer.py` 抽取 `render_html_pages_to_pngs`、於 `lead_triage.py` 抽取 `build_triage_rejection_log`，並將 `BOB_PROMO_VIDEO_SCRIPT_PROMPT` 下沉至 `pm_prompts.py` 使 `prompts/__init__.py` 退出 `>360` 行預警。
+3.  **全量公證**：`ruff`、`mypy`（312 檔 0 錯誤）、`pytest -q` 全量（`1170 passed, 9 skipped, 4 xfailed`）與 `phase_audit.py --offline`（0 monoliths、重複密度降至 `3.49%`）全數通過。
+
 ### 2026-12-03：Phase 5.34 Bob 15 秒行銷短片（Hook + As-Is → To-Be + CTA）與 Telegram 按鈕閉環
 1.  **SSOT 與 15s 短片管線（路線 B：Playwright + Gemini TTS + FFmpeg）**：
     *   於 `settings.py`（`NotificationConfig`）新增 `promo_video_*` 全組規格 SSOT（`1080x1920`、`15s`、`75` 字上限、`crf=24` / `1200k` 控制體積 `< 2.5 MB` 以相容 Vercel Proxy `4.5 MB` 上限）；於 `prompts/__init__.py` 新增 `BOB_PROMO_VIDEO_SCRIPT`。

@@ -12,8 +12,6 @@ import wave
 from pathlib import Path
 from typing import Any, TypedDict
 
-from playwright.async_api import async_playwright
-
 from src.server.config.logfire_config import get_logger
 from src.server.config.model_ssot import SYSTEM_MODELS
 from src.server.schemas.settings import NotificationConfig
@@ -22,7 +20,7 @@ from src.server.services.text_to_speech_service import TextToSpeechService
 from src.server.services.token_usage_service import TokenUsageService
 from src.server.utils import safe_json_loads
 
-from .briefing_renderer import BRIEFING_THEME_PALETTES, BriefingTheme
+from .briefing_renderer import BRIEFING_THEME_PALETTES, BriefingTheme, render_html_pages_to_pngs
 
 logger = get_logger(__name__)
 
@@ -94,7 +92,7 @@ def _render_headline_html(raw_headline: str, highlight: str) -> str:
     return escaped
 
 
-def _build_widget_html(step: int, beat: dict[str, Any], palette: dict[str, str]) -> str:
+def _build_widget_html(step: int, beat: dict[str, Any], palette: dict[str, str], config: NotificationConfig) -> str:
     left = html.escape(str(beat.get("widget_left") or "產線設備"))
     mid = html.escape(str(beat.get("widget_mid") or "人工處理"))
     right = html.escape(str(beat.get("widget_right") or "ERP 系統"))
@@ -121,7 +119,8 @@ def _build_widget_html(step: int, beat: dict[str, Any], palette: dict[str, str])
             f'<div class="connector ok">⚡ {mid} ▶</div>'
             f'<div class="node ok">{right}</div></div>'
         )
-    return f'<div class="cta-btn" style="background:{palette["accent"]}">免費閱讀完整架構拆解 →</div>'
+    cta_label = html.escape(str(beat.get("cta_label") or beat.get("widget_mid") or config.promo_video_default_cta_label))
+    return f'<div class="cta-btn" style="background:{palette["accent"]}">{cta_label}</div>'
 
 
 def build_promo_beat_html(step: int, beat: dict[str, Any], config: NotificationConfig) -> str:
@@ -132,7 +131,7 @@ def build_promo_beat_html(step: int, beat: dict[str, Any], config: NotificationC
         for i in range(4)
     )
     headline_html = _render_headline_html(str(beat.get("headline") or ""), str(beat.get("highlight") or ""))
-    widget_html = _build_widget_html(step, beat, p)
+    widget_html = _build_widget_html(step, beat, p, config)
     return f"""<!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8" /><style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
@@ -226,7 +225,7 @@ async def distill_promo_script(title: str, content: str, config: NotificationCon
     model = SYSTEM_MODELS["DEFAULT_TEXT"].split("/")[-1]
     resp = await generate_content_with_fallback(
         model=model,
-        contents=f"Title: {title}\n\nArticle:\n{content[:config.promo_video_source_max_chars]}",
+        contents=f"Title: {title}\nMax voiceover chars: {config.promo_video_max_tts_chars}\n\nArticle:\n{content[:config.promo_video_source_max_chars]}",
         config=types.GenerateContentConfig(
             system_instruction=sys_prompt,
             response_mime_type="application/json",
@@ -275,21 +274,18 @@ async def generate_promo_video(title: str, content: str, config: NotificationCon
         wav_path = tmp_dir / "voice.wav"
         wav_path.write_bytes(audio_res)
 
+        html_pages = [build_promo_beat_html(idx, beat, cfg) for idx, beat in enumerate(script["beats"])]
+        png_bytes_list = await render_html_pages_to_pngs(
+            html_pages,
+            width=cfg.promo_video_width,
+            height=cfg.promo_video_height,
+            device_scale=1,
+        )
         png_paths: list[Path] = []
-        async with async_playwright() as p:
-            browser = await p.chromium.launch()
-            try:
-                page = await browser.new_page(
-                    viewport={"width": cfg.promo_video_width, "height": cfg.promo_video_height},
-                    device_scale_factor=1,
-                )
-                for idx, beat in enumerate(script["beats"]):
-                    await page.set_content(build_promo_beat_html(idx, beat, cfg), wait_until="load")
-                    png_path = tmp_dir / f"beat_{idx}.png"
-                    await page.screenshot(path=str(png_path), type="png")
-                    png_paths.append(png_path)
-            finally:
-                await browser.close()
+        for idx, png_bytes in enumerate(png_bytes_list):
+            png_path = tmp_dir / f"beat_{idx}.png"
+            png_path.write_bytes(png_bytes)
+            png_paths.append(png_path)
 
         out_mp4 = tmp_dir / "promo.mp4"
         durations = [float(x.strip()) for x in cfg.promo_video_beat_durations.split(",") if x.strip()]
@@ -303,7 +299,9 @@ async def generate_promo_video(title: str, content: str, config: NotificationCon
             )
             for i, dur in enumerate(durations)
         ]
-        transitions = ("slideleft", "fadefast", "slideup")
+        transitions = [t.strip() for t in cfg.promo_video_transitions.split(",") if t.strip()]
+        if len(transitions) != 3:
+            raise ValueError(f"PROMO_VIDEO_TRANSITIONS must have 3 values, got {cfg.promo_video_transitions}")
         cum = 0.0
         prev = "v0"
         for i, trans in enumerate(transitions):
@@ -313,7 +311,7 @@ async def generate_promo_video(title: str, content: str, config: NotificationCon
             prev = nxt
 
         if tts_duration > cfg.promo_video_duration_sec - 0.2:
-            tempo = min(tts_duration / (cfg.promo_video_duration_sec - 0.4), 1.35)
+            tempo = min(tts_duration / (cfg.promo_video_duration_sec - 0.4), cfg.promo_video_max_tempo)
             filters.append(f"[4:a]atempo={tempo:.3f},apad=whole_dur={cfg.promo_video_duration_sec}[aout]")
         else:
             filters.append(f"[4:a]apad=whole_dur={cfg.promo_video_duration_sec}[aout]")

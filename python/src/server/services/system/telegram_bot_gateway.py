@@ -137,7 +137,7 @@ class TelegramBotGateway:
         if not target_chat:
             logger.warning("TelegramBotGateway: No target chat_id configured for lead card.")
             return False
-        payload = build_lead_card_payload(lead, str(target_chat))
+        payload = build_lead_card_payload(lead, str(target_chat), config=cfg)
         res = await self._post_telegram_api("sendMessage", payload, cfg)
         return bool(res.get("ok"))
 
@@ -175,6 +175,7 @@ class TelegramBotGateway:
             red_flags=red_flags,
             preview_url=preview_url,
             edit_url=edit_url,
+            config=cfg,
         )
         from .telegram_blog_handlers import send_editorial_approval_photo
 

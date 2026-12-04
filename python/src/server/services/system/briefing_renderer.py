@@ -199,6 +199,33 @@ def render_briefing_html(
     return _render_editorial_body(payload, palette, font, w, h)
 
 
+async def render_html_pages_to_pngs(
+    html_pages: list[str],
+    *,
+    width: int,
+    height: int,
+    device_scale: int = 1,
+) -> list[bytes]:
+    """DRY Playwright Chromium batch HTML-to-PNG renderer shared by briefing cards and promo videos."""
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True)
+        try:
+            context = await browser.new_context(
+                viewport={"width": width, "height": height},
+                device_scale_factor=device_scale,
+            )
+            page = await context.new_page()
+            results: list[bytes] = []
+            for html_str in html_pages:
+                await page.set_content(html_str, wait_until="load")
+                results.append(await page.screenshot(type="png", full_page=False))
+            return results
+        finally:
+            await browser.close()
+
+
 async def render_briefing_assets(
     payload: BriefingDeckPayload,
     theme: BriefingTheme,

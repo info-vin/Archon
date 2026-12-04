@@ -2,11 +2,37 @@
 
 from __future__ import annotations
 
-from typing import NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from src.server.schemas.settings import CrawlerJobConfig
 from src.server.services.crawling.clients.job104_client import JobData
 from src.server.services.shared_constants import LeadStatusEnum
+
+TRIAGE_LOG_SOURCE = "job_board_service_triage"
+
+
+def build_triage_rejection_log(
+    *,
+    stage: str,
+    job: JobData,
+    message_tag: str | None = None,
+    **extra_details: Any,
+) -> dict[str, Any]:
+    """Build a uniform G1 structured triage rejection log entry (DRY/SSOT)."""
+    tag = message_tag or stage
+    return {
+        "source": TRIAGE_LOG_SOURCE,
+        "level": "INFO",
+        "message": f"Lead rejected [{tag}]: {job.company} - {job.title}",
+        "details": {
+            "stage": stage,
+            "company": job.company,
+            "job_title": job.title,
+            "url": job.url,
+            "keyword": job.keyword,
+            **extra_details,
+        },
+    }
 
 
 class LeadDataDTO(TypedDict):

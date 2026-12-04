@@ -40,13 +40,9 @@ def resolve_project_root(marker_rel_path: str = "scripts/backend_type_health.py"
 
 def load_scheduler_config(supabase: Any = None) -> SchedulerConfig:
     """SSOT/DRY helper to load SchedulerConfig from SettingsService with safe defaults."""
-    from src.server.services.settings_service import SettingsService
+    from src.server.services.settings_service import load_settings_model
 
-    try:
-        raw_settings = SettingsService(supabase).get_all_settings()
-        return SchedulerConfig.model_validate(raw_settings)
-    except Exception:
-        return SchedulerConfig()
+    return load_settings_model(SchedulerConfig, supabase)
 
 
 def get_system_timezone(supabase: Any = None) -> ZoneInfo:

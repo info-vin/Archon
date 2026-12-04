@@ -563,6 +563,53 @@ def test_job104_crawler_passes_area_codes_param():
     assert passed_params["area"] == "6001001000,6001002000"
 
 
+@pytest.mark.asyncio
+async def test_pre_llm_hard_filter_blocks_intern_hourly_and_out_of_region_before_llm():
+    """Intern, hourly, and pure out-of-region non-remote jobs must be rejected BEFORE calling LLM judge."""
+    from src.server.schemas.settings import CrawlerJobConfig
+
+    service = JobBoardService()
+    jobs = [
+        JobData(title="AI 實習生", company="Acme", url="https://www.104.com.tw/job/i1", location="台北市信義區", description="AI"),
+        JobData(title="AI 助理", company="Acme2", url="https://www.104.com.tw/job/h1", location="台北市大安區", salary="時薪 200元", description="AI"),
+        JobData(title="AI 工程師", company="TaichungCo", url="https://www.104.com.tw/job/t1", location="台中市西屯區", description="AI"),
+    ]
+    mock_sb = MagicMock()
+    mock_sb.table.return_value.select.return_value.in_.return_value.execute.return_value.data = []
+    mock_sb.table.return_value.insert.return_value.execute.return_value.data = []
+    service.supabase = mock_sb
+    service.supabase_client = mock_sb
+
+    with (
+        patch.object(service, "_fetch_existing_urls", return_value=set()),
+        patch.object(service, "_get_crawler_config", return_value=CrawlerJobConfig()),
+        patch.object(service.evaluator, "get_hyde_baseline_embedding", AsyncMock(return_value=[1.0, 0.0])),
+        patch("src.server.services.embeddings.embedding_service.create_embedding", AsyncMock(return_value=[1.0, 0.0])),
+        patch.object(service.evaluator, "cosine_similarity", return_value=0.95),
+        patch.object(service.evaluator, "evaluate_lead_structured", AsyncMock()) as mock_judge,
+    ):
+        count = await service.identify_leads_and_save(jobs)
+
+    assert count == 0
+    mock_judge.assert_not_awaited()
+    inserted_batches = [c.args[0] for c in mock_sb.table.return_value.insert.call_args_list if isinstance(c.args[0], list)]
+    reasons = {row["details"]["reason"] for batch in inserted_batches for row in batch if row.get("details", {}).get("stage") == "layer1_5_hard_filter"}
+    assert reasons == {"excluded_title", "excluded_salary", "out_of_region"}
+
+
+def test_pre_llm_hard_filter_preserves_neihu_xizhi_and_remote_for_llm():
+    """Neihu/Xizhi (eligible for Alice) and remote jobs must still pass pre-LLM hard filters."""
+    from src.server.schemas.settings import CrawlerJobConfig
+    from src.server.services.crawling.lead_evaluator import check_pre_llm_hard_filters
+
+    cfg = CrawlerJobConfig()
+    neihu_job = JobData(title="AI 工程師", company="NeihuCo", url="https://www.104.com.tw/job/n1", location="台北市內湖區", description="AI")
+    remote_job = JobData(title="AI 工程師 (遠端)", company="RemoteCo", url="https://www.104.com.tw/job/r1", location="台中市", description="全遠端 WFH")
+    assert check_pre_llm_hard_filters(neihu_job, config=cfg) == (True, "")
+    assert check_pre_llm_hard_filters(remote_job, config=cfg) == (True, "")
+
+
+
 
 
 

@@ -12,7 +12,6 @@ from src.server.config.logfire_config import get_logger
 from src.server.repositories.base_repository import BaseRepository
 from src.server.schemas.settings import CrawlerJobConfig, NotificationConfig
 from src.server.services.marketing.sales_pitch import SalesPitchGenerator, build_linkedin_xray_url
-from src.server.services.settings_service import SettingsService
 from src.server.services.shared_constants import LeadStatusEnum, LeadTrackEnum
 from src.server.utils import get_supabase_client
 
@@ -48,7 +47,9 @@ def _build_status_buttons(lead_id: str) -> list[dict[str, str]]:
     ]
 
 
-def build_lead_card_payload(lead: dict[str, Any], chat_id: str) -> dict[str, Any]:
+def build_lead_card_payload(
+    lead: dict[str, Any], chat_id: str, config: NotificationConfig | None = None
+) -> dict[str, Any]:
     """Build a concise dual-track Telegram card with 64-byte-safe inline buttons."""
     lead_id = str(lead.get("id") or "")
     company = str(lead.get("company_name") or "未知公司")
@@ -63,7 +64,7 @@ def build_lead_card_payload(lead: dict[str, Any], chat_id: str) -> dict[str, Any
     employees = str(lead.get("company_employees") or "").strip()
     xray_url = build_linkedin_xray_url(company)
     score = lead.get("enrichment_score")
-    snippet_limit = NotificationConfig().telegram_snippet_length
+    snippet_limit = (config or NotificationConfig()).telegram_snippet_length
     raw_need = " ".join(str(lead.get("identified_need") or "").split())
     need_snippet = (raw_need[:snippet_limit] + "...") if len(raw_need) > snippet_limit else raw_need
 
@@ -115,12 +116,14 @@ def _update_lead_fields(sb: Any, lead_id: str, fields: dict[str, Any], context: 
     return ok
 
 
+def _load_crawler_config(sb: Any) -> CrawlerJobConfig:
+    from src.server.services.settings_service import load_settings_model
+
+    return load_settings_model(CrawlerJobConfig, sb)
+
+
 def _get_followup_days(sb: Any) -> int:
-    try:
-        cfg = CrawlerJobConfig.model_validate(SettingsService(sb).get_all_settings())
-        return max(1, cfg.lead_followup_days)
-    except Exception:
-        return CrawlerJobConfig().lead_followup_days
+    return max(1, _load_crawler_config(sb).lead_followup_days)
 
 
 async def _render_lead_swiss_assets(
@@ -249,7 +252,9 @@ async def handle_lead_callback_query(
         xray_url = str(pitch_res.get("linkedin_xray_url") or build_linkedin_xray_url(company))
         header = "📝 David As-To-Be" if track == LeadTrackEnum.DAVID.value else "💼 Alice 顧問結論"
         contact_val = str(lead.get("contact_name") or "").strip().upper()
-        generic_labels = {lbl.strip().upper() for lbl in CrawlerJobConfig().generic_contact_labels.split(",") if lbl.strip()}
+        generic_labels = {
+            lbl.strip().upper() for lbl in _load_crawler_config(sb).generic_contact_labels.split(",") if lbl.strip()
+        }
         dm_warn = (
             "⚠️ 尚未鎖定決策者，建議先點「🔍 找決策者」確認對象後再寄出\n\n"
             if (not contact_val or contact_val in generic_labels)

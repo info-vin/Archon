@@ -136,6 +136,9 @@ class NotificationConfig(BaseModel):
     promo_video_audio_bitrate: str = Field(default="128k", alias="PROMO_VIDEO_AUDIO_BITRATE")
     promo_video_beat_durations: str = Field(default="3.25,4.75,4.75,3.00", alias="PROMO_VIDEO_BEAT_DURATIONS")
     promo_video_transition_sec: float = Field(default=0.25, alias="PROMO_VIDEO_TRANSITION_SEC")
+    promo_video_transitions: str = Field(default="slideleft,fadefast,slideup", alias="PROMO_VIDEO_TRANSITIONS")
+    promo_video_max_tempo: float = Field(default=1.35, alias="PROMO_VIDEO_MAX_TEMPO")
+    promo_video_default_cta_label: str = Field(default="免費閱讀完整深度解析 →", alias="PROMO_VIDEO_DEFAULT_CTA_LABEL")
     promo_video_source_max_chars: int = Field(default=3000, alias="PROMO_VIDEO_SOURCE_MAX_CHARS")
     promo_video_voice: str = Field(default="Puck", alias="PROMO_VIDEO_VOICE")
 

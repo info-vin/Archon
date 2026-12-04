@@ -194,7 +194,7 @@ async def test_lead_callback_mark_contacted_sets_ssot_followup_date() -> None:
     with (
         patch("src.server.services.system.telegram_lead_handlers.get_supabase_client", return_value=sb),
         patch(
-            "src.server.services.system.telegram_lead_handlers.SettingsService.get_all_settings",
+            "src.server.services.settings_service.SettingsService.get_all_settings",
             return_value={"LEAD_FOLLOWUP_DAYS": "5"},
         ),
         patch.object(gateway, "_post_telegram_api", new=AsyncMock(return_value={"ok": True})),

@@ -1,5 +1,6 @@
 from typing import NotRequired, TypedDict
 
+from pydantic import BaseModel
 from supabase import Client
 
 from src.server.repositories.base_repository import BaseRepository
@@ -193,3 +194,13 @@ class SettingsService(BaseRepository):
         usage_data["count"] += 1
         self.set_setting("notebooklm_daily_usage", json.dumps(usage_data))
         return True
+
+
+def load_settings_model[TSettingsModel: BaseModel](
+    model_cls: type[TSettingsModel], supabase: Client | None = None
+) -> TSettingsModel:
+    """SSOT/DRY helper to load any Pydantic settings model from archon_settings with safe defaults."""
+    try:
+        return model_cls.model_validate(SettingsService(supabase).get_all_settings())
+    except Exception:
+        return model_cls()

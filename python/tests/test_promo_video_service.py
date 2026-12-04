@@ -211,3 +211,42 @@ async def test_bg_vid_reports_error_to_telegram_instead_of_silent_failure() -> N
         )
     assert res["status"] == "failed"
     assert any(call.args[0] == "sendMessage" and "ffmpeg missing" in call.args[1]["text"] for call in post_api.await_args_list)
+
+
+def test_build_promo_beat_html_uses_dynamic_cta_label_and_config_default() -> None:
+    cfg = NotificationConfig(PROMO_VIDEO_DEFAULT_CTA_LABEL="SSOT 預設 CTA →")
+    beat_default = _sample_beats()[3]
+    assert "SSOT 預設 CTA →" in build_promo_beat_html(3, beat_default, cfg)
+    beat_custom = {**beat_default, "cta_label": "生醫合規實戰拆解 →"}
+    assert "生醫合規實戰拆解 →" in build_promo_beat_html(3, beat_custom, cfg)
+
+
+@pytest.mark.asyncio
+async def test_bg_ok_preserves_promo_button_when_pdf_render_fails() -> None:
+    cfg = NotificationConfig()
+    post_api = AsyncMock(return_value={"ok": True})
+    fake_sb = MagicMock()
+    with (
+        patch("src.server.services.system.telegram_blog_handlers.get_supabase_client", return_value=fake_sb),
+        patch(
+            "src.server.services.system.telegram_blog_handlers.BaseRepository.execute_query",
+            return_value=(True, {"data": [{"title": "測試文章", "content": "測試內文", "ai_score": 90}]}),
+        ),
+        patch("src.server.services.marketing.content_handler.ApprovalManager.process_approval", AsyncMock(return_value=True)),
+        patch("src.server.services.system.briefing_renderer.render_briefing_assets", AsyncMock(side_effect=RuntimeError("pdf boom"))),
+    ):
+        res_ok = await handle_blog_callback_query(
+            action_raw=TelegramBlogAction.APPROVE.value,
+            post_id="post-pdf-err",
+            chat_id="123",
+            callback_id="cb-pdf",
+            config=cfg,
+            post_api_fn=post_api,
+        )
+    assert res_ok["status"] == "processed"
+    fallback_msgs = [
+        call.args[1] for call in post_api.await_args_list
+        if call.args[0] == "sendMessage" and call.args[1].get("reply_markup")
+    ]
+    assert len(fallback_msgs) == 1
+    assert fallback_msgs[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "bg_vid:post-pdf-err"
