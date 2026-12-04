@@ -359,3 +359,55 @@ async def test_workflow_route_wires_production_checkpoint_manager() -> None:
         conversation_id="task-42",
         checkpoint_mgr=fake_mgr,
     )
+
+
+@pytest.mark.asyncio
+async def test_completion_notification_dedup_red_flag_and_hr_strip() -> None:
+    from src.server.services.system.telegram_command_handlers import send_task_completion_notification
+
+    cfg = NotificationConfig.model_validate({"TELEGRAM_TOKEN": "123:t", "TELEGRAM_TO": "10001"})
+    post_api = AsyncMock(return_value={"ok": True})
+    tid = "dup-task-6b712e8c"
+    body = "### 結論\n\n___\n以 Test Corp 為例"
+
+    ok1 = await send_task_completion_notification(
+        tid, "[Telegram] 背調", body, success=True, config=cfg, post_api_fn=post_api
+    )
+    ok2 = await send_task_completion_notification(
+        tid, "[Telegram] 背調", body, success=True, config=cfg, post_api_fn=post_api
+    )
+    assert ok1 is True and ok2 is True
+    assert post_api.await_count == 1
+    sent_text = post_api.await_args_list[0].args[1]["text"]
+    assert "___" not in sent_text
+    assert "紅旗檢出" in sent_text and "Test Corp" in sent_text
+
+
+@pytest.mark.asyncio
+async def test_blog_expand_sends_formatted_html() -> None:
+    from src.server.services.system.telegram_blog_handlers import TelegramBlogAction, handle_blog_callback_query
+
+    cfg = NotificationConfig.model_validate({"TELEGRAM_TOKEN": "123:t", "TELEGRAM_TO": "10001"})
+    post_api = AsyncMock(return_value={"ok": True})
+    with (
+        patch("src.server.services.system.telegram_blog_handlers.get_supabase_client", return_value=MagicMock()),
+        patch(
+            "src.server.services.system.telegram_blog_handlers.BaseRepository.execute_query",
+            return_value=(True, {"data": [{"title": "測試標題", "content": "### 問題\n內容段落\n___"}]}),
+        ),
+    ):
+        res = await handle_blog_callback_query(
+            action_raw=TelegramBlogAction.EXPAND.value,
+            post_id="post-html-1",
+            chat_id="10001",
+            callback_id="cb-exp",
+            config=cfg,
+            post_api_fn=post_api,
+        )
+    assert res["status"] == "processed"
+    send_calls = [c.args[1] for c in post_api.await_args_list if c.args[0] == "sendMessage"]
+    assert len(send_calls) == 1
+    assert send_calls[0]["parse_mode"] == "HTML"
+    assert "<b>問題</b>" in send_calls[0]["text"]
+    assert "###" not in send_calls[0]["text"]
+    assert "___" not in send_calls[0]["text"]

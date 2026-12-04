@@ -8,6 +8,7 @@ and completion notifications for Telegram-originated tasks.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -22,6 +23,7 @@ from src.server.utils import get_supabase_client
 logger = get_logger(__name__)
 
 TELEGRAM_TASK_PREFIX = "[Telegram]"
+_NOTIFIED_COMPLETION_KEYS: deque[str] = deque(maxlen=500)
 
 PostApiFn = Callable[[str, dict[str, Any], NotificationConfig], Awaitable[dict[str, Any]]]
 
@@ -168,6 +170,14 @@ async def send_task_completion_notification(
     """Push completion/failure summary back to Telegram for `[Telegram]` tasks."""
     if not task_title.startswith(TELEGRAM_TASK_PREFIX) or not config.telegram_chat_id:
         return False
+    dedup_key = f"{task_id}:{int(success)}"
+    if dedup_key in _NOTIFIED_COMPLETION_KEYS:
+        logger.debug(f"TelegramCommandHandlers: Skipping duplicate completion notification for {task_id}")
+        return True
+    _NOTIFIED_COMPLETION_KEYS.append(dedup_key)
+
+    from src.server.services.guardrail_service import GuardrailService
+
     from .telegram_formatting import markdown_report_to_telegram_html
     from .telegram_service import telegram_service
 
@@ -175,7 +185,9 @@ async def send_task_completion_notification(
     status_label = "已完成" if success else "執行失敗"
     clean_title = task_title.replace(TELEGRAM_TASK_PREFIX, "", 1).strip()
     formatted_body = _format_completion_body(content)
-    markdown_msg = f"{icon} **工單 `{task_id[:8]}` {status_label}**\n主題：{clean_title[:100]}\n\n{formatted_body}"
+    red_flags = GuardrailService.find_red_flags(formatted_body, config.blog_forbidden_terms)
+    flag_banner = f"\n🚩 紅旗檢出：{', '.join(red_flags)}" if red_flags else ""
+    markdown_msg = f"{icon} **工單 `{task_id[:8]}` {status_label}**\n主題：{clean_title[:100]}{flag_banner}\n\n{formatted_body}"
     html_chunks = telegram_service.split_message_chunks(markdown_report_to_telegram_html(markdown_msg))
     overall_ok = True
     for chunk in html_chunks:

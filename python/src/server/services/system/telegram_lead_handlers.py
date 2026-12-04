@@ -138,7 +138,7 @@ async def _render_lead_swiss_assets(
     from .briefing_payloads import build_swiss_deck_payload, fetch_latest_published_blog_ref
     from .briefing_renderer import BriefingTheme, render_briefing_assets
 
-    market_ref = await asyncio.to_thread(fetch_latest_published_blog_ref, sb)
+    market_ref = await asyncio.to_thread(fetch_latest_published_blog_ref, sb, config.blog_forbidden_terms)
     deck = build_swiss_deck_payload(
         company=company,
         job_title=job_title,

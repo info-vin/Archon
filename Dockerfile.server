@@ -54,6 +54,7 @@ RUN apt-get update && apt-get install -y \
     libxrandr2 \
     xdg-utils \
     fonts-noto-cjk \
+    fonts-noto-color-emoji \
     fontconfig \
     ffmpeg \
     && apt-get clean \

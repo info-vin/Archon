@@ -79,9 +79,11 @@ class NotificationConfig(BaseModel):
     telegram_preview_max_chars: int = Field(default=800, alias="TELEGRAM_PREVIEW_MAX_CHARS")
     telegram_reply_max_chars: int = Field(default=3100, alias="TELEGRAM_REPLY_MAX_CHARS")
     blog_forbidden_terms: str = Field(
-        default="Decisions API,A類,B類,C類,信心,求職,應徵,面試,履歷,Test Corp",
+        default="Decisions API,A類,B類,C類,信心,求職,應徵,面試,履歷,Test Corp,AI 賦能,AI賦能,打破孤島",
         alias="BLOG_FORBIDDEN_TERMS",
     )
+    b2b_meeting_minutes: int = Field(default=20, alias="B2B_MEETING_MINUTES")
+    pitch_max_chars: int = Field(default=280, alias="PITCH_MAX_CHARS")
     telegraph_api_url: str = Field(default="https://api.telegra.ph", alias="TELEGRAPH_API_URL")
     telegraph_access_token: str | None = Field(default=None, alias="TELEGRAPH_ACCESS_TOKEN")
     telegraph_timeout: float = Field(default=5.0, alias="TELEGRAPH_TIMEOUT")

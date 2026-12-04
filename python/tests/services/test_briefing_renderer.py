@@ -52,7 +52,8 @@ def test_render_briefing_html_uses_pingfang_and_escapes_xss() -> None:
     assert "PingFang TC" in editorial_html
     assert "Songti" not in editorial_html
     assert "#FAF8F5" in editorial_html
-    assert "1 家" in editorial_html
+    assert "關鍵剖析對象" in editorial_html
+    assert "20 分鐘" in editorial_html
 
 
 def test_fetch_latest_published_blog_ref_is_non_blocking() -> None:
@@ -97,11 +98,13 @@ async def test_telegram_service_send_document_uses_pdf_endpoint() -> None:
 
 def test_payload_builders_do_not_fabricate_default_metrics() -> None:
     ed = build_editorial_deck_payload(title="無評分測試")
-    assert ed["metrics"][0]["metric_value"] == "-"
-    assert ed["metrics"][1]["metric_value"] == "-"
+    assert ed["metrics"][0]["index_label"] == "INDUSTRY FOCUS"
+    assert ed["metrics"][0]["metric_value"] == "B2B 企業"
+    assert ed["metrics"][1]["index_label"] == "NEXT STEP"
+    assert ed["metrics"][1]["metric_value"] == f"{NotificationConfig().b2b_meeting_minutes} 分鐘"
 
     sw = build_swiss_deck_payload(company="測試公司", job_title="工程師")
-    assert [c["metric_value"] for c in sw["columns"]] == ["STAGE 01", "STAGE 02", "STAGE 03"]
+    assert [c["metric_value"] for c in sw["columns"]] == ["STEP 01", "STEP 02", "STEP 03"]
 
 
 @pytest.mark.asyncio
@@ -210,3 +213,39 @@ async def test_alice_swiss_png_preview_and_post_contact_pdf() -> None:
     assert res_contact["status"] == "processed"
     mock_doc.assert_awaited_once()
     assert mock_doc.await_args.kwargs["filename"] == "alice_briefing_abcdef12.pdf"
+
+
+def test_briefing_payloads_strips_markdown_emoji_and_filters_red_flag_blog_ref() -> None:
+    from src.server.services.system.briefing_payloads import (
+        _split_pitch_sections,
+        fetch_latest_published_blog_ref,
+    )
+
+    p1, p2, p3 = _split_pitch_sections("- **As-Is**：系統斷鏈 🚀\n- **To-Be**：API 串接\n- **Action**：討論")
+    assert "**" not in p1 and "🚀" not in p1
+    assert p1.startswith("As-Is：系統斷鏈")
+    assert p2.startswith("To-Be：")
+    assert p3.startswith("Action：")
+
+    fake_sb = MagicMock()
+    with patch("src.server.services.system.briefing_payloads.BaseRepository.execute_query") as mock_exec:
+        mock_exec.return_value = (
+            True,
+            {
+                "data": [
+                    {"title": "AI 應用成今日求職市場最強黑馬 🔥"},
+                    {"title": "製造業系統整合實戰解析 🚀"},
+                ]
+            },
+        )
+        ref = fetch_latest_published_blog_ref(fake_sb, forbidden_terms="求職,Test Corp")
+    assert ref == "《製造業系統整合實戰解析》（Archon Insights）"
+
+    from src.server.services.system.briefing_payloads import build_editorial_deck_payload, build_swiss_deck_payload
+
+    swiss = build_swiss_deck_payload(company="口袋證券", job_title="Python", pitch_content="1. 假設\n2. 邊界\n3. 提問")
+    assert swiss["columns"][2]["index_label"] == "03 / DISCOVERY"
+    assert "20 分鐘" in swiss["footer_right"]
+    editorial = build_editorial_deck_payload(title="趨勢", used_references=["耐特科技", "幸瑋科技"])
+    assert editorial["metrics"][0]["metric_value"] == "耐特科技"
+    assert editorial["metrics"][1]["metric_value"] == "20 分鐘"

@@ -1,13 +1,17 @@
 import asyncio
+import ipaddress
+import re
 import uuid
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 
+import httpx
 from google import genai
 from google.genai import types
 
 from ...config.model_ssot import SYSTEM_MODELS
-from ...schemas.settings import CrawlerJobConfig
+from ...schemas.settings import CrawlerJobConfig, NotificationConfig
+from ..guardrail_service import GuardrailService
 from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
 from ..log_service import LogService
 from ..prompt_service import prompt_service
@@ -29,6 +33,38 @@ def build_linkedin_xray_url(company: str, roles: str | None = None) -> str:
     resolved_roles = roles or CrawlerJobConfig().linkedin_xray_roles
     query = f'site:tw.linkedin.com/in/ "{company}" ({resolved_roles})'
     return f"https://www.google.com/search?q={quote_plus(query)}"
+
+
+def _is_safe_public_url(url: str) -> bool:
+    """Reject non-http(s), localhost, and private/link-local/loopback IP literals before outbound fetch."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:  # 合法
+        return False
+    host = parsed.hostname.lower()
+    if host == "localhost" or host.endswith(".local"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast)
+    except ValueError:
+        return True
+
+
+async def _fetch_company_website_snippet(website: str | None, max_chars: int = 500) -> str:
+    """Fetch brief grounded text from company_website when available; fail open to empty string."""
+    url = (website or "").strip()
+    if not _is_safe_public_url(url):
+        return ""
+    try:
+        async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
+            resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+        if resp.status_code != 200 or not resp.text:
+            return ""
+        no_scripts = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", resp.text, flags=re.IGNORECASE | re.DOTALL)
+        plain = " ".join(re.sub(r"<[^>]+>", " ", no_scripts).split())
+        return plain[:max_chars]
+    except Exception:
+        return ""
 
 
 async def _fetch_rag_case_evidence(
@@ -109,6 +145,9 @@ class SalesPitchGenerator:
             )
             if evidence:
                 content_lines.append(f"Relevant Case Studies / Knowledge Evidence:\n{evidence}")
+            site_snippet = await _fetch_company_website_snippet(context.get("company_website") if context else None)
+            if site_snippet:
+                content_lines.append(f"Company Website Snapshot:\n{site_snippet}")
             user_contents = "\n".join(content_lines)
 
             response = await generate_content_with_fallback(
@@ -120,6 +159,27 @@ class SalesPitchGenerator:
                 client_cls=genai.Client,
                 context_label="SalesPitchGenerator",
             )
+            pitch_text = response.text or "AI Error"
+            issues = GuardrailService.find_b2b_quality_issues(
+                pitch_text,
+                context_text=user_contents,
+                max_chars=NotificationConfig().pitch_max_chars,
+            )
+            if issues and pitch_text != "AI Error":
+                rewrite_prompt = (
+                    f"{user_contents}\n\n[Draft]\n{pitch_text}\n\n"
+                    f"[Quality Gate Feedback — Rewrite once to fix]: {'; '.join(issues)}"
+                )
+                response = await generate_content_with_fallback(
+                    model=marketing_model,
+                    contents=rewrite_prompt,
+                    config=types.GenerateContentConfig(system_instruction=sys_prompt),
+                    candidate_keys=candidate_keys,
+                    max_retries=2,
+                    client_cls=genai.Client,
+                    context_label="SalesPitchGenerator.rewrite",
+                )
+                pitch_text = response.text or pitch_text
 
             # Token Logging
             try:
@@ -137,7 +197,7 @@ class SalesPitchGenerator:
                 logger.warning(f"SalesPitchGenerator: Failed to log pitch tokens: {log_err}")
 
             return {
-                "content": response.text or "AI Error",
+                "content": pitch_text,
                 "references": [],
                 "track": track,
                 "linkedin_xray_url": build_linkedin_xray_url(company),

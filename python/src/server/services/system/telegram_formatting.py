@@ -136,8 +136,7 @@ def markdown_report_to_telegram_html(text: str) -> str:
         if not stripped:
             out_lines.append("")
             continue
-        if re.match(r"^-{3,}$", stripped):
-            out_lines.append("────────────")
+        if re.match(r"^[-_*]{3,}$", stripped):
             continue
         if re.match(r"^\|[\s:\-|]+\|$", stripped):
             continue

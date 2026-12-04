@@ -1,3 +1,4 @@
+import re
 from typing import NamedTuple
 
 from ..config.logfire_config import get_logger
@@ -138,3 +139,30 @@ class GuardrailService:
                 seen.add(key)
                 found.append(term)
         return found
+
+    @classmethod
+    def find_b2b_quality_issues(
+        cls,
+        text: str,
+        *,
+        context_text: str = "",
+        forbidden_terms: str | list[str] | None = None,
+        max_chars: int | None = None,
+    ) -> list[str]:
+        """Deterministic B2B quality check: red flags, ungrounded percentages, leaked labels, and length."""
+        issues: list[str] = []
+        flags = cls.find_red_flags(text, forbidden_terms)
+        if flags:
+            issues.append(f"禁用詞：{', '.join(flags)}")
+        ctx_pcts = {re.sub(r"\s+", "", p) for p in re.findall(r"\d+(?:\.\d+)?\s*%", context_text or "")}
+        text_pcts = [
+            p for p in re.findall(r"\d+(?:\.\d+)?\s*%", text or "") if re.sub(r"\s+", "", p) not in ctx_pcts
+        ]
+        if text_pcts:
+            issues.append(f"未經來源佐證之百分比：{', '.join(dict.fromkeys(text_pcts))}")
+        leaked = [lbl for lbl in ("(Problem)", "(Agitation)", "(Solution)", "(CTA)") if lbl.lower() in (text or "").lower()]
+        if leaked:
+            issues.append(f"暴露寫作框架標籤：{', '.join(leaked)}")
+        if max_chars is not None and len((text or "").strip()) > max_chars:
+            issues.append(f"字數超過 {max_chars} 字上限（目前 {len((text or '').strip())} 字）")
+        return issues

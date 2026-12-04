@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from src.server.config.logfire_config import get_logger
 from src.server.repositories.base_repository import BaseRepository
+from src.server.schemas.settings import NotificationConfig
+from src.server.services.guardrail_service import GuardrailService
 from src.server.services.system.briefing_renderer import (
     BriefingColumn,
     BriefingDeckPayload,
@@ -16,25 +19,36 @@ from src.server.services.system.briefing_renderer import (
 
 logger = get_logger(__name__)
 CST = ZoneInfo("Asia/Taipei")
+_EMOJI_RE = re.compile(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]+")
 
 
-def fetch_latest_published_blog_ref(supabase_client: Any) -> str | None:
-    """Scheme-C loose coupling: read latest published Bob report without blocking Alice."""
+def _clean_briefing_text(text: str) -> str:
+    """Strip inline markdown wrappers (e.g. **As-Is**) and unsupported emoji glyphs for PDF/PNG."""
+    cleaned = re.sub(r"[*_`]+", "", text or "")
+    cleaned = _EMOJI_RE.sub("", cleaned)
+    return " ".join(cleaned.split()).strip()
+
+
+def fetch_latest_published_blog_ref(supabase_client: Any, forbidden_terms: str | None = None) -> str | None:
+    """Scheme-C loose coupling: read latest clean published Bob report without blocking Alice."""
     try:
+        terms = forbidden_terms if forbidden_terms is not None else NotificationConfig().blog_forbidden_terms
         repo = BaseRepository(supabase_client)
         ok, res = repo.execute_query(
             supabase_client.table("blog_posts")
             .select("title, publish_date")
             .eq("status", "published")
             .order("publish_date", desc=True)
-            .limit(1),
+            .limit(10),
             "Fetch latest published blog ref for Alice briefing",
         )
         rows = res.get("data", []) if ok and isinstance(res, dict) else []
-        if rows and isinstance(rows[0], dict):
-            title = str(rows[0].get("title") or "").strip()
-            if title:
-                return f"《{title}》（Archon Insights）"
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            raw_title = _clean_briefing_text(str(row.get("title") or ""))
+            if raw_title and not GuardrailService.find_red_flags(raw_title, terms):
+                return f"《{raw_title}》（Archon Insights）"
     except Exception as e:
         logger.debug(f"BriefingPayloads: Optional published blog ref skipped: {e}")
     return None
@@ -42,8 +56,8 @@ def fetch_latest_published_blog_ref(supabase_client: Any) -> str | None:
 
 def _split_pitch_sections(pitch_content: str) -> tuple[str, str, str]:
     """Extract 3 concise advisory blocks from pitch text while staying resilient to freeform output."""
-    lines = [ln.strip().lstrip("•-*0123456789. ") for ln in (pitch_content or "").splitlines() if ln.strip()]
-    filtered = [ln for ln in lines if not ln.startswith("【") and not ln.startswith("💼")]
+    lines = [_clean_briefing_text(ln.strip().lstrip("•-*0123456789. ")) for ln in (pitch_content or "").splitlines() if ln.strip()]
+    filtered = [ln for ln in lines if ln and not ln.startswith("【")]
     first = filtered[0][:110] if len(filtered) > 0 else "針對貴司核心營運流程與跨系統人工彙整痛點，提供低風險診斷切入。"
     second = filtered[1][:110] if len(filtered) > 1 else "保留既有 ERP 與資料庫架構，於外圍建立可稽核、可追溯的 AI 自動化決策流。"
     third = filtered[2][:110] if len(filtered) > 2 else "快速完成首個流程驗證，釋放內部工程與營運團隊高價值產能。"
@@ -65,15 +79,16 @@ def build_swiss_deck_payload(
     sector = (industry or "").strip() or "B2B 企業營運"
     area = (location or "").strip() or "雙北"
     columns: list[BriefingColumn] = [
-        {"index_label": "01 / PAIN POINT", "title": "現況瓶頸診斷", "body": p1, "metric_value": "STAGE 01", "metric_unit": "需求與痛點對齊"},
-        {"index_label": "02 / ARCHITECTURE", "title": "輕量 API 中介層", "body": p2, "metric_value": "STAGE 02", "metric_unit": "權限與系統邊界"},
-        {"index_label": "03 / OUTCOME", "title": "可量化營運回報", "body": p3, "metric_value": "STAGE 03", "metric_unit": "流程驗證與成效"},
+        {"index_label": "01 / PAIN POINT", "title": "現況假設診斷", "body": p1, "metric_value": "STEP 01", "metric_unit": "現況與觸發點驗證"},
+        {"index_label": "02 / ARCHITECTURE", "title": "系統邊界與整合", "body": p2, "metric_value": "STEP 02", "metric_unit": "權限與低維護債設計"},
+        {"index_label": "03 / DISCOVERY", "title": "20 分鐘對焦提問", "body": p3, "metric_value": "STEP 03", "metric_unit": "現場診斷與決策釐清"},
     ]
     sources: list[BriefingSourceItem] = (
         [{"label": "MARKET REF", "text": f"引用市場研報：{market_ref}"}]
         if market_ref
         else [{"label": "ADVISORY", "text": f"依 {company} 公開招募需求與 {sector} 實務整理"}]
     )
+    meeting_mins = NotificationConfig().b2b_meeting_minutes
     return {
         "masthead_left": "ARCHON ADVISORY · SWISS BRIEFING",
         "masthead_right": f"PREPARED FOR {company} ｜ {today}",
@@ -83,7 +98,7 @@ def build_swiss_deck_payload(
         "columns": columns,
         "sources": sources,
         "footer_left": "Archon B2B Advisory",
-        "footer_right": "NEXT STEP：預約 15 分鐘技術架構對焦 →",
+        "footer_right": f"NEXT STEP：預約 {meeting_mins} 分鐘技術架構對焦 →",
     }
 
 
@@ -98,13 +113,26 @@ def build_editorial_deck_payload(
 ) -> BriefingDeckPayload:
     """Build an Editorial (Bob) market briefing payload."""
     today = datetime.now(CST).strftime("%Y.%m.%d")
-    pts = [str(p).strip() for p in (key_points or []) if str(p).strip()][:3]
-    pull_quote = pts[0] if pts else (excerpt.strip()[:100] or "企業轉型真正的關鍵，在於建立可追溯、可稽核的自動化決策閉環。")
-    paragraphs = pts[1:3] if len(pts) > 1 else [excerpt.strip()[:180] or "本篇研報彙整近期 B2B 招募與產業數位轉型訊號，拆解實際落地切入點。"]
-    refs_list = [str(ref).strip()[:80] for ref in (used_references or []) if str(ref).strip()]
+    clean_title = _clean_briefing_text(title) or "Archon 產業趨勢深度解析"
+    clean_excerpt = _clean_briefing_text(excerpt)
+    pts = [_clean_briefing_text(str(p)) for p in (key_points or []) if _clean_briefing_text(str(p))][:3]
+    pull_quote = pts[0] if pts else (clean_excerpt[:100] or "企業轉型真正的關鍵，在於建立可追溯、可稽核的自動化決策閉環。")
+    paragraphs = pts[1:3] if len(pts) > 1 else [clean_excerpt[:180] or "本篇研報彙整近期 B2B 招募與產業數位轉型訊號，拆解實際落地切入點。"]
+    refs_list = [_clean_briefing_text(str(ref))[:80] for ref in (used_references or []) if _clean_briefing_text(str(ref))]
+    meeting_mins = NotificationConfig().b2b_meeting_minutes
     metrics: list[BriefingColumn] = [
-        {"index_label": "COMPANIES", "title": "拆解企業與來源數", "body": "", "metric_value": f"{len(refs_list)} 家" if refs_list else "-"},
-        {"index_label": "INSIGHTS", "title": "核心痛點與解法", "body": "", "metric_value": f"{len(pts)} 項" if pts else "-"},
+        {
+            "index_label": "INDUSTRY FOCUS",
+            "title": "關鍵剖析對象",
+            "body": "",
+            "metric_value": refs_list[0][:14] if refs_list else "B2B 企業",
+        },
+        {
+            "index_label": "NEXT STEP",
+            "title": "顧問架構對焦",
+            "body": "",
+            "metric_value": f"{meeting_mins} 分鐘",
+        },
     ]
     sources: list[BriefingSourceItem] = [
         {"label": f"[{idx + 1}]", "text": ref_text}
@@ -114,8 +142,8 @@ def build_editorial_deck_payload(
         "masthead_left": "ARCHON INSIGHTS · MARKET EDITORIAL",
         "masthead_right": f"B2B 產業轉型觀察 ｜ {today}",
         "kicker": "MARKET BRIEFING · 產業趨勢深度拆解",
-        "headline": title[:60],
-        "subtitle": (excerpt.strip()[:110] or "從市場真實需求出發，提煉具可信來源的 B2B 轉型洞察。"),
+        "headline": clean_title[:60],
+        "subtitle": (clean_excerpt[:110] or "從市場真實需求出發，提煉具可信來源的 B2B 轉型洞察。"),
         "columns": [],
         "pull_quote": pull_quote[:90],
         "paragraphs": [p[:160] for p in paragraphs],

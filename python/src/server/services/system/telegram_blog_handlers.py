@@ -259,15 +259,21 @@ async def handle_blog_callback_query(
                 await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": msg}, config)
             return {"status": "not_found", "action": action.value, "post_id": post_id}
 
+        from .telegram_formatting import markdown_report_to_telegram_html
         from .telegram_service import telegram_service
 
         post_row = rows[0]
-        header = f"📄 【全文檢視】{post_row.get('title') or ''}\n\n"
-        chunks = telegram_service.split_message_chunks(f"{header}{post_row.get('content') or ''}")
+        header = f"### 【全文檢視】{post_row.get('title') or ''}\n\n"
+        html_body = markdown_report_to_telegram_html(f"{header}{post_row.get('content') or ''}")
+        chunks = telegram_service.split_message_chunks(html_body)
         if callback_id:
             await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"📄 展開全文（共 {len(chunks)} 則）"}, config)
         for chunk in chunks:
-            await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": chunk, "disable_web_page_preview": True}, config)
+            await post_api_fn(
+                "sendMessage",
+                {"chat_id": str(chat_id), "text": chunk, "parse_mode": "HTML", "disable_web_page_preview": True},
+                config,
+            )
         return {"status": "processed", "action": action.value, "post_id": post_id, "chunks": len(chunks)}
 
     from src.server.services.marketing.content_handler import ApprovalManager

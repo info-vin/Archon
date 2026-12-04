@@ -177,6 +177,27 @@ class BlogGenerator(BaseRepository):
                 return "Failed to generate market report."
 
             result = safe_json_loads(response.text)
+            issues = GuardrailService.find_b2b_quality_issues(
+                f"{result.get('title', '')}\n{result.get('content', '')}",
+                context_text=task_desc,
+            )
+            if issues:
+                rewrite_resp = await generate_content_with_fallback(
+                    model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                    contents=(
+                        f"Instruction:\n{task_desc}\n\nPrevious JSON:\n{response.text}\n\n"
+                        f"[Quality Gate Feedback — Rewrite JSON once to fix]: {'; '.join(issues)}"
+                    ),
+                    config=types.GenerateContentConfig(
+                        system_instruction=sys_prompt, response_mime_type="application/json"
+                    ),
+                    client_cls=genai.Client,
+                    context_label="BlogGenerator.draft_daily_market_report.rewrite",
+                )
+                if rewrite_resp.text:
+                    rewritten = safe_json_loads(rewrite_resp.text)
+                    if rewritten:
+                        result = rewritten
             new_post = {
                 "title": str(result.get("title", task_data.get("title", "Daily Market Intelligence"))),
                 "content": str(result.get("content", "")),

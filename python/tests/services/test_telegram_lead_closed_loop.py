@@ -348,3 +348,46 @@ async def test_lead_callback_deep_research_dispatches_manual_task() -> None:
     mock_dispatch.assert_called_once()
 
 
+@pytest.mark.asyncio
+async def test_sales_pitch_rewrites_once_on_ungrounded_percentage() -> None:
+    from types import SimpleNamespace
+
+    from src.server.services.marketing.sales_pitch import SalesPitchGenerator
+
+    sb = MagicMock()
+    first_resp = SimpleNamespace(
+        text="- 現況假設：交易系統累積技術債\n- 系統邊界：降低 30% 除錯成本\n- 探索提問：影響哪些對帳流程？",
+        usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=20),
+    )
+    second_resp = SimpleNamespace(
+        text="- 現況假設：交易系統累積技術債\n- 系統邊界：於盤後對帳外圍建立稽核層\n- 探索提問：目前哪一段對帳最耗時？",
+        usage_metadata=SimpleNamespace(prompt_token_count=12, candidates_token_count=22),
+    )
+    with (
+        patch("src.server.services.marketing.sales_pitch.get_gemini_api_keys", new=AsyncMock(return_value=["k1"])),
+        patch("src.server.services.credential_service.credential_service.get_credentials_by_category", new=AsyncMock(return_value={})),
+        patch("src.server.services.marketing.sales_pitch.prompt_service.get_prompt", return_value="sys"),
+        patch("src.server.services.marketing.sales_pitch._fetch_rag_case_evidence", new=AsyncMock(return_value="")),
+        patch("src.server.services.marketing.sales_pitch._fetch_company_website_snippet", new=AsyncMock(return_value="專注證券交易系統")),
+        patch("src.server.services.marketing.sales_pitch.generate_content_with_fallback", new=AsyncMock(side_effect=[first_resp, second_resp])) as mock_gen,
+        patch("src.server.services.marketing.sales_pitch.TokenUsageService.log_usage", new=AsyncMock()),
+    ):
+        res = await SalesPitchGenerator(sb).generate_pitch("口袋證券", "Python 工程師", context={"company_website": "https://example.com"})
+
+    assert mock_gen.await_count == 2
+    assert "30%" not in res["content"]
+    assert "未經來源佐證之百分比" in mock_gen.await_args_list[1].kwargs["contents"]
+
+
+@pytest.mark.asyncio
+async def test_b2b_quality_issues_and_ssrf_guard() -> None:
+    from src.server.services.guardrail_service import GuardrailService
+    from src.server.services.marketing.sales_pitch import _fetch_company_website_snippet
+
+    assert GuardrailService.find_b2b_quality_issues("達成 50 % 轉換率", context_text="來源實證 50%") == []
+    length_issues = GuardrailService.find_b2b_quality_issues("字" * 281, max_chars=280)
+    assert any("字數超過 280 字上限" in issue for issue in length_issues)
+    assert await _fetch_company_website_snippet("http://127.0.0.1:8080/internal") == ""
+    assert await _fetch_company_website_snippet("http://169.254.169.254/latest/meta-data/") == ""
+
+
