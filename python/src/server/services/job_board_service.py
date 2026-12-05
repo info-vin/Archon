@@ -181,6 +181,22 @@ class JobBoardService(BaseRepository):
             try:
                 if job.url and job.url in existing_urls:
                     return None
+                config = self._get_crawler_config()
+                # Layer 1.5 (Pre-Embedding): Zero-false-negative hard filters before embedding/LLM
+                pre_ok, pre_reason = check_pre_llm_hard_filters(job, config=config)
+                if not pre_ok:
+                    rejected_logs.append(
+                        build_triage_rejection_log(
+                            stage="layer1_5_hard_filter",
+                            message_tag=f"layer1_5_hard_filter:{pre_reason}",
+                            job=job,
+                            location=job.location,
+                            salary=job.salary,
+                            reason=pre_reason,
+                        )
+                    )
+                    return None
+
                 # RAG Vector Matching against HyDE Baseline
                 if not baseline_embedding:
                     logger.error(f"Lead discarded. HyDE Baseline missing, failing fast. Company: {job.company}")
@@ -200,7 +216,6 @@ class JobBoardService(BaseRepository):
                     return None
 
                 sim = self.evaluator.cosine_similarity(baseline_embedding, job_embedding)
-                config = self._get_crawler_config()
                 threshold = config.lead_gen_similarity_threshold
 
                 # Layer 1: Fast Fail on Vector Similarity (G1 structured rejection log)
@@ -214,21 +229,6 @@ class JobBoardService(BaseRepository):
                             category="X",
                             confidence=0.0,
                             reason=f"Similarity {sim:.3f} < {threshold}",
-                        )
-                    )
-                    return None
-
-                # Layer 1.5: Zero-false-negative pre-LLM hard filters (intern/hourly/out-of-region)
-                pre_ok, pre_reason = check_pre_llm_hard_filters(job, config=config)
-                if not pre_ok:
-                    rejected_logs.append(
-                        build_triage_rejection_log(
-                            stage="layer1_5_hard_filter",
-                            message_tag=f"layer1_5_hard_filter:{pre_reason}",
-                            job=job,
-                            location=job.location,
-                            salary=job.salary,
-                            reason=pre_reason,
                         )
                     )
                     return None
