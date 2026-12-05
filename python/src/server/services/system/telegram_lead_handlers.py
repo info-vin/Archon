@@ -11,7 +11,12 @@ from typing import Any
 from src.server.config.logfire_config import get_logger
 from src.server.repositories.base_repository import BaseRepository
 from src.server.schemas.settings import CrawlerJobConfig, NotificationConfig
-from src.server.services.marketing.sales_pitch import SalesPitchGenerator, build_linkedin_xray_url
+from src.server.services.marketing.sales_pitch import (
+    SalesPitchGenerator,
+    build_linkedin_xray_url,
+    is_official_company_website,
+    resolve_official_website,
+)
 from src.server.services.shared_constants import LeadStatusEnum, LeadTrackEnum
 from src.server.utils import get_supabase_client
 
@@ -229,6 +234,17 @@ async def handle_lead_callback_query(
             if await EnrichmentService.enrich_lead(lead_id):
                 lead = await asyncio.to_thread(_fetch_lead_by_id, sb, lead_id) or lead
 
+        if action == TelegramLeadAction.ALICE_PITCH:
+            from src.server.services.settings_service import load_settings_model
+
+            crawler_cfg = await asyncio.to_thread(load_settings_model, CrawlerJobConfig, sb)
+            if not is_official_company_website(lead.get("company_website"), crawler_cfg):
+                resolved_site = await resolve_official_website(company, lead.get("company_website"), crawler_cfg)
+                if resolved_site:
+                    await asyncio.to_thread(
+                        _update_lead_fields, sb, lead_id, {"company_website": resolved_site}, "Resolve official website"
+                    )
+                    lead["company_website"] = resolved_site
         track = LeadTrackEnum.DAVID.value if action == TelegramLeadAction.DAVID_PITCH else LeadTrackEnum.ALICE.value
         context = {
             "location": lead.get("location"),

@@ -424,4 +424,44 @@ def test_david_qualitative_safeguards_and_title_inflation_warning() -> None:
     assert "落差警示" in card["text"]
 
 
+@pytest.mark.asyncio
+async def test_official_website_resolution_and_snippet_cleaning() -> None:
+    from types import SimpleNamespace
+
+    from src.server.services.marketing.sales_pitch import (
+        _fetch_company_website_snippet,
+        _unwrap_ddg_url,
+        is_official_company_website,
+        resolve_official_website,
+    )
+
+    assert not is_official_company_website("https://www.104.com.tw/company/aix42ps")
+    assert await _fetch_company_website_snippet("https://www.104.com.tw/company/aix42ps") == ""
+    assert is_official_company_website("https://www.nytex.com.tw/tw/index.phtml")
+    assert _unwrap_ddg_url("//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.nytex.com.tw%2F") == "https://www.nytex.com.tw/"
+
+    ddg_html = (
+        '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.104.com.tw%2Fcompany%2Faix42ps">104</a>'
+        '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.nytex.com.tw%2Ftw%2Findex.phtml">Nytex</a>'
+    )
+    mock_client = MagicMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.get = AsyncMock(return_value=SimpleNamespace(status_code=200, text=ddg_html))
+    with patch("src.server.services.marketing.sales_pitch.httpx.AsyncClient", return_value=mock_client):
+        resolved = await resolve_official_website("耐特科技材料股份有限公司", "https://www.104.com.tw/company/aix42ps")
+    assert resolved == "https://www.nytex.com.tw/tw/index.phtml"
+
+    site_client = MagicMock()
+    site_client.__aenter__ = AsyncMock(return_value=site_client)
+    site_client.__aexit__ = AsyncMock(return_value=False)
+    site_client.get = AsyncMock(
+        return_value=SimpleNamespace(status_code=200, text="<!-- hidden --><div>耐特&nbsp;特種塑膠</div>")
+    )
+    with patch("src.server.services.marketing.sales_pitch.httpx.AsyncClient", return_value=site_client):
+        snip = await _fetch_company_website_snippet("https://www.nytex.com.tw/tw/index.phtml")
+    assert snip == "耐特 特種塑膠"
+
+
+
 

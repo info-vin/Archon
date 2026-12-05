@@ -1,11 +1,13 @@
 import asyncio
+import html as html_lib
 import ipaddress
 import re
 import uuid
 from typing import Any
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 
 import httpx
+from bs4 import BeautifulSoup
 from google import genai
 from google.genai import types
 
@@ -50,10 +52,65 @@ def _is_safe_public_url(url: str) -> bool:
         return True
 
 
-async def _fetch_company_website_snippet(website: str | None, max_chars: int = 500) -> str:
+def is_official_company_website(url: str | None, config: CrawlerJobConfig | None = None) -> bool:
+    """Return True if url is a safe public HTTP(S) URL not belonging to job boards or directories."""
+    cleaned = (url or "").strip()
+    if not _is_safe_public_url(cleaned):
+        return False
+    host = (urlparse(cleaned).hostname or "").lower()
+    blocked = [d.strip().lower() for d in (config or CrawlerJobConfig()).non_official_website_domains.split(",") if d.strip()]
+    return not any(host == dom or host.endswith(f".{dom}") for dom in blocked)
+
+
+def _unwrap_ddg_url(href: str) -> str:
+    url = f"https:{href}" if href.startswith("//") else href
+    parsed = urlparse(url)
+    if "duckduckgo.com" in (parsed.hostname or "").lower() and parsed.path.startswith("/l/"):
+        uddg = parse_qs(parsed.query).get("uddg")
+        if uddg:
+            return unquote(uddg[0])
+    return url
+
+
+async def resolve_official_website(
+    company: str,
+    current_url: str | None = None,
+    config: CrawlerJobConfig | None = None,
+) -> str | None:
+    """Resolve an on-demand official website for a company when current_url is missing or a job-board profile."""
+    cfg = config or CrawlerJobConfig()
+    if is_official_company_website(current_url, cfg):
+        return (current_url or "").strip()
+    clean_name = (company or "").strip()
+    if not clean_name:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            resp = await client.get(
+                cfg.ddg_html_search_url,
+                params={"q": f"{clean_name} 官方網站"},
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+        if resp.status_code != 200 or not resp.text:
+            return None
+        soup = BeautifulSoup(resp.text, "html.parser")
+        for anchor in soup.select("a.result__a")[:6]:
+            candidate = _unwrap_ddg_url(str(anchor.get("href") or ""))
+            if is_official_company_website(candidate, cfg):
+                return candidate
+    except Exception:
+        return None
+    return None
+
+
+async def _fetch_company_website_snippet(
+    website: str | None,
+    max_chars: int = 500,
+    config: CrawlerJobConfig | None = None,
+) -> str:
     """Fetch brief grounded text from company_website when available; fail open to empty string."""
     url = (website or "").strip()
-    if not _is_safe_public_url(url):
+    if not is_official_company_website(url, config):
         return ""
     try:
         async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
@@ -61,7 +118,8 @@ async def _fetch_company_website_snippet(website: str | None, max_chars: int = 5
         if resp.status_code != 200 or not resp.text:
             return ""
         no_scripts = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", resp.text, flags=re.IGNORECASE | re.DOTALL)
-        plain = " ".join(re.sub(r"<[^>]+>", " ", no_scripts).split())
+        no_comments = re.sub(r"<!--.*?-->", " ", no_scripts, flags=re.DOTALL)
+        plain = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", " ", no_comments)).split())
         return plain[:max_chars]
     except Exception:
         return ""
@@ -145,7 +203,12 @@ class SalesPitchGenerator:
             )
             if evidence:
                 content_lines.append(f"Relevant Case Studies / Knowledge Evidence:\n{evidence}")
-            site_snippet = await _fetch_company_website_snippet(context.get("company_website") if context else None)
+            from ..settings_service import load_settings_model
+
+            crawler_cfg = load_settings_model(CrawlerJobConfig, getattr(self, "supabase", None))
+            site_snippet = await _fetch_company_website_snippet(
+                context.get("company_website") if context else None, config=crawler_cfg
+            )
             if site_snippet:
                 content_lines.append(f"Company Website Snapshot:\n{site_snippet}")
             user_contents = "\n".join(content_lines)

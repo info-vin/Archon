@@ -268,6 +268,14 @@ class CrawlerJobConfig(BaseModel):
         default="telegram_skipped,user_excluded_tiktok,cost_oriented_company,low_capital_title_inflation",
         alias="DAVID_NEGATIVE_ARCHIVE_REASONS",
     )
+    non_official_website_domains: str = Field(
+        default="104.com.tw,1111.com.tw,cake.me,cakeresume.com,yourator.co,facebook.com,linkedin.com,twincn.com,findcompany.com.tw,web66.tw,wikipedia.org",
+        alias="NON_OFFICIAL_WEBSITE_DOMAINS",
+    )
+    ddg_html_search_url: str = Field(
+        default="https://html.duckduckgo.com/html/",
+        alias="DDG_HTML_SEARCH_URL",
+    )
     alice_allowed_regions: str = Field(default="台北市,臺北市,新北市", alias="ALICE_ALLOWED_REGIONS")
     alice_excluded_regions: str = Field(default="", alias="ALICE_EXCLUDED_REGIONS")
     dual_track_remote_keywords: str = Field(default="遠端,remote,wfh,居家辦公,在家工作", alias="DUAL_TRACK_REMOTE_KEYWORDS")
