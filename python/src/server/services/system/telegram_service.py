@@ -273,9 +273,10 @@ class TelegramService:
         self, *, endpoint: str, field_name: str, proxy_b64_key: str, mime_type: str,
         media_bytes: bytes, filename: str, caption: str | None = None,
         parse_mode: str = "Markdown", reply_markup: dict[str, Any] | None = None,
+        config: NotificationConfig | None = None,
     ) -> bool:
         """Shared proxy-first + direct-fallback media uploader for sendVoice / sendPhoto."""
-        config = await self._get_config_async()
+        config = config or await self._get_config_async()
         bot_token, chat_id = config.telegram_token, config.telegram_chat_id
         if not bot_token or not chat_id:
             msg = f"TelegramService: TELEGRAM_TOKEN or TELEGRAM_TO not configured. Skipping {endpoint}."
@@ -335,21 +336,25 @@ class TelegramService:
     async def send_photo(
         self, photo_bytes: bytes, caption: str | None = None, filename: str = "executive_card.png",
         parse_mode: str = "Markdown", reply_markup: dict[str, Any] | None = None,
+        config: NotificationConfig | None = None,
     ) -> bool:
         """Sends a PNG photo card (sendPhoto) with optional inline keyboard buttons."""
         return await self._send_media(
             endpoint="sendPhoto", field_name="photo", proxy_b64_key="photo_base64", mime_type="image/png",
-            media_bytes=photo_bytes, filename=filename, caption=caption, parse_mode=parse_mode, reply_markup=reply_markup,
+            media_bytes=photo_bytes, filename=filename, caption=caption, parse_mode=parse_mode,
+            reply_markup=reply_markup, config=config,
         )
 
     async def send_document(
         self, document_bytes: bytes, caption: str | None = None, filename: str = "briefing.pdf",
         parse_mode: str = "HTML", reply_markup: dict[str, Any] | None = None,
+        config: NotificationConfig | None = None,
     ) -> bool:
         """Sends a PDF document (sendDocument) with proxy-first and direct fallback."""
         return await self._send_media(
             endpoint="sendDocument", field_name="document", proxy_b64_key="document_base64", mime_type="application/pdf",
-            media_bytes=document_bytes, filename=filename, caption=caption, parse_mode=parse_mode, reply_markup=reply_markup,
+            media_bytes=document_bytes, filename=filename, caption=caption, parse_mode=parse_mode,
+            reply_markup=reply_markup, config=config,
         )
 
     async def send_video(

@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-12-02，已完成 [Phase_5.28](PRPs/Phase_5.28_Crawler_Dedup_Scheduler_Hardening_and_Blog_Loop.md) 雲端 SQL 實查對帳與 [Phase_5.29](PRPs/Phase_5.29_Telegram_Blog_AB_Card_Battlecard_Sanitization_and_Alice_ICP_Hardening.md)（Blog A+B 審批卡＋Telegraph Instant View、商業雷達去污、Alice 雙北／ICP C 類硬化，並完成雲端 SQL 與 `TELEGRAPH_ACCESS_TOKEN` 寫入實測）。
-*   **今日目標 (Today's Goal)**: 提交並推送 `Phase 5.29` 與 `GEMINI.md` 更新至 `origin/dev/twins`，並續追 `Phase_5.13` 外部平台金鑰輪換。
+*   **當前狀態 (Current Context)**: 2026-12-05，已完成 Phase 5.35（B2B 20 分鐘會議結構、外部官網實證、決定性品質門禁）、David 求職質化防呆（`bf8b71df`）、`Supervisor` 脫離 `apscheduler` 與單一入隊修復（`bbe42c03`），並建立 `.agents/skills/cross-container-preflight` 與 `.agents/skills/b2b-content-hygiene` 及對應預演腳本（`scripts/preflight_cross_container.py`、`scripts/preflight_telegram.py`），同步完成雲端陳年工單／低價值潛客封存。
+*   **今日目標 (Today's Goal)**: 提交並推送 Skills、預演腳本與 `GEMINI.md` 更新至 `origin/dev/twins`，並續追 `Phase_5.13` 外部平台金鑰輪換與 `00f7c7ee` 待審文章處理。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -115,14 +115,17 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
-### 2026-12-04：Gemini 費用對帳、Layer 1.5 零誤殺前置與 3 日反向 Code Review（SSOT / DRY / 瘦身）
-1.  **Gemini 每日費用對帳與 Layer 1.5 零誤殺前置**：
-    *   比對 `git log` 與雲端 `token_usage` / `archon_logs`，確認 `11/30` 綠線（`llm_client_call` `$0.187`）源於重構前 `Auto-Repair` 僵屍重試，而 `12/02–12/03` 藍線（`LEAD_DECISION` `$0.111 / $0.118`）主因雙北 `C` 類語意篩選（保留「內湖/汐止」給 Alice、`gemini-decision-1` 日花費僅 ~NT\$3.7）。
-    *   於 `lead_evaluator.py` 抽取共用 `_evaluate_hard_filters_and_regions` / `check_pre_llm_hard_filters` 供 `job_board_service.py`（Layer 1.5 `layer1_5_hard_filter`）與 `classify_dual_track` 複用，僅前置「實習／時薪／明確非遠端純外縣市」三項零誤殺條件。
-2.  **SSOT 斷鏈修補、按鈕防呆、DRY 合併與瘦身**：
-    *   **SSOT 補齊**：`patrol.py` 補傳 `supabase` 至 `load_scheduler_config(supabase)`；`telegram_blog_handlers.py`、`telegram_lead_handlers.py` 與 `telegram_bot_gateway.py` 改用 DB 載入之 `config`；`promo_video_service.py` 轉場、最大加速比與預設 CTA 文案收斂至 `NotificationConfig`。
-    *   **防呆與 DRY**：`telegram_blog_handlers.py` 於 PDF 渲染異常時仍透過 fallback 訊息保留 `🎬 產出 15s 行銷短片` 按鈕；於 `settings_service.py` 新增共用 `load_settings_model`、於 `briefing_renderer.py` 抽取 `render_html_pages_to_pngs`、於 `lead_triage.py` 抽取 `build_triage_rejection_log`，並將 `BOB_PROMO_VIDEO_SCRIPT_PROMPT` 下沉至 `pm_prompts.py` 使 `prompts/__init__.py` 退出 `>360` 行預警。
-3.  **全量公證**：`ruff`、`mypy`（312 檔 0 錯誤）、`pytest -q` 全量（`1170 passed, 9 skipped, 4 xfailed`）與 `phase_audit.py --offline`（0 monoliths、重複密度降至 `3.49%`）全數通過。
+### 2026-12-05：工程經驗沉澱為可執行 Skills、Telegram 預演與雲端資料清理
+1.  **新增兩套可執行 Skills 與預演腳本（Progressive Disclosure）**：
+    *   `.agents/skills/cross-container-preflight/` ＋ `scripts/preflight_cross_container.py`：以 AST 遞迴檢查 `python/src/agents/` 與 `agent_registry.py` 不得依賴 `apscheduler` 等 server-only 套件，並掃描重複 `create_task` + `run_agent_task` 入隊（即時抓出並移除 `leads_patrol.py` 與 `scheduler/utils.py` 兩處重複派工）。
+    *   `.agents/skills/b2b-content-hygiene/` ＋ `scripts/preflight_telegram.py`：提供 L1 `--dry-run`（`html.parser` Telegram HTML 子集／閉合檢查、`callback_data <= 64B`、通知去重、真實 PNG/PDF 生成）、L2 `--live-llm` 與 L3 `--staging`（`TELEGRAM_STAGING_CHAT_ID`），抓出並修復 `_format_completion_body` `"summary"` 鍵解包與 `TelegramService.send_photo/send_document` `config` 傳遞。
+2.  **雲端 Supabase 封存清理**：封存 6 筆陳年 `archon_tasks`（`todo`）與 6 筆低價值／重複 `leads`（`qualified` 收斂至 16 筆）。
+
+### 2026-12-04：Phase 5.35、David 質化防呆與星環 Daily 流程修復
+1.  **Phase 5.35（`b2052f68`）**：完成 Telegram 通知去重、`___`/`---` 清除、Blog 展開全文轉 HTML、官網實證 `_fetch_company_website_snippet`、決定性品質門禁 `GuardrailService.find_b2b_quality_issues` 及 20 分鐘會議結構對齊（雲端已執行 Wave 1 + Wave 2 SQL）。
+2.  **David 求職質化防呆（`bf8b71df`）**：新增 `DAVID_EXCLUDE_CONTENT_KEYWORDS`（`tiktok`）、負向封存公司不再重推（`_fetch_excluded_companies`）與小規模／低薪 Title 通膨警示（`detect_title_inflation_warning`）。
+3.  **星環 Daily Fallback 根治（`bbe42c03`）**：將 `normalize_agent_identity` 從 `scheduler/utils.py` 下沉至 `shared_constants.py` 斷開 `archon-agents` 對 `apscheduler` 依賴，移除 `report_service.py` 重複入隊並透傳真實錯誤（`_format_fallback_header`）。
+4.  **Gemini 費用對帳與 SSOT/DRY 收斂（`f16ad5a3` / `956f606d`）**：抽共用 Layer 1.5 零誤殺前置與 `load_settings_model`，確認日花費主要為雙北 `C` 類決策語意篩選。
 
 ### 2026-12-03：Phase 5.34 Bob 15 秒行銷短片（Hook + As-Is → To-Be + CTA）與 Telegram 按鈕閉環
 1.  **SSOT 與 15s 短片管線（路線 B：Playwright + Gemini TTS + FFmpeg）**：
@@ -183,100 +186,16 @@
 
 ### 2026-12-02：Phase 5.29 Telegram Blog A+B 審批卡、商業雷達去污與 Alice 雙北/ICP 硬化
 1.  **Blog A+B 混合審批卡＋紅旗檢查（復用 `GuardrailService`）**：
-    *   擴充 `GuardrailService.find_red_flags` 讀取 SSOT `NotificationConfig.blog_forbidden_terms`，於 `telegram_bot_gateway.py` / `telegram_lead_handlers.py` / `blog_generator.py` 產出含「B2B 受眾、AI 評分、字數、紅旗警示、3 條核心論點、引用來源」之審批卡；僅於紅旗 0 項時建立 Telegraph Instant View（失敗自動降級），並補上 `bg_exp`（Telegram 內展開全文，復用 `split_message_chunks`）與 `NetworkConfig.frontend_url` `/brand` 編輯連結；同步於 `enduser-ui-fe/api/telegram.js` 補齊 `disable_web_page_preview` 轉發。
-    *   已申請 `ArchonBob` Telegraph Token 寫入雲端 `archon_settings.TELEGRAPH_ACCESS_TOKEN`（`is_system_protected=True`）並實測產出 Instant View 預覽頁。
-2.  **商業雷達與 `leads.identified_need` 根源去污（DRY）**：
-    *   移除 `job_board_service.py` 拼入 `leads.identified_need` 的 `[A類 | 信心 XX%] Decisions API (...)` 內部前綴；刪除 `leads_patrol.py` 硬編碼 `generate_lead_outreach_draft` 範本，改由 `build_lead_outreach_draft` 複用 `SalesPitchGenerator.generate_pitch()`。
-3.  **Alice 雙北地區紅線 ＋ ICP C 類排除 ＋ 104 `area` SSOT**：
-    *   於 `CrawlerJobConfig` 新增 `CRAWLER_104_AREA_CODES`（`6001001000,6001002000`）、`ALICE_ALLOWED_REGIONS`（`台北市,臺北市,新北市`）、`ALICE_EXCLUDED_REGIONS`；於 `job104_client.py` 帶入 `params["area"]`、於 `lead_evaluator.py` 抽取共用 `_is_region_eligible` 雙軌套用，並更新 `ALICE_LEAD_ICP_CRITERIA` 排除內部 MIS/Helpdesk/ERP 維運、行銷圖文 N8N 小編與高階硬體大廠；升級 `build_lead_card_payload` 顯示評分與切入點摘要。
-4.  **雲端對帳與本機品質門禁**：
-    *   雲端已執行 `migration/2026_02_settings_consolidated.sql` 與 `migration/20261202_align_lead_icp_and_blog_prompts.sql`，實查 `schema_migrations`、`archon_settings`、`archon_prompts` 與 `Auto-Repair` `todo`（0 筆）皆生效，並以今日雲端舊資料完成唯讀 Dry-Run（省權／優達／怡和 3/3 全數退回 `rejected`）。本機 `ruff`、`mypy`（306 檔 0 錯誤）、`pytest`（91 passed, 0 skipped）與 `phase_audit.py --offline`（0 monoliths）全過。
-
-### 2026-11-29：Phase 5.17 `stats/` SSOT & DRY 全量收斂與 `PRPs/` 整理
-1.  **Phase 5.17 `stats/` SSOT & DRY 收斂（`312d54bc`）**：
-    *   新增 `python/src/server/services/stats/_helpers.py`（61 行）集中 `parse_iso_datetime`、`calc_duration_hours`（消除 4 檔 7 處重複時間解析）、`DAYS_PER_MONTH_TO_WEEKS`、`AI_SCORE_RULES` 與排程/可用性常數；於 `shared_constants.py` 補齊 `LeadStatusEnum`。
-    *   收斂 `__init__.py`、`consolidated_service.py`、`performance.py`（348 行 <360）及 `domains/` 4 檔；`agent_metrics.py` 復用 `AI_AGENT_ROLES.keys()`，`__init__.py` 補齊連字號相容比對（`dev-bot` / `devbot`）；補齊 5 支測試套件（21 passed）、`ruff`、`mypy` 與 `phase_audit.py`（0 monoliths, Step 7–11 全過）。
-2.  **`PRPs/` 目錄整理（方案 B）**：
-    *   將 `Phase_4.6`、`5.7`–`5.12`、`code_review_5_10_3.md`、`neon_tycoon_ui_mockup.jpg` 移入 `PRPs/archive/phase_4.6/`–`phase_5.12/`；根目錄僅保留 `Phase_5.13`–`5.17` 與 `ai_docs/`、`archive/`、`templates/`，通過 `phase_audit.py`。
-
-### 2026-11-28：PR #672 合併、Dashboard 效能調優與 Phase 5.16 Manager Nexus 去重對齊
-1.  **合併 `3cac7612`**: 2026-11-28 09:12（+0800）將 `fix/671-followups-auth-hardening` 併入 `dev/twins`。GitHub Actions `deploy-to-hf`（run `46091902391`）結論為 success。審查範圍見 2026-11-26 第 3 點；`77e4533a`、`31500615`、`f0a73e0d` 不另立條目。
-2.  **認證守門、Dashboard 效能與 `telegram_voice` 拆解（`d5094266`～`cd667c52`）**：補齊 `AdminAuthGate` 與 `404`、`dependencies.py` 30s Auth 快取、`consolidated_service.py` 120s TTL 快取 + 背景 Oracle 刷新 + DB fallback、拆分 `telegram_voice.py` 消除 monolith，並於 `enduser-ui-fe` 啟用 `exclude_large_fields=true` 與 `TaskModal` 延遲載入。
-3.  **Phase 5.16 Manager Nexus 10→6 卡片收斂與線上驗證（`bd59d3d7`, `5383535d`, `119a55ed`, `732804ac`）**：移除 `consolidated_service.py` `85/65` 與 `system_metrics.py` `100.0` 硬編碼（改接 `BudgetConfig` SSOT 與真實 token 數）；前端收斂為 6 張無重複卡片並修復 `EthicsAuditPanel` `pending_versions` 空值崩潰，通過線上無頭 Playwright 實測截圖（`charlie_nexus_v5.png`，0 個 `4xx/5xx`）。
-
-### 2026-11-26：Decisions API 整合、Phase 5.14 校準收尾、Monolith 拆解與 PR #672 審查
-1.  **Decisions API 整合與 104 爬蟲修復（`a4d72e1c`～`9ebf8ccf`）**:
-    *   整合 `gemini-decision-1` 並以 SSOT/DRY Fallback 接通潛在客戶篩選（`CrawlerJobConfig.qualify_score_threshold` 預設 50）與 Supervisor 路由；修正 `NetworkConfig.google_base_url` OpenAI 後綴截斷與 `hf-restart.yml` 無效 `secrets` 條件。
-    *   修正 104 爬蟲 Cloudflare CORS/`Sec-Fetch` 標頭、Referer 非 ASCII 編碼與 HTTP 403 阻斷偵測，並依 39 筆樣本人工校準收斂 `ALICE_LEAD_ICP_CRITERIA` 完成 Phase 5.14。
-    *   **測試隔離（`74791588`）**：`test_job_board_service` 以 `DecisionsUnavailableError` 隔離 Decisions API，並覆蓋直接判 C 的拒絕路徑。
-2.  **Monolith 大型檔案拆解與門禁歸零（`5b03df10`）**:
-    *   **前端 P0**：`archon-ui-main/src/features/rag-settings/index.tsx`（427 → 324 行）拆出 `RagCheckboxes.tsx`、`OllamaConfigPanel.tsx`、`AdvancedSettingsAccordion.tsx`、`RagModalsContainer.tsx`；通過 `biome check`、`tsc --noEmit`、`vite build` 與 `vitest`（17 檔 / 144 passed）。
-    *   **後端 P1**：`python/src/server/services/system/telegram_bot_gateway.py`（399 → 194 行）拆出 `telegram_proxy_client.py`（116 行）與 `telegram_command_handlers.py`（189 行），拔除硬編碼 `_MENTION_AGENT_MAP` 改由 `AI_AGENT_ROLES` SSOT 動態推導，並保留 Facade 委派與 `http_client_cls` 注入；通過 `ruff`、`mypy`、`pytest`（7/7）與 `phase_audit.py`（`Found 0 monoliths (>400 lines)`）。
-    *   **Code Review 修正**：將 `ModelConfigForm.tsx` 既有動態 Tailwind 字串插值（`bg-${...}`）改為靜態類別查表 `OLLAMA_STATUS_CARD_STYLES`，完全對齊 `UI_STANDARDS.md`。
-    *   **型別與主題 SSOT（`059f26b2`）**：將 rag-settings 型別與選取主題樣式收斂至 `types.ts`、`constants/index.ts` 與各 section。
-3.  **PR #672（`fix/671-followups-auth-hardening`）審查**:
-    *   確認補齊 `useAuth.tsx` `TOKEN_REFRESHED` / `SIGNED_OUT` 清快取、`POST /api/tasks/{id}/agent-status` 與 `agent-output` 驗證（納入 internal token 放行清單）、`GET /api/mcp-logs` 限 `get_current_admin`、以及錯誤訊息隱藏 `assignee`。
-    *   合併與 HF 部署見 2026-11-28 第 1 點。該分支基於較舊的 `3ead4318`，PR 描述提及的 `user_metadata.role` 提權已於 `dev/twins`（Phase 5.13）先修完，且 `useAuth.test.tsx` 多 mock 了已移除的 `register`（不影響執行）。
-
-### 2026-11-25：Phase 5.15 Stage 1 (P1) Bot SSOT 收斂與 Stage 2 (P2) A2A 直接 Handoff + Telegram 雙向審批
-1.  **P0 雲端唯讀探針與 Phase 5.14 補錄（`4b59ffa6`）**:
-    *   補錄 2026-11-24 `4b59ffa6` 已完成 [Phase_5.14_Lead_Scoring_ABCX_and_G1_G3_G4_Hardening.md](PRPs/Phase_5.14_Lead_Scoring_ABCX_and_G1_G3_G4_Hardening.md)（A/B/C/X 評分、G1/G3/G4 結構化日誌、A:B=60:40 配額），且 `migration/20261118_revoke_truncate_and_test_rpcs.sql` 與 `migration/20261124_update_alice_lead_judge_abcx.sql` 皆已於雲端執行。
-    *   確認 104 職缺抓取（`alice_auto_fetch`）維持只在本機執行，HF Space 跳過屬預期行為。
-2.  **Bot SSOT/DRY 收斂與死碼退場 (Stage 1 / P1, `d98e43a3`)**:
-    *   **UUID 對齊**：依雲端歷史工單真實分布（Supervisor `f0f00000` 106 筆），統一 Supervisor 為 `f0f00000-...`、將非法非十六進位 UUID `p0b00000-...` 全面修正為合法 `c0a00000-...`（POBot 歷史工單 0 筆）、補齊 Clockwork 至 `archon_agents`，已於雲端執行 `migration/20261125_align_bot_ssot_uuids.sql` 並經 P0 探針確認雙表 100% 一致。
-    *   **死碼清理與營運成本精簡**：移除零使用死碼（`summary_agent.py`、`jules_compaction.py`、`workflow_engine.py` 與對應舊路由別名），並依營運成本考量整組退場 0 筆歷史工單之 `PresentationBot / PresentationAgent`。
-    *   **Model SSOT & DRY**：`engine_beta_graph.py` 移除硬編碼模型名改讀 `model_ssot.py`；`agent_registry.py` 消除重複 `fallback_name_map`。
-3.  **類 Grok Bot A2A 協作與 Telegram 雙向指令/審批 (Stage 2 / P2)**:
-    *   **統一 Agent Card & A2A 直接 Handoff**：新增 `python/src/agents/workflow/a2a_handoff.py` 並接入 `nodes.py`，Worker 支援 `[HANDOFF: <target> | <reason>]` 白名單直接交棒（防自迴圈 + `max_steps` 熔斷），略過多餘的 `SupervisorNode` 轉發以節省 `gemini-3.6-flash` Free Tier RPD。
-    *   **Checkpoint 斷點續跑**：將既有 `AgentCheckpointManager` 接入 `WorkflowEngine`（新增 `resume_from_checkpoint`），支援從 Supabase `agent_checkpoints` 還原 `SharedState` 並從斷點續跑。
-    *   **Telegram 雙向指令與審批**：新增 `TelegramBotGateway`（`telegram_bot_gateway.py`）與 `POST /api/telegram/webhook`（`telegram_webhook_api.py`），實作 Fail-Closed `X-Telegram-Bot-Api-Secret-Token` 驗證、`chat_id` 白名單、`update_id` 冪等去重、`/task` / `@agent` / `/status`、Inline 審批按鈕喚醒 Checkpoint 續跑與 HF Space 休眠補拉 `poll_missed_updates()`。
-4.  **Stage 2.5 閉環與反向驗證抓漏（`4f8fa9dc`, `ce66b78f`, `441f0bcf`）**:
-    *   **線上真實探針揪出並修復 4 個關鍵樂觀路徑缺陷**：
-        1. HF Space 防火牆擋直連 `api.telegram.org`（卡 32.35s）→ 全面改走 `TELEGRAM_PROXY_URL` 並回傳 `reply_sent`（降至 4.20s）。
-        2. 實查 `enduser-ui-fe/api/telegram.js` 發現會剝離 `reply_markup` 且不支援 `answerCallbackQuery`/`getUpdates` → 升級 Vercel Proxy 白名單轉發並實測 `has_reply_markup_in_result=True`。
-        3. 實查 `task_dispatcher.py` 只派發 `is_recurring=True` 工單 → 於 `TelegramBotGateway` 建單後立即非同步呼叫 `agent_service.run_agent_task`，並接通 `routes/workflow.py` 傳入 `AgentCheckpointManager()`、雲端執行 `migration/20261125_enable_a2a_handoff_prompts.sql`，實測 `/task` 轉 `done` 且 `agent_checkpoints` 寫入 checkpoint ID `e7d1d7ab`（`COMPLETED`）。
-        4. **反向驗證**送出不存在審批 ID callback 抓出線上有未捕獲 `ValueError` 炸 HTTP 500 → 改為優雅回應 `not_found`（防 Telegram 無限重試）；並清理 2 筆探針殘留 `todo` 工單，同步推送 `origin/dev/twins` 與 `origin/feat/twins`。
-    *   **已知邊界（誠實註記）**：`telegram_bot_gateway.py` 接近 400 行上限，後續擴充須拆子模組（11/26 已由 `5b03df10` 拆分解消）；完整真機「高風險工具暫停 → 手機點按鈕 → Checkpoint 續跑」待真實寫入型 HITL 場景再做一次端對端確認。
-
-### 2026-11-24：Phase 5.13 資安防提權、金鑰零中斷輪換、白名單排程與 Vercel 舊部署清理
-完成 [Phase_5.13_Security_Key_Rotation_and_Crawler_Hardening.md](PRPs/Phase_5.13_Security_Key_Rotation_and_Crawler_Hardening.md)（Track A/B/C），並完成雲端 Supabase、Hugging Face Space 與 Vercel 基礎設施的零中斷金鑰輪換與舊部署清理。
-
-**核心主題歸類**:
-1.  **資安防提權與關閉開放註冊 (Track B)**:
-    *   **後端修補**: 移除 `python/src/server/auth/dependencies.py`（`get_current_user`）與 `python/src/server/middleware/budget_guard.py` 對用戶可控 `user_metadata.role` 的信任；查無 `profiles` 時一律降級為 `"employee"`，並於 `test_x3_no_unverified_jwt_fallback.py` 新增 `test_user_metadata_role_cannot_escalate_to_admin` 回歸測試。
-    *   **前端清理與後台關閉**: 移除 `enduser-ui-fe`（`AuthPage.tsx`、`useAuth.tsx`、`auth.ts`、`index.ts`、`AuthPage.test.tsx`）已失效的註冊切換 UI 與死端點呼叫，並於 Supabase Dashboard 關閉 Allow new users to sign up。
-2.  **金鑰解耦與零中斷輪換 (Track A)**:
-    *   **雙金鑰架構**: 於 `config.py`、`crypto_utils.py`、`manager.py` 引入獨立 `CREDENTIAL_ENCRYPTION_KEY` 與 `PREVIOUS_SUPABASE_SERVICE_KEY` 雙金鑰解密 fallback，且解密失敗時正確退回環境變數。
-    *   **資料庫換鎖與升級**: 新增 `scripts/reencrypt_credentials.py` 將 `archon_settings` 內 4 把加密金鑰（`HF_TOKEN`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`）重加密至獨立金鑰；同步升級本機 `.venv` 至 `supabase==2.18.0`；將後端換為 `sb_secret_...`、Vercel `archon-enduser` 切換為 `sb_publishable_...`，並於 Supabase 停用舊版 JWT-based API keys 與舊 `default` secret key。HF Space `/health` 維持 200 Healthy（`ready: true`, `credentials_loaded: true`）。
-3.  **白名單定期爬蟲排程與資料清理 (Track C & Ops)**:
-    *   **白名單排程**: 新增 `python/src/server/services/scheduler/jobs/crawler_patrol.py` 並掛載至 `scheduler_service.py` 與 `SchedulerConfig`（`whitelist_crawler_patrol_hour=10`, `minute=15`），依 `is_active=True` 與 `update_frequency != 'manual'` 條件自動略過農民曆，僅定期抓取到期之 Google Gemini 2 頁官方文件。
-    *   **資料與舊部署清理**: 清空雲端 Supabase `leads` 207 筆舊資料（`Remaining leads: 0`）待排程重抓；透過 Vercel CLI 批次刪除 160 筆歷史舊部署（`archon-enduser` 刪 78/78、`archon` 刪 82/82），各僅保留最新 1 筆線上 Production。
-4.  **全門禁與測試公證**:
-    *   `ruff check` 通過、`mypy src/` 397 檔 0 錯誤、`scripts/phase_audit.py` Step 5.5/7/8/9/10/11 全數通過、`enduser-ui-fe` `tsc --noEmit` 與 `AuthPage.test.tsx`（3/3）通過、`test_supabase_client_construction.py`（2/2）與後端單元測試（807 passed）通過，並完成提交推送 `ffb257ce` 至 `dev/twins`。
+    *   擴充 `GuardrailService.find_red_flags` 讀取 SSOT `NotificationConfig.blog_forbidden_terms`，產出含「B2B 受眾、AI 評分、字數、紅旗警示、3 條核心論點、引用來源」與 Telegraph Instant View 審批卡；已寫入雲端 `TELEGRAPH_ACCESS_TOKEN`。
+2.  **商業雷達與 `leads.identified_need` 去污 ＋ Alice 雙北硬化**：
+    *   移除 `Decisions API` 內部前綴、刪除 `leads_patrol.py` 硬編碼範本（改復用 `SalesPitchGenerator`），並落實 `CRAWLER_104_AREA_CODES`、`ALICE_ALLOWED_REGIONS` 與 `ALICE_LEAD_ICP_CRITERIA` 硬化。
 
 ---
 
 # 第四章：歷史檔案：原則的考古學 (Historical Archive: The Archaeology of Principles)
 
 > **【封存說明】**
-> `2026年1月～10月` 已轉為 5 篇公開技術部落格（`55ff0517` 自本檔刪除 497 行，種子見 `migration/20261125_seed_ch4_engineering_blogs.sql` 與 `public.blog_posts`），原始紀錄由 Git 歷史追溯。本章保留 2026年11月濃縮主題。
+> `2026年1月～10月` 已轉為 5 篇公開技術部落格（`55ff0517` 自本檔刪除 497 行，種子見 `migration/20261125_seed_ch4_engineering_blogs.sql` 與 `public.blog_posts`），原始紀錄由 Git 歷史追溯。本章保留 2026年11月濃縮主題（含 Phase 5.13–5.27 與 `stats/`、`PRPs/`、`Decisions API`、`Telegram A2A` 收斂）。
 
-### 2026年11月：資安防護加固、規則通用遷移、HF 部署門禁與四大角色排程收斂
-十一月份完成了前端 `service_role` 外洩鑑識與 `supabase` 套件升級驗證、`.jules/` 規則全量平移至 `.agents/rules/`、HF 部署漏檔門禁（Step 5.5）與 3 天停機復原，並透過雲端探針根除四大角色週期作業 7 大斷層與校準週預算閾值。
-
-**核心主題歸類**:
-1.  **資安外洩鑑識、#670 升級驗證與金鑰輪替前置準備 (Ref: 11-18, 11-19)**:
-    *   **`service_role` 外洩修復**: 鑑識 `docker-compose.yml:256` fallback 在未設 `SUPABASE_ANON_KEY` 時將 `service_role` 注入前端建置；PR #668 合併修復並強制要求 `SUPABASE_ANON_KEY`，同時於雲端執行 `migration/20261118_revoke_truncate_and_test_rpcs.sql`。
-    *   **#670 升級與前置風險解除**: 合入 PR #670（`supabase` `2.15.1 → 2.18.0`），781 passed / 8 failed 與基準一致；MCP 認證 / `auth/utils.py` 不驗簽 fallback 於 PR #671 修復，設定加密與 `Dockerfile.twin` pin 於後續 Phase 5.13 全數解除。
-2.  **104 商業漏斗、ICP 配額與 HyDE / LLM 分類校準 (Ref: 11-18, 11-19)**:
-    *   **ICP 與配額決策**: 確立 C 類排除同業/SI/派遣/獵頭/自動化設備商（研究機構與醫院算 A）、A:B = 60:40 配額制、開放資料替代商工登記 API、保留 `curl_cffi` 指紋偽裝並註記 104 風險。
-    *   **評分校準**: 實測現行 HyDE 基準 46 筆樣本 AUC 0.50（p≈0.98），改用第二層 LLM 結構化 A/B/C/X 分類並待 ≥30 筆人工標記驗證；G1/G3/G4 合成 PR 推進至 Phase 5.14。
-3.  **Telegram 失聯鑑識、HF 部署同步門禁 (Step 5.5) 與 CI/CD 復原 (Ref: 11-04)**:
-    *   **構建死鎖破案**: 穿透日誌確認 `11/02` 提交新增 `COPY GEMINI.md` 卻漏改 `deploy_to_hf.sh`，導致 HF 陷入 `BUILD_ERROR` 停擺 3 天。
-    *   **Step 5.5 同步稽核與復原**: 於 `scripts/phase_audit.py` 新增 `docker_deploy_sync_audit` 正則比對 `Dockerfile.server` 與打包清單、Step 5 非 RUNNING 強制亮紅燈，並經 GitHub Actions `deploy-hf.yml` 復原 `/health` `200 Healthy`。
-4.  **規則庫通用遷移與 `agent_rules_compaction` 重構 (Ref: 11-03)**:
-    *   **`.agents/rules/` 平移**: 因應 Jules 服務關閉，將 6 份規則遷移至 `.agents/rules/` 並同步 `docker-compose.yml`、`Dockerfile.server`、`deploy_to_hf.sh`，壓縮 PR #666 超限規則回 `<= 5` 條；補齊 `NetworkConfig.huggingface_endpoint` 回退。
-5.  **四大角色週期作業 7 大斷層根除與 Token 週預算校準 (Ref: 11-02)**:
-    *   **PR 驗收與分支清理**: 驗收 #658/#659/#661/#663，外科提取 `admin_service` / `ethics_service` 並刪除 5 條廢棄分支。
-    *   **DRY 與 7 大斷層修復**: 收斂 `scheduler/utils.py`、修復 UUID/名稱雙模對齊與 `{"content": null}` 假完成（3 輪 Tool + `tool_choice="none"`）、修正 `LAST_RUN_BOB_MARKET_REPORT` 水位線與 `report_service.py` Lock 競態。
-    *   **週預算校準**: 實測雲端 `token_usage` 7 日消耗 `238,807 tokens / $0.1332 USD`（30 日 `$0.2325 USD`），將 `WEEKLY_BUDGET_THRESHOLD` 自 `$0.05` 調升至 `$0.25 USD`，全門禁 839 passed 通過。
+### 2026年11月：資安防護加固、Phase 5.13–5.27、A2A/Telegram 雙向審批與模組瘦身
+十一月份完成了前端 `service_role` 外洩鑑識、Phase 5.13 雙金鑰輪替與關閉開放註冊、`.agents/rules/` 遷移、HF 部署同步門禁（Step 5.5）、Decisions API 整合與 Phase 5.14 A/B/C/X 校準、Phase 5.15–5.17 Bot UUID SSOT／A2A Handoff／Telegram 雙向審批／`stats/` 整併，以及 Monolith 拆解與 PR #672 合併，詳細脈絡均保留於 Git 歷史。

@@ -134,7 +134,8 @@ class TestLeadsPatrol:
         ):
             ok = await leads_patrol.run_market_report()
         assert ok is True
-        agent_svc_mock.run_agent_task.assert_awaited_once()
+        assert task_svc_mock.create_task.await_count == 2
+        agent_svc_mock.run_agent_task.assert_not_awaited()
         tg_svc_mock.send_message.assert_awaited_once()
         tg_gw_mock.send_lead_action_card.assert_awaited_once()
 

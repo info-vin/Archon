@@ -115,7 +115,6 @@ async def run_market_report() -> bool:
     logger.info("✍️ Clockwork: Triggering Bob's Market Report...")
     log_patrol_event("bob_market_report", "start", "Bob market report started.")
     try:
-        from src.server.services.agent_service import agent_service
         from src.server.services.projects.task_service import task_service
         from src.server.services.scheduler.utils import get_default_project_id, load_scheduler_config
         from src.server.services.scheduler_service import scheduler_service
@@ -180,8 +179,7 @@ async def run_market_report() -> bool:
             assignee_id=AgentUUIDs.MARKET_BOT,
         )
         if success:
-            logger.info(f"✍️ Clockwork: Created Market Report task {tr['task']['id']}. Dispatching Bob...")
-            await agent_service.run_agent_task(task_id=tr["task"]["id"], agent_id=AgentUUIDs.MARKET_BOT)
+            logger.info(f"✍️ Clockwork: Created Market Report task {tr['task']['id']} (auto-enqueued).")
 
             # Generate personalized outreach drafts for Top 1~2 qualified leads via SalesPitchGenerator SSOT
             outreach_drafts = [await build_lead_outreach_draft(lead, supabase_client=supabase) for lead in leads[:2]]

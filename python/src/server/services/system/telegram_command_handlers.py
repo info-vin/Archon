@@ -141,14 +141,15 @@ def _format_completion_body(raw_content: str) -> str:
     if text.startswith("{") and text.endswith("}"):
         try:
             data = json.loads(text)
-            if isinstance(data, dict) and ("content" in data or "title" in data):
+            if isinstance(data, dict) and ("content" in data or "title" in data or "summary" in data):
                 parts: list[str] = []
                 if data.get("title"):
                     parts.append(f"### {str(data['title']).strip()}")
                 if data.get("excerpt"):
                     parts.append(f"> {str(data['excerpt']).strip()}")
-                if data.get("content"):
-                    parts.append(str(data["content"]).strip())
+                body_val = data.get("content") or data.get("summary")
+                if body_val:
+                    parts.append(str(body_val).strip())
                 refs = data.get("used_references")
                 if isinstance(refs, list) and refs:
                     parts.append("參考來源：" + "、".join(str(r).strip() for r in refs[:5] if str(r).strip()))

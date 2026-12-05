@@ -64,7 +64,6 @@ async def create_and_dispatch_system_task(
     raise_on_error: bool = False,
 ) -> str | None:
     """DRY helper to create a system task on the default project and dispatch its agent."""
-    from src.server.services.agent_service import agent_service
     from src.server.services.projects.task_service import task_service
 
     client = supabase or get_supabase_client()
@@ -89,9 +88,7 @@ async def create_and_dispatch_system_task(
         return None
 
     task_id = str(task_result["task"]["id"])
-    task_assignee = str(task_result["task"].get("assignee_id") or target_assignee)
-    logger.info(f"🕒 Clockwork: Created system task {task_id}. Dispatching agent {task_assignee}...")
-    await agent_service.run_agent_task(task_id=task_id, agent_id=task_assignee)
+    logger.info(f"🕒 Clockwork: Created system task {task_id} (auto-enqueued).")
     return task_id
 
 
