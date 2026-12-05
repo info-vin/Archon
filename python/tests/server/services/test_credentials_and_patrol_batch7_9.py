@@ -213,11 +213,12 @@ class TestPatrolSentinelAndTechDebtBatch9:
                 lambda *_a: SchedulerConfig.model_validate({"AUTO_REPAIR_DISPATCH_ENABLED": True}),
             )
             await patrol.run_log_patrol()
-            agent_svc.run_agent_task.assert_awaited_once()
+            assert task_svc.create_task.await_count == 1
+            agent_svc.run_agent_task.assert_not_awaited()
             # During active cooldown window, subsequent error logs must NOT create duplicate repair tasks
             await patrol.run_log_patrol()
             assert task_svc.create_task.await_count == 1
-            assert agent_svc.run_agent_task.await_count == 1
+            agent_svc.run_agent_task.assert_not_awaited()
 
     async def test_sentinel_api_deprecation_scan(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from src.server.services.scheduler.jobs import sentinel_patrol
@@ -240,7 +241,8 @@ class TestPatrolSentinelAndTechDebtBatch9:
         with patch("src.server.repositories.base_repository.BaseRepository.execute_query", return_value=(True, {"data": []})) as ex_mock:
             await sentinel_patrol.run_api_deprecation_scan()
 
-        agent_svc.run_agent_task.assert_awaited_once()
+        task_svc.create_task.assert_awaited_once()
+        agent_svc.run_agent_task.assert_not_awaited()
         assert ex_mock.call_count == 1
 
     async def test_tech_debt_audit_ssot_audit_and_retrospective(

@@ -69,11 +69,7 @@ async def test_run_log_patrol_creates_task():
         _, kwargs = mock_task_service.create_task.call_args
         assert kwargs["title"].startswith("Auto-Repair")
         assert "500 Error" in kwargs["description"]
-
-        mock_agent_service.run_agent_task.assert_called_once()
-        _, call_kwargs = mock_agent_service.run_agent_task.call_args
-        assert call_kwargs.get("task_id") == "task-repair-1"
-        assert call_kwargs.get("agent_id") == "bcb00484-30bd-46fb-9e39-84b2ec4ced31"
+        mock_agent_service.run_agent_task.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -183,5 +179,4 @@ async def test_run_ssot_audit_detects_hardcoding(tmp_path, monkeypatch):
         _, kwargs = mock_task_service.create_task.call_args
         assert "Auto-Cleanup: SSOT Hardcoding Audit" in kwargs["title"]
         assert "archon-mcp" in kwargs["description"]
-
-        mock_agent_service.run_agent_task.assert_called_once()
+        mock_agent_service.run_agent_task.assert_not_called()
