@@ -340,3 +340,23 @@ class RagConfig(BaseModel):
 
 class ProjectConfig(BaseModel):
     default_business_project: str = Field(default="", alias="default_business_project")
+
+
+class ReignsGameConfig(BaseModel):
+    """SSOT configuration for Archon: AI Readiness Tabletop Simulator."""
+
+    reigns_deck_size: int = Field(default=12, alias="REIGNS_DECK_SIZE")
+    reigns_initial_meter_value: int = Field(default=50, alias="REIGNS_INITIAL_METER_VALUE")
+    reigns_meter_min: int = Field(default=0, alias="REIGNS_METER_MIN")
+    reigns_meter_max: int = Field(default=100, alias="REIGNS_METER_MAX")
+    reigns_warning_low: int = Field(default=20, alias="REIGNS_WARNING_LOW")
+    reigns_warning_high: int = Field(default=85, alias="REIGNS_WARNING_HIGH")
+    reigns_fog_big_delta_threshold: int = Field(default=14, alias="REIGNS_FOG_BIG_DELTA_THRESHOLD")
+    reigns_diagnostic_high_risk_max: int = Field(default=35, alias="REIGNS_DIAGNOSTIC_HIGH_RISK_MAX")
+    reigns_diagnostic_moderate_max: int = Field(default=65, alias="REIGNS_DIAGNOSTIC_MODERATE_MAX")
+    reigns_bg_overlay_top_alpha: float = Field(default=0.38, alias="REIGNS_BG_OVERLAY_TOP_ALPHA")
+    reigns_bg_overlay_bottom_alpha: float = Field(default=0.56, alias="REIGNS_BG_OVERLAY_BOTTOM_ALPHA")
+    reigns_bgm_default_volume: float = Field(default=0.35, alias="REIGNS_BGM_DEFAULT_VOLUME")
+    reigns_sfx_default_volume: float = Field(default=0.65, alias="REIGNS_SFX_DEFAULT_VOLUME")
+    reigns_default_bgm_track: str = Field(default="bgm_cyberpunk", alias="REIGNS_DEFAULT_BGM_TRACK")
+

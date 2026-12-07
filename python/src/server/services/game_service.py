@@ -8,10 +8,17 @@ from ..repositories.base_repository import BaseRepository
 class GameSaveDataDTO(TypedDict, total=False):
     funds: int
     reputation: int
+    unlocked_endings: list[str]
+    unlocked_equipment: list[str]
+    streak_count: int
+    last_daily_date: str
+    best_turns: int
+    bgm_volume: float
+    sfx_volume: float
+    is_muted: bool
 
 
 class GameSaveResultDTO(TypedDict):
-    id: str
     user_id: str
     save_data: GameSaveDataDTO
     updated_at: str

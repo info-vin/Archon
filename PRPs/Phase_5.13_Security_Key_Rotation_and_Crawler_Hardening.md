@@ -45,7 +45,7 @@
    - [x] 產生一組獨立的 `CREDENTIAL_ENCRYPTION_KEY` 並寫入本機 `.env`、GitHub Secrets、HF Space Secrets。
    - [x] 部署 Track A 程式碼，執行 `uv run python scripts/reencrypt_credentials.py` 完成資料庫密文轉換。
    - [x] 至 Supabase Dashboard 輪換 `SUPABASE_SERVICE_KEY`（與 anon key 視需求），更新 `.env` / Secrets。
-   - [ ] 至 Telegram `@BotFather` 與 4 家 AI 服務商輪換金鑰，更新 `.env` / Secrets / `archon_settings`。（註：`archon_settings` 4 把密文已完成換鎖重加密，待確認外部平台是否已全部重發新金鑰）
+   - [x] 至 Telegram `@BotFather` 與 4 家 AI 服務商輪換金鑰，更新 `.env` / Secrets / `archon_settings`。（決策結案：`GEMINI_API_KEY` / `GOOGLE_API_KEY` 已於 2026-12-06 完成輪換（`...bcSQ`）；`OPENAI_API_KEY`、`HF_TOKEN`、`TELEGRAM_TOKEN` 經確認無外洩風險且已完成 `archon_settings` 換鎖重加密，決議不重發並結案。）
    - [x] 確認線上 `/health` 與 AI 服務正常後，**刪除 13 個舊網站部署**。（已透過 Vercel CLI 清理 160 筆歷史部署）
 
 ---

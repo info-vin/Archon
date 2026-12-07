@@ -26,7 +26,7 @@ const PublicLayout: React.FC = () => {
     { name: 'Home', path: ROUTES.LANDING },
     { name: 'Solutions', path: ROUTES.SOLUTIONS },
     { name: 'Blog', path: ROUTES.BLOG },
-    { name: 'AI Card Battler', path: ROUTES.GAME_CARD_BATTLER },
+    { name: 'AI 導入沙盤', path: ROUTES.GAME_CARD_BATTLER },
   ];
 
   return (
