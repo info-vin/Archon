@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+
 for p in [".env", "python/.env", "../.env", "../python/.env"]:
     if os.path.exists(p):
         load_dotenv(p)
@@ -13,8 +14,8 @@ python_dir = Path(__file__).parent.parent / "python"
 sys.path.append(str(python_dir))
 sys.path.append(str(python_dir / "src"))
 
-from server.config.logfire_config import get_logger
-from server.services.librarian_service import LibrarianService
+from server.config.logfire_config import get_logger  # noqa: E402
+from server.services.librarian_service import LibrarianService  # noqa: E402
 
 logger = get_logger("seed_knowledge")
 
@@ -67,7 +68,7 @@ async def seed_knowledge():
     success_files = 0
 
     all_file_paths = []
-    
+
     # Combine directory files
     for dir_path in TARGET_DIRS:
         abs_path = Path(dir_path).resolve()
@@ -75,7 +76,7 @@ async def seed_knowledge():
             for root, _, files in os.walk(abs_path):
                 for file in files:
                     all_file_paths.append(Path(root) / file)
-                    
+
     # Combine individual system documents
     for file_p in TARGET_FILES:
         fp = Path(file_p).resolve()

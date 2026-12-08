@@ -129,16 +129,24 @@ def _is_region_eligible(
     return True
 
 
-def _evaluate_hard_filters_and_regions(job: JobData, cfg: CrawlerJobConfig) -> tuple[bool, str, bool, bool]:
+def _evaluate_hard_filters_and_regions(
+    job: JobData,
+    cfg: CrawlerJobConfig,
+    excluded_companies: set[str] | None = None,
+) -> tuple[bool, str, bool, bool]:
     """Evaluate zero-LLM-cost hard filters and track region eligibility from SSOT settings."""
     exclude_titles = _split_csv_lower(cfg.dual_track_exclude_title_keywords)
     exclude_salaries = _split_csv_exact(cfg.dual_track_exclude_salary_keywords)
+    exclude_industries = _split_csv_lower(cfg.dual_track_exclude_industry_keywords)
     title_lower = (job.title or "").lower()
     salary_text = job.salary or ""
     if any(kw in title_lower for kw in exclude_titles):
         return False, "excluded_title", False, False
     if any(kw in salary_text for kw in exclude_salaries):
         return False, "excluded_salary", False, False
+    industry_haystack = f"{job.industry or ''} {job.company or ''} {job.title or ''}".lower()
+    if any(kw in industry_haystack for kw in exclude_industries):
+        return False, "excluded_industry", False, False
 
     remote_keywords = _split_csv_lower(cfg.dual_track_remote_keywords)
     location_text = job.location or ""
@@ -153,12 +161,24 @@ def _evaluate_hard_filters_and_regions(job: JobData, cfg: CrawlerJobConfig) -> t
     )
     if location_text.strip() and not david_ok and not alice_ok:
         return False, "out_of_region", False, False
+
+    company_key = (job.company or "").strip().lower()
+    if excluded_companies and company_key in excluded_companies and not alice_ok:
+        return False, "excluded_company", False, False
     return True, "", david_ok, alice_ok
 
 
-def check_pre_llm_hard_filters(job: JobData, config: CrawlerJobConfig | None = None) -> tuple[bool, str]:
-    """Return (True, '') if job passes zero-false-negative pre-LLM hard filters (title/salary/region)."""
-    ok, reason, _, _ = _evaluate_hard_filters_and_regions(job, config or CrawlerJobConfig())
+def check_pre_llm_hard_filters(
+    job: JobData,
+    config: CrawlerJobConfig | None = None,
+    excluded_companies: set[str] | None = None,
+) -> tuple[bool, str]:
+    """Return (True, '') if job passes zero-false-negative pre-LLM hard filters."""
+    ok, reason, _, _ = _evaluate_hard_filters_and_regions(
+        job,
+        config or CrawlerJobConfig(),
+        excluded_companies=excluded_companies,
+    )
     return ok, reason
 
 

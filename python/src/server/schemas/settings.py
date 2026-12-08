@@ -283,6 +283,10 @@ class CrawlerJobConfig(BaseModel):
     dual_track_remote_keywords: str = Field(default="遠端,remote,wfh,居家辦公,在家工作", alias="DUAL_TRACK_REMOTE_KEYWORDS")
     dual_track_exclude_title_keywords: str = Field(default="實習,工讀,兼職,intern,儲備人才", alias="DUAL_TRACK_EXCLUDE_TITLE_KEYWORDS")
     dual_track_exclude_salary_keywords: str = Field(default="時薪", alias="DUAL_TRACK_EXCLUDE_SALARY_KEYWORDS")
+    dual_track_exclude_industry_keywords: str = Field(
+        default="教育,補教,補習,學校,大學,學院,中學,小學,文教,人力仲介,派遣,獵頭",
+        alias="DUAL_TRACK_EXCLUDE_INDUSTRY_KEYWORDS",
+    )
     lead_followup_days: int = Field(default=3, alias="LEAD_FOLLOWUP_DAYS")
     generic_contact_labels: str = Field(default="HR,未提供", alias="GENERIC_CONTACT_LABELS")
     linkedin_xray_roles: str = Field(

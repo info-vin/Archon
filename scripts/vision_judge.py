@@ -11,14 +11,15 @@ Returns:
   - Exit code 1 if visual verification fails or an issue is detected.
 """
 
-import sys
-import os
 import argparse
 import json
+import os
+import sys
 from pathlib import Path
+
+from dotenv import load_dotenv
 from PIL import Image
 from pydantic import BaseModel, Field
-from dotenv import load_dotenv
 
 # Try importing the official google-genai SDK
 try:
@@ -92,10 +93,11 @@ def load_api_key() -> str:
 
 def run_ollama_vision_judge(image_path: Path, prompt: str, model_arg: str):
     import base64
+
     import httpx
-    
+
     print("🔌 OFFLINE_MODE detected. Using local Ollama for visual evaluation...")
-    
+
     # Read and encode image to base64
     try:
         with open(image_path, "rb") as image_file:
@@ -103,34 +105,34 @@ def run_ollama_vision_judge(image_path: Path, prompt: str, model_arg: str):
     except Exception as e:
         print(f"❌ Error reading image for Ollama: {e}")
         sys.exit(1)
-        
+
     ollama_host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
     # Default to local gemma4:e4b for offline multimodal evaluation
     ollama_model = "gemma4:e4b"
-    
+
     print(f"🚀 Sending screenshot to Ollama model '{ollama_model}' at {ollama_host}...")
-    
+
     payload = {
         "model": ollama_model,
         "prompt": prompt + "\nRespond ONLY in the JSON format matching the schema:\n"
                   "{\n  \"passed\": bool,\n  \"issues\": [string],\n  \"details\": string\n}",
         "images": [img_b64],
         "format": "json",
-        "stream": false,
+        "stream": False,
         "options": {
             "temperature": 0.1
         }
     }
-    
+
     try:
         resp = httpx.post(f"{ollama_host}/api/generate", json=payload, timeout=90.0)
         if resp.status_code != 200:
             print(f"❌ Ollama API failed with status {resp.status_code}: {resp.text}")
             sys.exit(1)
-            
+
         result_data = resp.json()
         response_text = result_data.get("response", "")
-        
+
         # Parse visual judgment
         judgment_dict = json.loads(response_text)
         judgment = VisionJudgment(**judgment_dict)
@@ -139,13 +141,13 @@ def run_ollama_vision_judge(image_path: Path, prompt: str, model_arg: str):
         if 'resp' in locals():
             print(f"Raw Ollama response: {resp.text}")
         sys.exit(1)
-        
+
     print("\n" + "=" * 50)
     print("🎯 [OFFLINE VISUAL JUDGE RESULTS]")
     print("=" * 50)
     print(f"Status:  {'🟢 PASSED' if judgment.passed else '🔴 FAILED'}")
     print(f"Details: {judgment.details}\n")
- 
+
     if judgment.issues:
         print("⚠️  [ISSUES DETECTED]:")
         for idx, issue in enumerate(judgment.issues, 1):
@@ -153,7 +155,7 @@ def run_ollama_vision_judge(image_path: Path, prompt: str, model_arg: str):
     else:
         print("✅ No visual issues detected!")
     print("=" * 50)
- 
+
     if judgment.passed:
         print("\n🟢 Local visual verification passed.")
         sys.exit(0)
@@ -199,7 +201,7 @@ def main():
 
     # Load API key and initialize Google GenAI Client
     api_key = load_api_key()
-    print(f"🔑 Loaded GEMINI_API_KEY successfully. Initializing Google GenAI Client...")
+    print("🔑 Loaded GEMINI_API_KEY successfully. Initializing Google GenAI Client...")
     client = genai.Client(api_key=api_key)
 
     # Load screenshot image

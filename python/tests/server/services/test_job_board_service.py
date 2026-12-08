@@ -608,6 +608,72 @@ def test_pre_llm_hard_filter_preserves_neihu_xizhi_and_remote_for_llm():
     assert check_pre_llm_hard_filters(neihu_job, config=cfg) == (True, "")
     assert check_pre_llm_hard_filters(remote_job, config=cfg) == (True, "")
 
+    edu_job = JobData(title="AI 課程開發工程師", company="TestEd", url="https://www.104.com.tw/job/e1", location="台北市信義區", industry="教育服務業", description="AI")
+    dispatch_job = JobData(title="駐點 AI 派遣工程師", company="AgencyCo", url="https://www.104.com.tw/job/d1", location="台北市信義區", description="AI")
+    assert check_pre_llm_hard_filters(edu_job, config=cfg) == (False, "excluded_industry")
+    assert check_pre_llm_hard_filters(dispatch_job, config=cfg) == (False, "excluded_industry")
+
+    nangang_cfg = CrawlerJobConfig(ALICE_EXCLUDED_REGIONS="南港")
+    excluded_co_job = JobData(title="AI 工程師", company="BadNangangCo", url="https://www.104.com.tw/job/b1", location="台北市南港區", description="AI")
+    assert check_pre_llm_hard_filters(excluded_co_job, config=nangang_cfg, excluded_companies={"badnangangco"}) == (False, "excluded_company")
+    assert check_pre_llm_hard_filters(neihu_job, config=cfg, excluded_companies={"neihuco"}) == (True, "")
+
+
+@pytest.mark.asyncio
+async def test_identify_leads_and_save_defers_infer_need_to_qualified_only():
+    """Archived leads (below threshold or demoted by A:B quota) must not invoke infer_need LLM."""
+    from src.server.schemas.settings import CrawlerJobConfig
+    from src.server.services.crawling.lead_evaluator import LeadJudgeResult
+
+    service = JobBoardService()
+    mock_sb = MagicMock()
+    insert_chain = MagicMock()
+    insert_chain.execute.return_value = MagicMock(data=[])
+    mock_sb.table.return_value.insert.return_value = insert_chain
+    service.supabase = mock_sb
+    service.supabase_client = mock_sb
+
+    jobs = [
+        JobData(title="AI Lead", company="QualCo", url="https://www.104.com.tw/job/q1", location="台北市信義區", description="AI"),
+        JobData(title="Python Dev", company="ArchCo", url="https://www.104.com.tw/job/a1", location="台北市信義區", description="Python"),
+    ]
+
+    async def _fake_judge(job):
+        if job.company == "QualCo":
+            return LeadJudgeResult(category="A", confidence=0.85, reason="Strong AI B2B fit")
+        return LeadJudgeResult(category="B", confidence=0.30, reason="Low score B fit")
+
+    with (
+        patch.object(service, "_fetch_existing_urls", return_value=set()),
+        patch.object(service, "_fetch_excluded_companies", return_value=set()),
+        patch.object(service, "_get_crawler_config", return_value=CrawlerJobConfig()),
+        patch.object(service.evaluator, "get_hyde_baseline_embedding", AsyncMock(return_value=[1.0, 0.0])),
+        patch("src.server.services.embeddings.embedding_service.create_embedding", AsyncMock(return_value=[1.0, 0.0])),
+        patch.object(service.evaluator, "cosine_similarity", return_value=0.90),
+        patch.object(service.evaluator, "evaluate_lead_structured", side_effect=_fake_judge),
+        patch.object(service.evaluator, "infer_need", AsyncMock(return_value="Need custom RAG")) as mock_infer,
+    ):
+        await service.identify_leads_and_save(jobs)
+
+    assert mock_infer.await_count == 1
+    assert mock_infer.await_args.args[0].company == "QualCo"
+
+    # Single infer_need failure must not abort batch persistence
+    with (
+        patch.object(service, "_fetch_existing_urls", return_value=set()),
+        patch.object(service, "_fetch_excluded_companies", return_value=set()),
+        patch.object(service, "_get_crawler_config", return_value=CrawlerJobConfig()),
+        patch.object(service.evaluator, "get_hyde_baseline_embedding", AsyncMock(return_value=[1.0, 0.0])),
+        patch("src.server.services.embeddings.embedding_service.create_embedding", AsyncMock(return_value=[1.0, 0.0])),
+        patch.object(service.evaluator, "cosine_similarity", return_value=0.90),
+        patch.object(service.evaluator, "evaluate_lead_structured", side_effect=_fake_judge),
+        patch.object(service.evaluator, "infer_need", AsyncMock(side_effect=RuntimeError("LLM 503"))),
+    ):
+        await service.identify_leads_and_save(jobs[:1])
+    inserted = mock_sb.table.return_value.insert.call_args.args[0]
+    assert inserted[0]["identified_need"] == "Strong AI B2B fit"
+
+
 
 
 

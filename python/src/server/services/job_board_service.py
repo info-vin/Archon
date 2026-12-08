@@ -18,7 +18,7 @@ from ..utils import get_supabase_client
 from .crawling.clients.job104_client import CrawlerBlockedException, Job104Crawler, JobData
 from .crawling.helpers.lead_triage import LeadDataDTO, apply_ab_quota, build_lead_dto, build_triage_rejection_log
 from .crawling.lead_evaluator import check_pre_llm_hard_filters, classify_dual_track
-from .shared_constants import LeadTrackEnum
+from .shared_constants import LeadStatusEnum, LeadTrackEnum
 
 logger = get_logger(__name__)
 
@@ -183,7 +183,11 @@ class JobBoardService(BaseRepository):
                     return None
                 config = self._get_crawler_config()
                 # Layer 1.5 (Pre-Embedding): Zero-false-negative hard filters before embedding/LLM
-                pre_ok, pre_reason = check_pre_llm_hard_filters(job, config=config)
+                pre_ok, pre_reason = check_pre_llm_hard_filters(
+                    job,
+                    config=config,
+                    excluded_companies=excluded_companies,
+                )
                 if not pre_ok:
                     rejected_logs.append(
                         build_triage_rejection_log(
@@ -270,11 +274,11 @@ class JobBoardService(BaseRepository):
                     )
                     return None
 
-                # Generate the identified need only if it passes both layers (clean B2B text, no internal labels)
-                identified_need = (job.identified_need or await self.evaluator.infer_need(job)).strip()
+                # Defer expensive infer_need LLM call until after score & A:B quota select qualified leads
+                fallback_need = (job.identified_need or judge_result.reason or f"{job.company} - {job.title}").strip()
                 lead_dto = build_lead_dto(
                     job=job,
-                    identified_need=identified_need,
+                    identified_need=fallback_need,
                     confidence=judge_result.confidence,
                     similarity=sim,
                     track=track,
@@ -303,8 +307,25 @@ class JobBoardService(BaseRepository):
                 "Bulk insert rejected lead triage logs",
             )
 
-        # Apply A:B = 60:40 quota before persisting
-        for job, lead_data, _ in self._apply_ab_quota(candidates):
+        # Apply A:B = 60:40 quota before persisting, then infer_need ONLY for final qualified leads
+        final_candidates = self._apply_ab_quota(candidates)
+        qualified_need_targets = [
+            (job, lead_data)
+            for job, lead_data, _ in final_candidates
+            if lead_data["status"] == LeadStatusEnum.QUALIFIED.value and not (job.identified_need or "").strip()
+        ]
+        if qualified_need_targets:
+            inferred_needs = await asyncio.gather(
+                *[self.evaluator.infer_need(job) for job, _ in qualified_need_targets],
+                return_exceptions=True,
+            )
+            for (job, lead_data), need_res in zip(qualified_need_targets, inferred_needs, strict=False):
+                if isinstance(need_res, BaseException):
+                    logger.warning(f"infer_need failed for {job.company}, keeping fallback reason: {need_res}")
+                elif need_res and need_res.strip():
+                    lead_data["identified_need"] = need_res.strip()
+
+        for job, lead_data, _ in final_candidates:
             leads_to_insert.append(lead_data)
             jobs_to_insert.append(job)
 
