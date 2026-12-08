@@ -1,6 +1,7 @@
 
 from datetime import date
-from typing import Any, Literal, cast
+from enum import StrEnum
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
@@ -27,9 +28,14 @@ class GameLoadResponse(BaseModel):
     save_data: dict[str, Any] | None = None
 
 
+class ChoiceSide(StrEnum):
+    LEFT = "left"
+    RIGHT = "right"
+
+
 class ChoiceRecord(BaseModel):
     card_key: str = Field(..., min_length=1, max_length=80)
-    side: Literal["left", "right"]
+    side: ChoiceSide
 
 
 class DailyRunResultRequest(BaseModel):
@@ -62,9 +68,9 @@ async def get_public_daily_deck(
 ) -> dict[str, Any]:
     """Return SSOT Reigns config, active B2B cards, backlash cards, endings, and relics."""
     try:
-        from ..services.reigns_deck_service import reigns_deck_service
+        from ..services.reigns_deck_service import get_reigns_deck_service
 
-        return await reigns_deck_service.get_public_daily_deck(seed_day=seed_date)
+        return await get_reigns_deck_service().get_public_daily_deck(seed_day=seed_date)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -76,9 +82,9 @@ async def get_public_daily_deck(
 async def post_public_run_result(request: DailyRunResultRequest) -> dict[str, Any]:
     """Record completed run summary and return dynamic 4-axis behavioral diagnostic."""
     try:
-        from ..services.reigns_deck_service import reigns_deck_service
+        from ..services.reigns_deck_service import get_reigns_deck_service
 
-        diagnostic = await reigns_deck_service.record_daily_run(
+        diagnostic = await get_reigns_deck_service().record_daily_run(
             seed_date_str=request.seed_date,
             player_key=request.player_key,
             turns_survived=request.turns_survived,
@@ -97,9 +103,9 @@ async def post_public_run_result(request: DailyRunResultRequest) -> dict[str, An
 async def post_public_diagnostic_report(request: DiagnosticReportRequest) -> dict[str, Any]:
     """Generate dynamic Swiss PDF diagnostic report via briefing_renderer and capture Inbound lead."""
     try:
-        from ..services.reigns_deck_service import reigns_deck_service
+        from ..services.reigns_deck_service import get_reigns_deck_service
 
-        return await reigns_deck_service.generate_diagnostic_report_and_lead(
+        return await get_reigns_deck_service().generate_diagnostic_report_and_lead(
             email=request.email,
             company_name=request.company_name,
             turns_survived=request.turns_survived,

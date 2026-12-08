@@ -332,4 +332,12 @@ class ReignsDeckService(BaseRepository):
         }
 
 
-reigns_deck_service = ReignsDeckService()
+_reigns_deck_service: ReignsDeckService | None = None
+
+
+def get_reigns_deck_service() -> ReignsDeckService:
+    """Lazy-initialize ReignsDeckService so importing this module never requires live env at collection time."""
+    global _reigns_deck_service
+    if _reigns_deck_service is None:
+        _reigns_deck_service = ReignsDeckService()
+    return _reigns_deck_service

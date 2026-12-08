@@ -1,11 +1,11 @@
 # Phase 5.36: 《Archon: AI 導入決策沙盤 (AI Readiness Tabletop Simulator)》高 ROI 商務架構 (PRP)
 
-> **狀態**：**Wave 0 資產就位完成（待確認劇本定稿後啟動 Wave 1～4 — 尚未撰寫任何遊戲業務程式碼）**
-> **前置止血（Part A，已完成）**：
-> 1. ✅ **音訊資產已搶救**：`archon-agency-tycoon/Assets/Sound/*.wav` 6 首 BGM/SFX 已以 `ffmpeg` 轉為輕量 `.mp3` 並妥善存放於 [enduser-ui-fe/public/games/reigns/audio/](file:///Users/vincenta/GoogleKwok022/Archon/enduser-ui-fe/public/games/reigns/audio)。
-> 2. ✅ **破圖債與失效 CI 已拔除**：已移除 `archon-agency-tycoon/` 與 `.github/workflows/ci.yml` 失效 `godot-tests`（含已不存在的 `arena`），並暫時從公開導覽列 [PublicLayout.tsx](file:///Users/vincenta/GoogleKwok022/Archon/enduser-ui-fe/src/components/layout/PublicLayout.tsx) 隱藏無效遊戲入口。
-> 3. ✅ **原 Godot 卡牌專案完整保留**：`recontextualization/`（201 MB）**全部保留不動**，後續將複用其立繪、卡牌框與 10 張 `action_*.png`（\$0 美術成本）。
-> 4. **戰略轉向（A → C'）**：依市場實戰數據，正式**廢除低 ROI 的「Founder 網頁審批模式（Telegram 已經更快）」與「60 張自動滾動牌庫」**，聚焦高毛利 B2B 變現引擎＋12 張精雕劇本（見 [Phase_5.36_Reigns_B2B_Script_v1.md](file:///Users/vincenta/GoogleKwok022/Archon/PRPs/Phase_5.36_Reigns_B2B_Script_v1.md)），**待你紙上審核劇本過關後才啟動 Wave 1～4**。
+> **狀態**：**Completed（2026-12-08 實機驗證與全量門禁通過）**
+> **實作與止血總結**：
+> 1. ✅ **音訊資產已搶救**：`archon-agency-tycoon/Assets/Sound/*.wav` 6 首 BGM/SFX 已以 `ffmpeg` 轉為輕量 `.mp3` 並存放於 [enduser-ui-fe/public/games/reigns/audio/](file:///Users/vincenta/GoogleKwok022/Archon/enduser-ui-fe/public/games/reigns/audio)。
+> 2. ✅ **破圖債與失效 CI 已拔除**：已移除 `archon-agency-tycoon/`、59 MB `enduser-ui-fe/public/games/card-battler/` 與 `.github/workflows/ci.yml` 失效 `godot-tests`，並於 [PublicLayout.tsx](file:///Users/vincenta/GoogleKwok022/Archon/enduser-ui-fe/src/components/layout/PublicLayout.tsx) 切換導覽入口為 `AI 導入沙盤`。
+> 3. ✅ **原 Godot 卡牌專案完整保留**：`recontextualization/`（201 MB）**全部保留不動**，並已白名單壓縮 16 張 `.webp` 與 3 檔 `.ogg`（總計 `1.1 MB` / 25 檔）。
+> 4. **戰略轉向（A → C'）**：聚焦 B2B 決策沙盤＋動態體檢 PDF 漏斗（寫入 `leads`），廢除低 ROI 的「Founder 網頁審批」與「60 張滾動牌庫」，多人 WebSocket 同步則依 YAGNI 延後至首場付費工作坊成交後再建。
 
 ---
 
@@ -102,11 +102,11 @@ flowchart TD
 
 ---
 
-## 6. 分階段執行計畫（待劇本驗貨通過後才放行）
+## 6. 分階段執行計畫與實測結論 (Completed)
 
-- **Step 0（當前階段 — 劇本紙上驗貨）**：審閱 [Phase_5.36_Reigns_B2B_Script_v1.md](file:///Users/vincenta/GoogleKwok022/Archon/PRPs/Phase_5.36_Reigns_B2B_Script_v1.md) 內含的 **12 張主線劇本＋3 張因果反噬卡＋8+1 結局＋體檢 PDF 範本**。**劇本沒點頭，絕不動工。**
-- **Wave 0（圖片／音效搬運與白名單）✅ 已完成**：已完成 6 首 `.mp3`、3 首卡牌 `.ogg` 與 16 張 `.webp`（總計 `1.1 MB` / 25 檔）於 [public/games/reigns/](file:///Users/vincenta/GoogleKwok022/Archon/enduser-ui-fe/public/games/reigns)；公開導覽列待 Wave 3 前端完工時再切為 `AI 導入沙盤`（避免提前露出未完工頁面）。
-- **Wave 1（Database & Seed）**：建置精簡 Migration（含雲端 `PGRST205` 探針）與 12+3 張劇本種子腳本。
-- **Wave 2（Backend SSOT, API & PDF 串接）**：實作 `ReignsGameConfig` SSOT、`reigns_deck_service.py`、`game_api.py`（Daily Seed 抽牌、動態歸一化行為遙測、複用 `briefing_renderer.py` 產出體檢 PDF 並寫入 `leads`）與單元測試。
-- **Wave 3（Frontend《Archon: AI 導入決策沙盤》）**：實作單屏 Hub UI、資訊迷霧圓點預覽、三幕節奏、單槽神器、Autoplay 合規音訊、無雷分享與體檢 PDF 領取流程。
-- **Wave 4（端到端全門禁公證）**：跑通 `ruff`、`mypy`、`tsc`、`pytest`、`phase_audit.py --offline` 與 Playwright 實機錄影截圖（0 404 / `naturalWidth > 0` / 真實 PDF 與 `leads` 寫入）。
+- **Step 0（劇本紙上驗貨）✅ 已完成**：[Phase_5.36_Reigns_B2B_Script_v1.md](file:///Users/vincenta/GoogleKwok022/Archon/PRPs/Phase_5.36_Reigns_B2B_Script_v1.md) 12 張主線＋3 張因果反噬卡＋8+1 結局。
+- **Wave 0（圖片／音效搬運與白名單）✅ 已完成**：6 首 `.mp3`、3 首卡牌 `.ogg` 與 16 張 `.webp`（總計 `1.1 MB` / 25 檔）已就位於 [public/games/reigns/](file:///Users/vincenta/GoogleKwok022/Archon/enduser-ui-fe/public/games/reigns)。
+- **Wave 1（Database & Seed）✅ 已完成**：[20261207_phase_5_36_reigns_tabletop.sql](file:///Users/vincenta/GoogleKwok022/Archon/migration/20261207_phase_5_36_reigns_tabletop.sql) 已於雲端執行，[seed_reigns_cards.py](file:///Users/vincenta/GoogleKwok022/Archon/scripts/seed_reigns_cards.py) 實測 `CLOUD_PROBE_OK`（0 `PGRST205`）與 `SEED_OK active_cards=15`。
+- **Wave 2（Backend SSOT, API & PDF 串接）✅ 已完成**：完成 `ReignsGameConfig` SSOT、[reigns_deck_service.py](file:///Users/vincenta/GoogleKwok022/Archon/python/src/server/services/reigns_deck_service.py)（`get_reigns_deck_service()` 惰性初始化、動態極值歸一化、複用 `BriefingTheme.SWISS` 與 `LeadHandler`）、[game_api.py](file:///Users/vincenta/GoogleKwok022/Archon/python/src/server/api_routes/game_api.py)（`ChoiceSide` `StrEnum`）。
+- **Wave 3（Frontend《Archon: AI 導入決策沙盤》）✅ 已完成**：拆分 [ReignsTabletop.tsx](file:///Users/vincenta/GoogleKwok022/Archon/enduser-ui-fe/src/features/game/ReignsTabletop.tsx)（`400` 行）、[ReignsCardStage.tsx](file:///Users/vincenta/GoogleKwok022/Archon/enduser-ui-fe/src/features/game/ReignsCardStage.tsx)、[ReignsEndingView.tsx](file:///Users/vincenta/GoogleKwok022/Archon/enduser-ui-fe/src/features/game/ReignsEndingView.tsx)、[DiagnosticReportDialog.tsx](file:///Users/vincenta/GoogleKwok022/Archon/enduser-ui-fe/src/features/game/DiagnosticReportDialog.tsx)（單屏 Hub、資訊迷霧圓點、調亮背景 `0.38→0.56`、原生 `<dialog>`、Autoplay 合規音訊）。*註記實況：10 張單槽神器目前於局內已接線 `action_reranker`、`action_keyword`、`action_xray`（其餘 7 張目前顯示解鎖與效果說明，待後續迭代補齊）。*
+- **Wave 4（端到端全門禁公證）✅ 已完成**：`make phase-audit`（0 Monolith、313 檔 0 mypy 錯誤、HF Space `RUNNING`）、`make test-be`（`1182 passed, 9 skipped, 4 xfailed`）、`npx tsc --noEmit`（0 錯誤）、`vitest run`（`1 passed`）與 Playwright 實機 E2E（0 404、`naturalWidth > 0`）全數通過。

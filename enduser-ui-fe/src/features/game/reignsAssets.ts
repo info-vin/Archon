@@ -73,3 +73,46 @@ export const RISK_TIER_CLASSES: Record<RiskTier, string> = {
   high_pressure: 'bg-orange-100 text-orange-800 border-orange-300 dark:bg-orange-950 dark:text-orange-200 dark:border-orange-800',
   balanced: 'bg-sky-100 text-sky-800 border-sky-300 dark:bg-sky-950 dark:text-sky-200 dark:border-sky-800',
 };
+
+const RELICS_STORAGE_KEY = 'archon_reigns_unlocked_relics';
+const PLAYER_KEY_STORAGE = 'archon_reigns_player_key';
+
+export function getOrCreatePlayerKey(): string {
+  try {
+    const existing = localStorage.getItem(PLAYER_KEY_STORAGE);
+    if (existing) return existing;
+    const created = `guest-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(PLAYER_KEY_STORAGE, created);
+    return created;
+  } catch {
+    return 'guest-anon';
+  }
+}
+
+export function loadUnlockedRelics(): string[] {
+  try {
+    const raw = localStorage.getItem(RELICS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveUnlockedRelic(relicKey: string): string[] {
+  const current = loadUnlockedRelics();
+  if (!relicKey || current.includes(relicKey)) return current;
+  const next = [...current, relicKey];
+  try {
+    localStorage.setItem(RELICS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+export function meterEmojiBar(val: number, minVal: number, maxVal: number): string {
+  if (val <= minVal) return '🟥🟥🟥🟥';
+  if (val >= maxVal) return '🟨🟨🟨🟨';
+  const filled = Math.max(1, Math.min(4, Math.round(val / 25)));
+  return '🟩'.repeat(filled) + '⬛'.repeat(4 - filled);
+}

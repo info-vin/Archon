@@ -9,59 +9,19 @@ import {
   type DynamicDiagnostic,
   type ReignsCard,
 } from './reignsApi';
+import { DiagnosticReportDialog } from './DiagnosticReportDialog';
+import { ReignsCardStage } from './ReignsCardStage';
+import { ReignsEndingView } from './ReignsEndingView';
 import {
-  FOG_DOT_CLASSES,
-  METER_BOX_CLASSES,
-  METER_FILL_CLASSES,
+  getOrCreatePlayerKey,
+  loadUnlockedRelics,
   METER_META,
+  meterEmojiBar,
   REIGNS_ASSETS,
-  RISK_TIER_CLASSES,
+  saveUnlockedRelic,
   type MeterKey,
 } from './reignsAssets';
 import { useReignsAudio } from './useReignsAudio';
-
-const RELICS_STORAGE_KEY = 'archon_reigns_unlocked_relics';
-const PLAYER_KEY_STORAGE = 'archon_reigns_player_key';
-
-function getOrCreatePlayerKey(): string {
-  try {
-    const existing = localStorage.getItem(PLAYER_KEY_STORAGE);
-    if (existing) return existing;
-    const created = `guest-${Math.random().toString(36).slice(2, 10)}`;
-    localStorage.setItem(PLAYER_KEY_STORAGE, created);
-    return created;
-  } catch {
-    return 'guest-anon';
-  }
-}
-
-function loadUnlockedRelics(): string[] {
-  try {
-    const raw = localStorage.getItem(RELICS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveUnlockedRelic(relicKey: string): string[] {
-  const current = loadUnlockedRelics();
-  if (!relicKey || current.includes(relicKey)) return current;
-  const next = [...current, relicKey];
-  try {
-    localStorage.setItem(RELICS_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage errors
-  }
-  return next;
-}
-
-function meterEmojiBar(val: number, minVal: number, maxVal: number): string {
-  if (val <= minVal) return '🟥🟥🟥🟥';
-  if (val >= maxVal) return '🟨🟨🟨🟨';
-  const filled = Math.max(1, Math.min(4, Math.round(val / 25)));
-  return '🟩'.repeat(filled) + '⬛'.repeat(4 - filled);
-}
 
 export const ReignsTabletop: React.FC = () => {
   const [deckData, setDeckData] = useState<DailyDeckResponse | null>(null);
@@ -192,7 +152,7 @@ export const ReignsTabletop: React.FC = () => {
       }
 
       if (equippedRelic === 'action_reranker' && !relicUsedThisRun && nextMeters.trust <= cfg.reigns_meter_min) {
-        nextMeters.trust = 15;
+        nextMeters.trust = cfg.reigns_warning_low;
         setRelicUsedThisRun(true);
         setReactionBanner('🛡️ 單槽神器【品質覆核閘門】發動：擋下一次信任歸零危機！');
       } else {
@@ -395,310 +355,46 @@ export const ReignsTabletop: React.FC = () => {
           )}
         </div>
 
-        {/* 4 Core Meters */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {METER_META.map(({ key, label }) => {
-            const val = meters[key];
-            const danger = val <= cfg.reigns_warning_low || val >= cfg.reigns_warning_high;
-            const deltaVal = previewChoice ? Number(previewChoice.delta[key] ?? 0) : 0;
-            const dotState =
-              deltaVal === 0
-                ? 'none'
-                : Math.abs(deltaVal) >= cfg.reigns_fog_big_delta_threshold
-                  ? 'big'
-                  : 'small';
+        <ReignsCardStage
+          cfg={cfg}
+          meters={meters}
+          currentCard={endingKey ? null : currentCard}
+          previewChoice={previewChoice}
+          equippedRelic={equippedRelic}
+          onHoverSide={setHoverSide}
+          onChoose={handleChoose}
+        />
 
-            return (
-              <div
-                key={key}
-                className={`rounded-xl border px-3.5 py-2.5 backdrop-blur-md transition-colors motion-reduce:transition-none ${
-                  danger ? METER_BOX_CLASSES.danger : METER_BOX_CLASSES.normal
-                }`}
-              >
-                <div className="flex items-center justify-between text-xs font-bold mb-1.5">
-                  <span>{label}</span>
-                  <span
-                    data-testid={`fog-dot-${key}`}
-                    aria-hidden="true"
-                    className={`inline-block h-2.5 w-2.5 rounded-full transition-transform motion-reduce:transition-none ${FOG_DOT_CLASSES[dotState]}`}
-                  />
-                </div>
-                <div className="h-2 w-full rounded-full bg-white/15 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 motion-reduce:transition-none ${
-                      danger ? METER_FILL_CLASSES.danger : METER_FILL_CLASSES.normal
-                    }`}
-                    style={{ width: `${val}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Main Stage */}
-        {!endingKey && currentCard ? (
-          <div className="flex flex-col items-center gap-4 pt-2">
-            {currentCard.is_backlash && (
-              <div className="rounded-full border border-red-400/75 bg-red-900/85 px-4 py-1 text-xs font-bold text-red-100">
-                ⚠️ 因果反噬引爆：{currentCard.title}
-              </div>
-            )}
-
-            <div className="relative w-[304px] h-[442px] rounded-2xl overflow-hidden shadow-2xl transition-transform duration-200 motion-reduce:transition-none">
-              <img
-                src={REIGNS_ASSETS.images.cardFrame}
-                alt="沙盤卡牌框"
-                className="absolute inset-0 w-full h-full object-fill pointer-events-none z-10"
-              />
-              <div className="absolute top-[7.4%] left-[15%] right-[15%] h-[5.4%] z-20 flex items-center justify-center gap-1 text-[11px] font-bold text-emerald-50 truncate">
-                <span>{currentCard.agent_role.toUpperCase()}</span>
-                <span className="text-[10px] font-medium text-emerald-200">· {currentCard.role_label}</span>
-              </div>
-              <div
-                className="absolute top-[21.1%] left-[22.9%] w-[54.2%] h-[38.6%] z-10 overflow-hidden bg-slate-950"
-                style={{ clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)' }}
-              >
-                <img
-                  src={REIGNS_ASSETS.images.avatars[currentCard.agent_role]}
-                  alt={currentCard.role_label}
-                  className="w-full h-full object-cover object-top"
-                />
-              </div>
-              <div className="absolute top-[68.5%] left-[11.5%] right-[11.5%] bottom-[8.2%] z-20 flex flex-col items-center justify-center text-center px-2">
-                <p className="text-[11.8px] leading-relaxed text-slate-100">{currentCard.prompt_text}</p>
-                {equippedRelic === 'action_xray' && previewChoice?.plant_flag && (
-                  <span className="mt-1 rounded bg-amber-950/85 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                    🔍 資安 X 光：此選項會埋下延遲伏筆
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-lg">
-              <button
-                type="button"
-                onMouseEnter={() => setHoverSide('left')}
-                onMouseLeave={() => setHoverSide(null)}
-                onFocus={() => setHoverSide('left')}
-                onBlur={() => setHoverSide(null)}
-                onClick={() => handleChoose('left')}
-                className="rounded-xl border border-amber-400/40 bg-slate-950/80 px-4 py-3 text-xs font-bold text-amber-100 hover:bg-amber-950/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-              >
-                ← {currentCard.left_choice.label}
-              </button>
-              <button
-                type="button"
-                onMouseEnter={() => setHoverSide('right')}
-                onMouseLeave={() => setHoverSide(null)}
-                onFocus={() => setHoverSide('right')}
-                onBlur={() => setHoverSide(null)}
-                onClick={() => handleChoose('right')}
-                className="rounded-xl border border-emerald-400/40 bg-slate-950/80 px-4 py-3 text-xs font-bold text-emerald-100 hover:bg-emerald-950/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
-              >
-                {currentCard.right_choice.label} →
-              </button>
-            </div>
-          </div>
-        ) : endingInfo ? (
-          <div className="mx-auto w-full max-w-2xl rounded-2xl border border-red-400/60 bg-slate-950/90 p-6 shadow-2xl backdrop-blur-md flex flex-col gap-4">
-            <div>
-              <span className="inline-block rounded-full border border-red-400/50 bg-red-950/70 px-3 py-0.5 text-xs font-bold text-red-200 mb-2">
-                {endingInfo.tag}
-              </span>
-              <h2 className="text-xl font-extrabold text-white">{endingInfo.title}</h2>
-              <p className="mt-1 text-sm text-slate-300">「{endingInfo.quote}」</p>
-            </div>
-
-            {endingInfo.unlock_relic && (
-              <div className="flex items-center gap-3 rounded-xl border border-emerald-400/40 bg-emerald-950/50 p-3">
-                <img
-                  src={REIGNS_ASSETS.images.relics[endingInfo.unlock_relic]}
-                  alt={endingInfo.unlock_relic}
-                  className="h-12 w-12 rounded-lg object-cover border border-emerald-400/50"
-                />
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-emerald-200">
-                    🔓 解鎖單槽神器：{deckData.relics.find((r) => r.key === endingInfo.unlock_relic)?.name}
-                  </p>
-                  <p className="text-xs text-slate-300">
-                    {deckData.relics.find((r) => r.key === endingInfo.unlock_relic)?.effect}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <pre className="whitespace-pre-wrap rounded-xl border border-slate-700 bg-slate-900/90 p-3 font-mono text-xs text-slate-200">
-              {wordleSummary}
-            </pre>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setCopiedShare(true);
-                  navigator.clipboard?.writeText(wordleSummary).catch(() => {});
-                }}
-                className="rounded-xl border border-slate-600 bg-slate-800 px-4 py-2.5 text-xs font-bold text-slate-100 hover:bg-slate-700"
-              >
-                {copiedShare ? '✅ 已複製無雷戰績' : '📋 一鍵複製無雷戰績'}
-              </button>
-              <button
-                type="button"
-                onClick={openReportDialog}
-                className="rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
-              >
-                📄 領取專屬《AI 導入風險體檢 PDF》
-              </button>
-            </div>
-
-            {/* Single-Slot Relic Selector for Replay */}
-            {unlockedRelics.length > 0 && (
-              <div className="border-t border-slate-800 pt-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-300">裝備 1 張神器重開：</span>
-                  {unlockedRelics.map((rk) => {
-                    const meta = deckData.relics.find((r) => r.key === rk);
-                    return (
-                      <button
-                        key={rk}
-                        type="button"
-                        onClick={() => initRun(deckData, rk)}
-                        className="rounded-lg border border-emerald-500/45 bg-emerald-950/60 px-2.5 py-1 text-xs font-semibold text-emerald-100 hover:bg-emerald-900"
-                      >
-                        {meta?.name || rk}
-                      </button>
-                    );
-                  })}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => initRun(deckData, null)}
-                  className="text-xs font-semibold text-slate-300 underline hover:text-white"
-                >
-                  裸裝重玩本局
-                </button>
-              </div>
-            )}
-          </div>
-        ) : null}
+        {endingInfo && (
+          <ReignsEndingView
+            endingInfo={endingInfo}
+            relics={deckData.relics}
+            unlockedRelics={unlockedRelics}
+            wordleSummary={wordleSummary}
+            copiedShare={copiedShare}
+            onCopyShare={() => {
+              setCopiedShare(true);
+              navigator.clipboard?.writeText(wordleSummary).catch(() => {});
+            }}
+            onOpenReport={openReportDialog}
+            onReplay={(relicKey) => initRun(deckData, relicKey)}
+          />
+        )}
       </div>
 
-      {/* Native <dialog> for Swiss Minimalist Diagnostic Report & Email PDF Lead Capture */}
-      <dialog
-        ref={dialogRef}
-        aria-labelledby="diagnostic-dialog-title"
-        className="m-auto w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 p-6 shadow-2xl backdrop:bg-slate-950/75 overscroll-contain"
-      >
-        <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-700 pb-3 mb-4">
-          <div>
-            <p className="text-[11px] font-bold tracking-widest uppercase text-slate-500">
-              ARCHON EXECUTIVE AI READINESS DIAGNOSTIC
-            </p>
-            <h2 id="diagnostic-dialog-title" className="text-lg font-extrabold mt-0.5">
-              企業 AI 導入風險體檢簡報（{diagnostic?.archetype || '動態計算中'}）
-            </h2>
-          </div>
-          <form method="dialog">
-            <button
-              type="submit"
-              className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              關閉
-            </button>
-          </form>
-        </div>
-
-        {diagnostic && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-            <div className="space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                四維決策行為遙測（依實際滑牌動態歸一化）
-              </p>
-              {diagnostic.axes.map((axis) => (
-                <div key={axis.key} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <span>{axis.label}</span>
-                    <span className={`rounded border px-1.5 py-0.5 text-[10px] ${RISK_TIER_CLASSES[axis.tier]}`}>
-                      {axis.score} / 100
-                    </span>
-                  </div>
-                  <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                    <div className="h-full rounded-full bg-slate-900 dark:bg-emerald-400" style={{ width: `${axis.score}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                本局曝光盲點與 20 分鐘會議切入點
-              </p>
-              {diagnostic.blind_spots.length > 0 ? (
-                diagnostic.blind_spots.map((spot, i) => (
-                  <p
-                    key={spot}
-                    className="rounded-lg border-l-4 border-red-600 bg-slate-50 dark:bg-slate-800/80 p-2.5 text-xs leading-relaxed"
-                  >
-                    {i + 1}. {spot}
-                  </p>
-                ))
-              ) : (
-                <p className="rounded-lg bg-slate-50 dark:bg-slate-800 p-2.5 text-xs">
-                  本次決策偏向保守合規，建議聚焦標準化試點推進節奏。
-                </p>
-              )}
-              {diagnostic.agenda_topics.length > 0 && (
-                <div className="rounded-lg bg-slate-100 dark:bg-slate-800 p-2.5 text-xs">
-                  <span className="font-bold block mb-1">建議 20 分鐘架構會議議程：</span>
-                  <span>{diagnostic.agenda_topics.join(' → ')}</span>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        <form onSubmit={handleRequestPdf} className="flex flex-col sm:flex-row gap-2.5 border-t border-slate-200 dark:border-slate-700 pt-4">
-          <input
-            type="text"
-            value={companyInput}
-            onChange={(e) => setCompanyInput(e.target.value)}
-            placeholder="公司名稱（選填）"
-            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
-          />
-          <input
-            type="email"
-            required
-            value={emailInput}
-            onChange={(e) => setEmailInput(e.target.value)}
-            placeholder="輸入企業信箱領取完整體檢 PDF"
-            className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
-          />
-          <button
-            type="submit"
-            disabled={pdfLoading}
-            className="rounded-lg bg-slate-900 dark:bg-amber-400 text-white dark:text-slate-950 px-4 py-2 text-xs font-extrabold disabled:opacity-50"
-          >
-            {pdfLoading ? '產出中⋯⋯' : '產出專屬 PDF'}
-          </button>
-        </form>
-
-        {pdfError && <p className="mt-2 text-xs font-semibold text-red-600">{pdfError}</p>}
-        {pdfReport && (
-          <div className="mt-3 flex items-center justify-between rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-3 py-2 text-xs">
-            <span className="font-semibold text-emerald-800 dark:text-emerald-200">
-              ✅ 體檢簡報已就緒！
-            </span>
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              className="rounded bg-emerald-700 px-3 py-1 font-bold text-white hover:bg-emerald-600"
-            >
-              下載 PDF（{pdfReport.filename}）
-            </button>
-          </div>
-        )}
-      </dialog>
+      <DiagnosticReportDialog
+        dialogRef={dialogRef}
+        diagnostic={diagnostic}
+        companyInput={companyInput}
+        emailInput={emailInput}
+        pdfLoading={pdfLoading}
+        pdfError={pdfError}
+        pdfReport={pdfReport}
+        onCompanyChange={setCompanyInput}
+        onEmailChange={setEmailInput}
+        onSubmit={handleRequestPdf}
+        onDownload={handleDownloadPdf}
+      />
     </section>
   );
 };
