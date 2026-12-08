@@ -1,6 +1,6 @@
-name: "AI Card Battler E2E Verification"
+name: "AI Readiness Tabletop E2E Verification"
 mode: "fanout"
-description: "Verify that the Card Battler WebAssembly game iframe loads and boots correctly on the public game page."
+description: "Verify that the React-native Archon: AI Readiness Tabletop Simulator loads cleanly with zero broken assets."
 
 resolution:
   width: 1280
@@ -13,13 +13,13 @@ steps:
     timeout: 30000
 
   - action: "wait_selector"
-    selector: "iframe[title='Archon AI Card Battler Game']"
+    selector: "h1:has-text('Archon: AI 導入決策沙盤')"
     timeout: 15000
 
   - action: "sleep"
-    duration: 10000
+    duration: 1500
 
 analysis:
   type: "ai"
   screenshot: true
-  system_prompt: "Verify if the game screen is loaded correctly or if it is just a black screen. Respond with WORKFLOW_SUCCESS if it is loaded, or WORKFLOW_FAILURE if it is blank or completely black."
+  system_prompt: "Verify that the Archon AI Readiness Tabletop Simulator card UI, backdrop artwork, and 4 meters render cleanly without blank screens or broken images. Respond with WORKFLOW_SUCCESS if loaded cleanly, or WORKFLOW_FAILURE if blank or broken."

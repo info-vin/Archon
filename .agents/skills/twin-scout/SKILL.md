@@ -17,7 +17,12 @@ description: 數位雙生 (Digital Twin) 整合驗證與模擬器技能。涵蓋
 
 根據您的驗證目的，選擇對應的雙生指令：
 
-### 1. 雙生對帳 (Twin Scout - 稽核巡檢)
+### 1. 雙生對帳與公開端煙霧巡檢 (Twin Scout - Audit & Smoke Mode)
+* **公開生產端 `$0 Token` 煙霧巡檢**：
+  ```bash
+  make twin-smoke
+  ```
+  *說明*: 以 Playwright 直接檢查 Vercel 公開頁與 HF Space API（HTTP 200、0 Console Error、圖片 `naturalWidth > 0`），異常時複用 `TelegramService` 主動告警，0 Token 消耗。
 * **本機原生稽核**：
   ```bash
   make twin-scout-action
@@ -27,22 +32,17 @@ description: 數位雙生 (Digital Twin) 整合驗證與模擬器技能。涵蓋
   ```bash
   make twin-scout
   ```
-  *說明*: 在 Docker 容器內以無密碼 keychain 繞過方式執行對帳。
+  *說明*: 在 `archon-server` 容器內執行對帳（已整合至統一服務容器）。
 
-### 2. 雙生模擬 (Twin Simulator - 應力驗證)
-* **動態關卡產生**：
-  ```bash
-  make twin-gen-levels
-  ```
-  *說明*: 產生 100 個涵蓋權限對抗、慢速網路、500錯誤、多模態與一致性審計的 YAML 腳本。
-* **百關併發混沌闖關**：
+### 2. 雙生模擬 (Twin Simulator - 11 支真實業務端到端流程)
+* **真實業務場景模擬**：
   ```bash
   make twin-simulator
   ```
-  *說明*: 以 Concurrency = 3 併發執行產出的關卡，並隨機注入 Latency 與 HTTP 500。
+  *說明*: 執行 `scripts/twin_scenarios/01_`～`04_` 共 11 支真實業務端到端 YAML，以實測通過數回報（嚴禁對未執行關卡虛假補分）。
 * **單一關卡有頭除錯錄影**：
   ```bash
-  make twin-record SUBDIR=05_generated_levels SCENARIO=<Level_ID>
+  make twin-record SUBDIR=02_stateful_daily SCENARIO=<Level_ID>
   ```
   *說明*: 開啟有頭視窗，錄製操作過程並將 `.webm` 影片輸出至資源路徑。
 

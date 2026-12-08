@@ -194,7 +194,8 @@
 | **階段與型別健康度稽核** | `make phase-audit` | **時機**: 階段性驗收、開啟新 Phase 或架構重構後。<br>**說明**: 物理掃描 PRPs 斷層，並以整個 python/src 的 `mypy --disallow-untyped-defs` error 數（按分區列出，並與基準比較）公證後端型別。指令在 Makefile 的 `phase-audit`，dependency groups 與 `dev-twins-pr-checks.yml` 的 `uv sync --frozen` 相同。 |
 | **數位雙生偵察員 (容器化)** | `make twin-scout` | **時機**: UI 流程大改或部署前。<br>**說明**: 透過 Headless 瀏覽器在容器內進行使用者體驗的盲測公證。 |
 | **數位雙生偵察員 (本機行動)** | `make twin-scout-action` | **時機**: 需肉眼觀察或繼承本機登入狀態時。<br>**說明**: 帶有 UI (Headed) 的原生執行模式，適合測試星型群聊動態渲染等場景。 |
-| **數位雙生百關動態模擬** | `make twin-simulator` | **時機**: 驗證極端混沌環境下的 UI 自癒能力時。<br>**說明**: 跑百關 E2E 模擬矩陣驗證（限額執行前幾關防超時），會搭配 `make twin-gen-levels` 生成與 `make twin-record` 單關錄影除錯。 |
+| **數位雙生公開端煙霧巡檢** | `make twin-smoke` | **時機**: 發版後或驗證公開生產端健康度時。<br>**說明**: 0 Token Playwright 快篩 Vercel 公開頁與 HF Space API（HTTP 200、0 Console Error、圖片 `naturalWidth > 0`），異常時透過 Telegram 主動告警。 |
+| **數位雙生真實場景模擬** | `make twin-simulator` | **時機**: 驗證極端混沌環境下的 UI 自癒能力時。<br>**說明**: 執行 `01_`～`04_` 共 11 支真實業務端到端 YAML 模擬驗證，搭配 `make twin-record` 單關錄影除錯。 |
 | **終極自動化品質門禁** | `make audit-qa` | **時機**: Major Release、PR 合併至主幹前的最終驗收。<br>**說明**: 執行最嚴格的串流驗證，包含 DNS 洩漏掃描、UI 巢狀死鎖檢查、Migration 驗證 (⚠️**宿主機必須啟動 Docker**)、LLM 語意裁判、後端測試與前端 E2E 邊界測試。 |
 | **毀滅性 E2E 測試門禁** | `make audit-qa-e2e` | **時機**: PR 合併至主幹前的 E2E 重點驗收。<br>**說明**: 執行會破壞並重置資料庫的 Playwright 關鍵 spec 測試門禁。 |
 | **終極物理同步與重建** | `make sync-grounding` | **時機**: 代碼基線嚴重混亂或依賴損毀時。<br>**說明**: 強制重新拉取分支，全新 build 全 Docker 容器，清理並初始化資料庫，實施實體映像檔大小監控。 |
@@ -725,7 +726,7 @@ Phase 4.4.5 引入了 **Clockwork** 進行系統自動檢測。
 ## 附錄 F：數位雙生與 E2E 驗證規範 (Digital Twin & E2E Standard)
 
 * **IPA 自癒定位原則**：優先使用語意定位（如 `button:has-text('...')`），嚴禁易斷裂的 CSS 階層路徑。具備 Sandbox Idempotency 與 Pixelmatch 預篩的 Gemini Vision 視覺評判。
-* **核心工具組**：動態關卡生成 (`make twin-gen-levels`)、百關模擬器 (`make twin-simulator`) 與 Headed 視覺對帳 (`make twin-record`)，詳細指令說明請參閱第三章 3.1.2 門禁表格。
+* **核心工具組**：公開端 0 Token 煙霧巡檢 (`make twin-smoke`)、真實業務場景模擬器 (`make twin-simulator`) 與 Headed 視覺對帳 (`make twin-record`)，詳細指令說明請參閱第三章 3.1.2 門禁表格。
 
 ---
 

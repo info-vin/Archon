@@ -46,6 +46,7 @@ class NetworkConfig(BaseModel):
     google_base_url: str = Field(default="https://generativelanguage.googleapis.com/v1beta/openai/", alias="GOOGLE_BASE_URL")
     hf_base_url: str = Field(default="https://api-inference.huggingface.co/v1/", alias="HF_BASE_URL")
     frontend_url: str = Field(default="https://archon-enduser.vercel.app", alias="FRONTEND_URL")
+    public_api_url: str = Field(default="https://chiawei6-myrmidon.hf.space", alias="ARCHON_PUBLIC_API_URL")
     huggingface_endpoint: str | None = Field(default=None, alias="HUGGINGFACE_ENDPOINT")
 
     @model_validator(mode="before")
@@ -62,6 +63,7 @@ class NetworkConfig(BaseModel):
                 "GOOGLE_BASE_URL",
                 "HF_BASE_URL",
                 "FRONTEND_URL",
+                "ARCHON_PUBLIC_API_URL",
                 "HUGGINGFACE_ENDPOINT",
             ),
         )
