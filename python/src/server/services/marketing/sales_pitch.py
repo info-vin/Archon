@@ -85,7 +85,7 @@ async def resolve_official_website(
     if not clean_name:
         return None
     try:
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True, max_redirects=3) as client:
             resp = await client.get(
                 cfg.ddg_html_search_url,
                 params={"q": f"{clean_name} 官方網站"},
@@ -113,7 +113,7 @@ async def _fetch_company_website_snippet(
     if not is_official_company_website(url, config):
         return ""
     try:
-        async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=4.0, follow_redirects=True, max_redirects=3) as client:
             resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
         if resp.status_code != 200 or not resp.text:
             return ""
@@ -130,10 +130,10 @@ async def _fetch_rag_case_evidence(
     job_title: str,
     industry: str | None = None,
     identified_need: str | None = None,
+    snippet_limit: int | None = None,
 ) -> str:
     """Reuse RAGService to pull relevant case studies / service evidence from knowledge/."""
     try:
-        from ...schemas.settings import NotificationConfig
         from ..search.rag_service import RAGService
 
         query = " ".join(part for part in (industry or "", job_title, identified_need or "", company) if part).strip()
@@ -142,10 +142,10 @@ async def _fetch_rag_case_evidence(
         success, rag_res = await RAGService().perform_rag_query(query=query[:400], match_count=2)
         if not success or not isinstance(rag_res, dict):
             return ""
-        snippet_limit = NotificationConfig().telegram_snippet_length
+        limit = snippet_limit if snippet_limit is not None else NotificationConfig().telegram_snippet_length
         results = rag_res.get("results") or []
         snippets = [
-            f"- {str(item.get('title') or item.get('source_id') or 'Case')}: {str(item.get('content') or '')[:snippet_limit].strip()}"
+            f"- {str(item.get('title') or item.get('source_id') or 'Case')}: {str(item.get('content') or '')[:limit].strip()}"
             for item in results[:2]
             if isinstance(item, dict) and item.get("content")
         ]
@@ -195,17 +195,19 @@ class SalesPitchGenerator:
                     val = context.get(key)
                     if val:
                         content_lines.append(f"{label}: {val}")
+            from ..settings_service import load_settings_model
+
+            crawler_cfg = load_settings_model(CrawlerJobConfig, self.supabase_client)
+            notif_cfg = load_settings_model(NotificationConfig, self.supabase_client)
             evidence = await _fetch_rag_case_evidence(
                 company,
                 job_title,
                 context.get("industry") if context else None,
                 context.get("identified_need") if context else None,
+                snippet_limit=notif_cfg.telegram_snippet_length,
             )
             if evidence:
                 content_lines.append(f"Relevant Case Studies / Knowledge Evidence:\n{evidence}")
-            from ..settings_service import load_settings_model
-
-            crawler_cfg = load_settings_model(CrawlerJobConfig, getattr(self, "supabase", None))
             site_snippet = await _fetch_company_website_snippet(
                 context.get("company_website") if context else None, config=crawler_cfg
             )
@@ -226,7 +228,7 @@ class SalesPitchGenerator:
             issues = GuardrailService.find_b2b_quality_issues(
                 pitch_text,
                 context_text=user_contents,
-                max_chars=NotificationConfig().pitch_max_chars,
+                max_chars=notif_cfg.pitch_max_chars,
             )
             if issues and pitch_text != "AI Error":
                 rewrite_prompt = (
@@ -263,7 +265,7 @@ class SalesPitchGenerator:
                 "content": pitch_text,
                 "references": [],
                 "track": track,
-                "linkedin_xray_url": build_linkedin_xray_url(company),
+                "linkedin_xray_url": build_linkedin_xray_url(company, roles=crawler_cfg.linkedin_xray_roles),
             }
 
         except Exception as e:

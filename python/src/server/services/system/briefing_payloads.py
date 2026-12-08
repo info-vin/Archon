@@ -32,7 +32,12 @@ def _clean_briefing_text(text: str) -> str:
 def fetch_latest_published_blog_ref(supabase_client: Any, forbidden_terms: str | None = None) -> str | None:
     """Scheme-C loose coupling: read latest clean published Bob report without blocking Alice."""
     try:
-        terms = forbidden_terms if forbidden_terms is not None else NotificationConfig().blog_forbidden_terms
+        if forbidden_terms is not None:
+            terms = forbidden_terms
+        else:
+            from src.server.services.settings_service import load_settings_model
+
+            terms = load_settings_model(NotificationConfig, supabase_client).blog_forbidden_terms
         repo = BaseRepository(supabase_client)
         ok, res = repo.execute_query(
             supabase_client.table("blog_posts")
@@ -72,6 +77,7 @@ def build_swiss_deck_payload(
     location: str | None = None,
     pitch_content: str = "",
     market_ref: str | None = None,
+    config: NotificationConfig | None = None,
 ) -> BriefingDeckPayload:
     """Build a Minimalist Swiss (Alice) 1-on-1 advisory briefing payload."""
     today = datetime.now(CST).strftime("%Y.%m.%d")
@@ -88,7 +94,7 @@ def build_swiss_deck_payload(
         if market_ref
         else [{"label": "ADVISORY", "text": f"依 {company} 公開招募需求與 {sector} 實務整理"}]
     )
-    meeting_mins = NotificationConfig().b2b_meeting_minutes
+    meeting_mins = (config or NotificationConfig()).b2b_meeting_minutes
     return {
         "masthead_left": "ARCHON ADVISORY · SWISS BRIEFING",
         "masthead_right": f"PREPARED FOR {company} ｜ {today}",
@@ -110,6 +116,7 @@ def build_editorial_deck_payload(
     used_references: list[str] | None = None,
     ai_score: int | None = None,
     word_count: int | None = None,
+    config: NotificationConfig | None = None,
 ) -> BriefingDeckPayload:
     """Build an Editorial (Bob) market briefing payload."""
     today = datetime.now(CST).strftime("%Y.%m.%d")
@@ -119,7 +126,7 @@ def build_editorial_deck_payload(
     pull_quote = pts[0] if pts else (clean_excerpt[:100] or "企業轉型真正的關鍵，在於建立可追溯、可稽核的自動化決策閉環。")
     paragraphs = pts[1:3] if len(pts) > 1 else [clean_excerpt[:180] or "本篇研報彙整近期 B2B 招募與產業數位轉型訊號，拆解實際落地切入點。"]
     refs_list = [_clean_briefing_text(str(ref))[:80] for ref in (used_references or []) if _clean_briefing_text(str(ref))]
-    meeting_mins = NotificationConfig().b2b_meeting_minutes
+    meeting_mins = (config or NotificationConfig()).b2b_meeting_minutes
     metrics: list[BriefingColumn] = [
         {
             "index_label": "INDUSTRY FOCUS",

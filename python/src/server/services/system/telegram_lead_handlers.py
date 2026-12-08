@@ -156,6 +156,7 @@ async def _render_lead_swiss_assets(
         location=lead.get("location"),
         pitch_content=pitch_content,
         market_ref=market_ref,
+        config=config,
     )
     return await render_briefing_assets(deck, BriefingTheme.SWISS, config=config)
 

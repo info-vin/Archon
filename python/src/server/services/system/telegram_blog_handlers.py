@@ -152,6 +152,7 @@ async def send_editorial_approval_photo(
             used_references=used_references,
             ai_score=ai_score,
             word_count=len(content) if content else None,
+            config=config,
         )
         png_bytes, _ = await render_briefing_assets(deck, BriefingTheme.EDITORIAL, config=config)
         full_text = str(payload.get("text") or "")
@@ -319,6 +320,7 @@ async def handle_blog_callback_query(
                 excerpt=post_content[: config.telegram_snippet_length],
                 ai_score=post_row.get("ai_score"),
                 word_count=len(post_content) if post_content else None,
+                config=config,
             )
             _, pdf_bytes = await render_briefing_assets(deck, BriefingTheme.EDITORIAL, config=config)
             await telegram_service.send_document(
