@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from datetime import datetime
 from typing import Any
 
 from google import genai
@@ -154,9 +155,36 @@ class BlogGenerator(BaseRepository):
             return False, {"error_code": 500, "message": str(e)}
 
 
+    def _find_existing_daily_blog_post_id(self) -> str | None:
+        """Return an existing non-archived blog_post id created today in system timezone, if any."""
+        from ..scheduler.utils import get_system_timezone
+        from ..shared_constants import StatusEnum, TaskStatusEnum
+
+        today_start = datetime.now(get_system_timezone()).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        ok, res = self.execute_query(
+            self.supabase_client.table("blog_posts")
+            .select("id")
+            .in_("status", [TaskStatusEnum.REVIEW.value, StatusEnum.PUBLISHED.value])
+            .gte("created_at", today_start)
+            .limit(1),
+            "Check existing daily blog post",
+        )
+        rows = res.get("data", []) if ok and isinstance(res, dict) else []
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            return str(rows[0].get("id") or "")
+        return None
+
     async def draft_daily_market_report_physical(self, task_id: str, task_data: dict) -> str:
         """Physical execution of the daily market report blog drafting."""
         try:
+            existing_post_id = self._find_existing_daily_blog_post_id()
+            if existing_post_id:
+                logger.info(
+                    "BlogGenerator: Daily market report already exists for today (%s); skipping duplicate draft.",
+                    existing_post_id,
+                )
+                return f"Skipped duplicate daily market report (existing post: {existing_post_id})."
+
             from ..llm.gemini_client import generate_content_with_fallback
 
             # Use BLOG_DRAFT prompt to enforce JSON

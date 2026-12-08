@@ -100,7 +100,7 @@ async def test_draft_daily_market_report_physical_returns_failed_on_db_error() -
     with (
         patch("src.server.services.llm.gemini_client.generate_content_with_fallback", new=AsyncMock(return_value=fake_response)),
         patch("src.server.services.marketing.blog_generator.prompt_service.get_prompt", return_value="SYS"),
-        patch.object(generator, "execute_query", return_value=(False, {"error": "DB down"})),
+        patch.object(generator, "execute_query", side_effect=[(True, {"data": []}), (False, {"error": "DB down"})]),
     ):
         res = await generator.draft_daily_market_report_physical("task-1", {"description": "Leads"})
 
@@ -122,7 +122,7 @@ async def test_draft_daily_market_report_physical_sends_telegram_card_on_success
     with (
         patch("src.server.services.llm.gemini_client.generate_content_with_fallback", new=AsyncMock(return_value=fake_response)),
         patch("src.server.services.marketing.blog_generator.prompt_service.get_prompt", return_value="SYS"),
-        patch.object(generator, "execute_query", return_value=(True, {"data": [{"id": "post-uuid-1"}]})),
+        patch.object(generator, "execute_query", side_effect=[(True, {"data": []}), (True, {"data": [{"id": "post-uuid-1"}]})]),
         patch("src.server.services.system.telegram_bot_gateway.telegram_bot_gateway.send_blog_approval_card", mock_send_card),
     ):
         res = await generator.draft_daily_market_report_physical("task-1", {"description": "Leads"})
@@ -137,6 +137,23 @@ async def test_draft_daily_market_report_physical_sends_telegram_card_on_success
         key_points=["Point 1", "Point 2"],
         used_references=["Acme"],
     )
+
+
+@pytest.mark.asyncio
+async def test_draft_daily_market_report_physical_skips_duplicate_same_day() -> None:
+    mock_sb = MagicMock()
+    generator = BlogGenerator(mock_sb)
+    mock_llm = AsyncMock()
+
+    with (
+        patch("src.server.services.llm.gemini_client.generate_content_with_fallback", new=mock_llm),
+        patch.object(generator, "execute_query", return_value=(True, {"data": [{"id": "existing-post-1"}]})),
+    ):
+        res = await generator.draft_daily_market_report_physical("task-dup", {"description": "Leads"})
+
+    assert "Skipped duplicate" in res
+    assert "existing-post-1" in res
+    mock_llm.assert_not_awaited()
 
 
 @pytest.mark.asyncio

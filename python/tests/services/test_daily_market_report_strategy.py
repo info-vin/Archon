@@ -75,7 +75,7 @@ async def test_blog_generator_draft_daily_market_report_physical(mock_get_prompt
         assert "Raw data goes here" in kwargs["contents"]
 
         # Verify db insert was called
-        mock_supabase.table.assert_called_once_with("blog_posts")
+        mock_supabase.table.assert_any_call("blog_posts")
         mock_table.insert.assert_called_once()
         insert_payload = mock_table.insert.call_args[0][0]
         assert insert_payload["title"] == "Test Report"
