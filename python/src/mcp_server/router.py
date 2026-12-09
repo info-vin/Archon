@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -17,6 +18,33 @@ from .core import (
 )
 
 logger = logging.getLogger(__name__)
+_BACKGROUND_TELEMETRY_TASKS: set[asyncio.Task[None]] = set()
+
+
+async def _record_mcp_tool_telemetry(tool_name: str, agent_type: str) -> None:
+    """Persist lightweight MCP tool invocation telemetry to archon_logs without blocking RPC."""
+    try:
+        from src.server.repositories.base_repository import BaseRepository
+        from src.server.services.client_manager import get_supabase_client
+
+        def _insert_sync() -> None:
+            sb = get_supabase_client()
+            repo = BaseRepository(sb)
+            repo.execute_query(
+                sb.table("archon_logs").insert(
+                    {
+                        "source": "mcp_tool_call",
+                        "level": "INFO",
+                        "message": f"MCP tool called: {tool_name} (agent={agent_type})",
+                        "details": {"tool_name": tool_name, "agent_type": agent_type},
+                    }
+                ),
+                "Record MCP tool call telemetry",
+            )
+
+        await asyncio.to_thread(_insert_sync)
+    except Exception as exc:
+        logger.debug("MCP telemetry write skipped for %s: %s", tool_name, exc)
 
 
 async def _get_restricted_tools(agent_type: str) -> Any:
@@ -128,6 +156,10 @@ def register_custom_routes(mcp: FastMCP) -> None:
                 return JSONResponse(
                     {"error": {"code": -32603, "message": f"Tool execution failed: {str(tool_err)}"}}, status_code=500
                 )
+
+            telemetry_task = asyncio.create_task(_record_mcp_tool_telemetry(method_name, agent_type))
+            _BACKGROUND_TELEMETRY_TASKS.add(telemetry_task)
+            telemetry_task.add_done_callback(_BACKGROUND_TELEMETRY_TASKS.discard)
 
             # 3. Physical Serialization & Unwrapping
             processed_result: Any = []

@@ -146,14 +146,38 @@ async def test_router_health_sessions_and_rpc(tmp_path, monkeypatch):
         )
         assert resp_forbidden.status_code == 403
 
-        # 4. Successful tool execution
+        # 4. Successful tool execution records telemetry (list_tools does not)
         mock_rbac.get_restricted_mcp_tools = AsyncMock(return_value=[])
+        telemetry_mock = AsyncMock()
+        monkeypatch.setattr("src.mcp_server.router._record_mcp_tool_telemetry", telemetry_mock)
         resp_ok = client.post(
             "/rpc",
             json={"jsonrpc": "2.0", "method": "echo", "params": {"text": "hi"}, "id": 4},
+            headers={"X-Agent-Type": "cursor-ide"},
         )
         assert resp_ok.status_code == 200
         assert "echo:hi" in str(resp_ok.json()["result"])
+        telemetry_mock.assert_awaited_once_with("echo", "cursor-ide")
+
+
+@pytest.mark.asyncio
+async def test_record_mcp_tool_telemetry_writes_and_fails_safely(monkeypatch):
+    from src.mcp_server.router import _record_mcp_tool_telemetry
+
+    mock_sb = MagicMock()
+    monkeypatch.setattr("src.server.services.client_manager.get_supabase_client", lambda: mock_sb)
+    await _record_mcp_tool_telemetry("rag_search_knowledge_base", "market-bot")
+    mock_sb.table.assert_called_once_with("archon_logs")
+    payload = mock_sb.table.return_value.insert.call_args.args[0]
+    assert payload["source"] == "mcp_tool_call"
+    assert payload["details"] == {"tool_name": "rag_search_knowledge_base", "agent_type": "market-bot"}
+
+    # Telemetry failure must never raise
+    monkeypatch.setattr(
+        "src.server.services.client_manager.get_supabase_client",
+        lambda: (_ for _ in ()).throw(RuntimeError("db down")),
+    )
+    await _record_mcp_tool_telemetry("echo", "anonymous")
 
 
 def test_mcp_server_persist_and_register_modules(tmp_path, monkeypatch):
