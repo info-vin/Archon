@@ -22,6 +22,7 @@ export const useManagerNexusStats = () => {
     
     // Status
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [processingId, setProcessingId] = useState<string | null>(null);
 
     // Data States
@@ -56,15 +57,31 @@ export const useManagerNexusStats = () => {
 
     const fetchData = useCallback(async () => {
         setLoading(true);
+        setLoadError(null);
         try {
-            // Initiate non-critical fetch concurrently to avoid waterfall, but don't block Promise.all
+            // Initiate non-critical fetch concurrently to avoid waterfall, but don't block Promise.allSettled
             const trendPromise = api.getHealthTrend().catch(e => { console.error("Trend Load Failed", e); return null; });
 
-            const [consolidatedRes, employeesRes, settingsRes] = await Promise.all([
+            const [consolidatedSettled, employeesSettled, settingsSettled] = await Promise.allSettled([
                 api.getConsolidatedNexusState(),
                 api.getEmployees(),
                 api.getSystemSettings('marketing_scoring')
             ]);
+
+            if (consolidatedSettled.status !== 'fulfilled') {
+                const reason: any = consolidatedSettled.reason;
+                throw new Error(reason?.message || "無法載入 Nexus 核心指標，請確認連線或重新登入。");
+            }
+
+            const consolidatedRes = consolidatedSettled.value;
+            const employeesRes = employeesSettled.status === 'fulfilled' ? employeesSettled.value : [];
+            const settingsRes = settingsSettled.status === 'fulfilled' ? settingsSettled.value : [];
+            if (employeesSettled.status === 'rejected') {
+                console.warn("Nexus partial load warning (employees):", employeesSettled.reason);
+            }
+            if (settingsSettled.status === 'rejected') {
+                console.warn("Nexus partial load warning (settings):", settingsSettled.reason);
+            }
 
             // Map consolidated properties to legacy states to maintain 100% UI backwards compatibility
             const data = consolidatedRes.data || consolidatedRes;
@@ -141,8 +158,9 @@ export const useManagerNexusStats = () => {
                 if (trendData) setHealthTrend(trendData);
             });
 
-        } catch (e) {
+        } catch (e: any) {
             console.error("Nexus Fatal Load Failure", e);
+            setLoadError(e?.message || "無法載入 Nexus 核心指標，請確認連線或重新登入。");
         } finally {
             setLoading(false);
         }
@@ -257,6 +275,7 @@ export const useManagerNexusStats = () => {
 
     return {
         loading,
+        loadError,
         processingId, setProcessingId,
         overview, healthTrend, team, approvals, alerts, aiStats,
         commanderTrends, forceReadiness, businessRisks, collabSynergy,

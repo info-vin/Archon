@@ -117,4 +117,26 @@ describe('ManagerNexus Reliability Verification', () => {
     // 2. Verify consolidated detail panel renders
     expect(await screen.findByText(/Risk & Ethics Radar/i)).toBeInTheDocument();
   });
+
+  it('keeps Nexus metrics visible on auxiliary API failure and shows alert when core API fails', async () => {
+    const { api } = await import('../services/api');
+    vi.mocked(api.getEmployees).mockRejectedValueOnce(new Error('403 Forbidden'));
+
+    const { unmount } = render(
+      <AuthProvider>
+        <ManagerNexus />
+      </AuthProvider>
+    );
+    expect(await screen.findByRole('button', { name: /Integrity: 95%/i })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    unmount();
+
+    vi.mocked(api.getConsolidatedNexusState).mockRejectedValueOnce(new Error('401 Not authenticated'));
+    render(
+      <AuthProvider>
+        <ManagerNexus />
+      </AuthProvider>
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(/401 Not authenticated/i);
+  });
 });

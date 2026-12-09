@@ -37,12 +37,13 @@ export const ManagerNexus: React.FC = () => {
 
     const {
         loading,
+        loadError,
         processingId,
         overview, healthTrend, approvals, alerts, aiStats,
         businessRisks, collabSynergy,
         slaReliability, ethicsAudit, knowledgeRoi,
         rules, rulesMeta, isSavingRules, totalRuleWeight,
-        handleDispatch, handleApprovePrompt, handleRebuildIndex,
+        fetchData, handleDispatch, handleApprovePrompt, handleRebuildIndex,
         handleRuleChange, handleSaveRules
     } = useManagerNexusStats();
 
@@ -157,7 +158,23 @@ export const ManagerNexus: React.FC = () => {
                 slaReliability={slaReliability}
             />
 
-            {!loading && (
+            {loadError && !loading && (
+                <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
+                        <p className="font-semibold">Nexus 雲端指標載入失敗</p>
+                        <p className="text-sm text-rose-700">{loadError}</p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={fetchData}
+                        className="px-4 py-2 rounded-xl bg-rose-600 text-white text-sm font-medium hover:bg-rose-700 transition-colors self-start sm:self-auto"
+                    >
+                        重新載入
+                    </button>
+                </div>
+            )}
+
+            {!loading && !loadError && (
                 <ExecutiveMonthlyBriefing
                     overview={overview}
                     aiStats={aiStats}
