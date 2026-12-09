@@ -63,8 +63,6 @@ export const api = {
   getMarketingTrends: statsApi.getMarketingTrends.bind(statsApi),
   getMarketStats: statsApi.getMarketStats.bind(statsApi),
   getMarketingIntelligence: statsApi.getMarketingIntelligence.bind(statsApi),
-  rejectSuggestion: statsApi.rejectSuggestion.bind(statsApi),
-  nanaBananaProxy: statsApi.nanaBananaProxy.bind(statsApi),
   getConsolidatedNexusState: statsApi.getConsolidatedNexusState.bind(statsApi),
 
   // Ops

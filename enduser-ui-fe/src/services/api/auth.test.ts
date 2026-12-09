@@ -95,7 +95,6 @@ describe('services/api/auth (#685 FE-A)', () => {
     callAPIMock
       .mockResolvedValueOnce({ profile: { id: '1' } })
       .mockResolvedValueOnce({ permissions: ['task:create'] })
-      .mockResolvedValueOnce({})
       .mockResolvedValueOnce({ profile: { id: '1', name: 'New' } })
       .mockResolvedValueOnce({ profiles: [{ id: '1' }] })
       .mockResolvedValueOnce([{ id: '1' }])
@@ -107,7 +106,6 @@ describe('services/api/auth (#685 FE-A)', () => {
 
     expect(await authApi.adminCreateUser({ email: 'x@y.com', name: 'X', role: 'sales' } as any)).toEqual({ id: '1' });
     expect(await authApi.getSystemPermissions()).toEqual(['task:create']);
-    await authApi.updateUserEmail('new@x.com');
     expect(await authApi.updateEmployee('1', { name: 'New' })).toEqual({ id: '1', name: 'New' });
     expect(await authApi.getEmployees()).toEqual([{ id: '1' }]);
     expect(await authApi.getEmployees()).toEqual([{ id: '1' }]);
@@ -117,6 +115,8 @@ describe('services/api/auth (#685 FE-A)', () => {
     expect(await authApi.getRBACMatrix()).toEqual([{ role: 'admin' }]);
     expect(await authApi.updateRBACRole('sales', ['task:create'], 'desc')).toEqual({ role: 'sales' });
 
+    supabaseMock.auth.updateUser.mockResolvedValueOnce({ error: null });
+    await authApi.updateUserEmail('new@x.com');
     supabaseMock.auth.updateUser.mockResolvedValueOnce({ error: null });
     await authApi.updateUserPassword('new-pw');
     supabaseMock.auth.updateUser.mockResolvedValueOnce({ error: { message: 'weak pw' } });

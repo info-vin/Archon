@@ -84,9 +84,9 @@ export const tasksApi = {
   },
 
   async generateTaskFromAlert(alertId: string, assigneeId?: string): Promise<any> {
-    return await callAPI(`/api/marketing/manager/alerts/${alertId}/dispatch`, {
+    return await callAPI('/api/tasks/generate-from-alert', {
         method: 'POST',
-        body: JSON.stringify({ assignee_id: assigneeId })
+        body: JSON.stringify({ alert_id: alertId, assignee_id: assigneeId })
     });
   },
 

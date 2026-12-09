@@ -30,8 +30,8 @@ export const ContentReviewPanel: React.FC<ContentReviewPanelProps> = ({
         if (!selectedContent) return;
         setIsGeneratingReason(true);
         try {
-            const res = await api.rejectSuggestion(selectedContent.id);
-            setRejectReason(res.suggested_reason);
+            const res = await api.generateRejectReason('blog', selectedContent.id);
+            setRejectReason(res.notes || '');
         } catch (e: any) {
             alert("AI suggestion failed: " + e.message);
         } finally {

@@ -118,10 +118,8 @@ export const authApi = {
   },
 
   async updateUserEmail(newEmail: string): Promise<void> {
-    await callAPI('/api/auth/email', {
-        method: 'PUT',
-        body: JSON.stringify({ new_email: newEmail })
-    });
+    const { error } = await supabase!.auth.updateUser({ email: newEmail });
+    if (error) throw new Error(error.message);
   },
 
   async updateUserPassword(newPassword: string): Promise<void> {

@@ -215,7 +215,7 @@ export const opsApi = {
   },
 
   async submitBlogPost(id: string): Promise<any> {
-    return await callAPI(`/api/blogs/${id}/submit`, {
+    return await callAPI(`/api/marketing/blog/${id}/submit`, {
         method: 'POST'
     });
   },

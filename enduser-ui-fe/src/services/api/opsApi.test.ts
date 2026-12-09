@@ -46,6 +46,7 @@ describe("api/ops", () => {
     await opsApi.draftBlogPost({ topic: "AI" });
     await opsApi.draftFromLeads(["l1"]);
     await opsApi.submitBlogPost("b1");
+    expect(callAPI).toHaveBeenCalledWith("/api/marketing/blog/b1/submit", { method: "POST" });
     await opsApi.updateBlogPostStatus("b1", "published");
     await opsApi.getContentSources();
     await opsApi.getContentContext("s1", "blog");

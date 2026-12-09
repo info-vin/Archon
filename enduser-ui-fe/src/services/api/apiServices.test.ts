@@ -127,6 +127,10 @@ describe("api/tasks", () => {
 
     callAPI.mockResolvedValueOnce({ dispatched: true });
     await tasksApi.generateTaskFromAlert("a1", "u1");
+    expect(callAPI).toHaveBeenCalledWith("/api/tasks/generate-from-alert", {
+      method: "POST",
+      body: JSON.stringify({ alert_id: "a1", assignee_id: "u1" }),
+    });
     await tasksApi.getPendingChanges();
     await tasksApi.approveChange("c1");
     await tasksApi.rejectChange("c1");
@@ -162,8 +166,6 @@ describe("api/stats", () => {
     await statsApi.getConsolidatedNexusState();
     await statsApi.processApproval("blog", "b1", "approve", "LGTM");
     await statsApi.generateRejectReason("lead", "l1");
-    await statsApi.rejectSuggestion("s1");
-    await statsApi.nanaBananaProxy({ prompt: "logo" });
 
     callAPI.mockResolvedValueOnce([
       { id: "1", type: "blog" },

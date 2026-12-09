@@ -100,19 +100,6 @@ export const statsApi = {
     return await callAPI<any>('/api/marketing/intelligence');
   },
 
-  async rejectSuggestion(id: string): Promise<any> {
-    return await callAPI(`/api/marketing/suggestions/${id}/reject`, {
-        method: 'POST'
-    });
-  },
-
-  async nanaBananaProxy(data: any): Promise<any> {
-    return await callAPI('/api/proxy/nana-banana', {
-        method: 'POST',
-        body: JSON.stringify(data)
-    });
-  },
-
   async getConsolidatedNexusState(): Promise<any> {
     return await callAPI<any>('/api/stats/consolidated');
   }
