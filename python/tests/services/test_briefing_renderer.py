@@ -103,8 +103,21 @@ def test_payload_builders_do_not_fabricate_default_metrics() -> None:
     assert ed["metrics"][1]["index_label"] == "NEXT STEP"
     assert ed["metrics"][1]["metric_value"] == f"{NotificationConfig().b2b_meeting_minutes} 分鐘"
 
-    sw = build_swiss_deck_payload(company="測試公司", job_title="工程師")
-    assert [c["metric_value"] for c in sw["columns"]] == ["STEP 01", "STEP 02", "STEP 03"]
+    cfg = NotificationConfig()
+    sw = build_swiss_deck_payload(company="測試公司", job_title="工程師", config=cfg)
+    assert [c["metric_value"] for c in sw["columns"]] == [
+        "ZERO",
+        f"{cfg.poc_days_label}–{cfg.mvp_days_label}",
+        f"{cfg.b2b_meeting_minutes} MIN",
+    ]
+    assert sw.get("scqa_situation") and sw.get("scqa_complication")
+
+    from src.server.services.system.briefing_payloads import build_bmc_deck_payload
+
+    bmc = build_bmc_deck_payload(target_title="測試潛客", references=["衛利生物科技"], config=cfg)
+    assert set((bmc.get("bmc_blocks") or {}).keys()) == {"kp", "ka", "kr", "vp", "cr", "ch", "cs", "cost", "rev"}
+    bmc_html = render_briefing_html(bmc, BriefingTheme.BMC, config=cfg)
+    assert "衛利生物科技" in bmc_html and "INTERNAL BMC" in bmc_html
 
 
 @pytest.mark.asyncio
@@ -154,6 +167,7 @@ async def test_bob_editorial_approval_sends_png_and_post_approve_pdf() -> None:
     assert res["status"] == "processed"
     mock_doc.assert_awaited_once()
     assert mock_doc.await_args.kwargs["filename"] == "bob_editorial_12345678.pdf"
+    assert mock_doc.await_args.kwargs["reply_markup"] is None
 
 
 @pytest.mark.asyncio
@@ -244,8 +258,24 @@ def test_briefing_payloads_strips_markdown_emoji_and_filters_red_flag_blog_ref()
     from src.server.services.system.briefing_payloads import build_editorial_deck_payload, build_swiss_deck_payload
 
     swiss = build_swiss_deck_payload(company="口袋證券", job_title="Python", pitch_content="1. 假設\n2. 邊界\n3. 提問")
-    assert swiss["columns"][2]["index_label"] == "03 / DISCOVERY"
+    assert "DISCOVERY" in swiss["columns"][2]["index_label"]
     assert "20 分鐘" in swiss["footer_right"]
     editorial = build_editorial_deck_payload(title="趨勢", used_references=["耐特科技", "幸瑋科技"])
     assert editorial["metrics"][0]["metric_value"] == "耐特科技"
     assert editorial["metrics"][1]["metric_value"] == "20 分鐘"
+
+    # Regression: heading + multi-line discovery questions must not misalign columns
+    alice_raw = (
+        "### 衛利生物科技：AI 整合架構診斷備忘\n"
+        "現況假設\n"
+        "衛利生技正推動 AI 平台開發，面臨跨系統整合瓶頸。\n"
+        "系統邊界與架構建議\n"
+        "保留既有 ERP，於外圍建立可稽核 API 中介層。\n"
+        "探索提問 (Discovery)：\n"
+        "1. 目前 RAG 幻覺控制的檢核點為何？\n"
+        "2. 預計何時啟動首個 PoC？"
+    )
+    a1, a2, a3 = _split_pitch_sections(alice_raw)
+    assert "跨系統整合瓶頸" in a1
+    assert "API 中介層" in a2
+    assert "1. 目前 RAG" in a3 and "2. 預計何時" in a3

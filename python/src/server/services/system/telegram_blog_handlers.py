@@ -139,27 +139,40 @@ async def send_editorial_approval_photo(
     payload: dict[str, Any],
     config: NotificationConfig,
 ) -> bool:
-    """Render Bob Editorial PNG preview and send via telegram_service.send_photo."""
+    """Render Internal BMC PNG preview for approval decision and send via telegram_service.send_photo."""
     try:
-        from .briefing_payloads import build_editorial_deck_payload
+        from datetime import UTC, datetime, timedelta
+
+        from src.server.schemas.settings import SchedulerConfig
+        from src.server.services.scheduler.jobs.leads_patrol import build_daily_roi_summary
+        from src.server.services.settings_service import load_settings_model
+
+        from .briefing_payloads import build_bmc_deck_payload
         from .briefing_renderer import BriefingTheme, render_briefing_assets
         from .telegram_service import telegram_service
 
-        deck = build_editorial_deck_payload(
-            title=title,
-            excerpt=excerpt,
+        roi_summary = ""
+        try:
+            sb = get_supabase_client()
+            lookback_hours = load_settings_model(SchedulerConfig, sb).market_report_fallback_hours
+            since_iso = (datetime.now(UTC) - timedelta(hours=lookback_hours)).isoformat()
+            roi_summary = build_daily_roi_summary(sb, since_iso, max(1, len(used_references or []))).strip()
+        except Exception:
+            roi_summary = ""
+
+        deck = build_bmc_deck_payload(
+            target_title=title,
+            references=used_references,
             key_points=key_points,
-            used_references=used_references,
-            ai_score=ai_score,
-            word_count=len(content) if content else None,
+            roi_summary=roi_summary,
             config=config,
         )
-        png_bytes, _ = await render_briefing_assets(deck, BriefingTheme.EDITORIAL, config=config)
+        png_bytes, _ = await render_briefing_assets(deck, BriefingTheme.BMC, config=config)
         full_text = str(payload.get("text") or "")
         sent = await telegram_service.send_photo(
             png_bytes,
             caption=full_text,
-            filename=f"bob_editorial_{post_id[:8]}.png",
+            filename=f"bob_bmc_{post_id[:8]}.png",
             parse_mode="",
             reply_markup=payload.get("reply_markup"),
         )
@@ -167,7 +180,7 @@ async def send_editorial_approval_photo(
             await telegram_service.send_message(full_text, parse_mode="")
         return sent
     except Exception as e:
-        logger.debug(f"TelegramBlogHandlers: Editorial PNG preview fallback to text: {e}")
+        logger.debug(f"TelegramBlogHandlers: Internal BMC PNG preview fallback to text: {e}")
         return False
 
 
@@ -295,11 +308,15 @@ async def handle_blog_callback_query(
     )
     await reply_callback_and_message(post_api_fn, config, chat_id, callback_id, reply, reply)
     if ok and approved:
-        promo_markup = {
-            "inline_keyboard": [
-                [{"text": "🎬 產出 15s 行銷短片", "callback_data": f"{TelegramBlogAction.PROMO_VIDEO.value}:{post_id}"}]
-            ]
-        }
+        promo_markup = (
+            {
+                "inline_keyboard": [
+                    [{"text": "🎬 產出 15s 行銷短片", "callback_data": f"{TelegramBlogAction.PROMO_VIDEO.value}:{post_id}"}]
+                ]
+            }
+            if config.promo_video_enabled
+            else None
+        )
         try:
             from .briefing_payloads import build_editorial_deck_payload
             from .briefing_renderer import BriefingTheme, render_briefing_assets
@@ -315,9 +332,11 @@ async def handle_blog_callback_query(
             post_row = rows[0] if rows else {}
             post_title = str(post_row.get("title") or f"Archon Editorial {post_id[:8]}")
             post_content = str(post_row.get("content") or "")
+            extracted_points = [p.strip() for p in post_content.split("\n\n") if p.strip()][:4]
             deck = build_editorial_deck_payload(
                 title=post_title,
                 excerpt=post_content[: config.telegram_snippet_length],
+                key_points=extracted_points,
                 ai_score=post_row.get("ai_score"),
                 word_count=len(post_content) if post_content else None,
                 config=config,
@@ -325,20 +344,21 @@ async def handle_blog_callback_query(
             _, pdf_bytes = await render_briefing_assets(deck, BriefingTheme.EDITORIAL, config=config)
             await telegram_service.send_document(
                 pdf_bytes,
-                caption=f"📄 雜誌社論版 PDF｜{post_title}",
+                caption=f"📄 對外產業快報 PDF｜{post_title}",
                 filename=f"bob_editorial_{post_id[:8]}.pdf",
                 parse_mode="",
                 reply_markup=promo_markup,
             )
         except Exception as e:
-            logger.warning(f"TelegramBlogHandlers: Post-approval PDF skipped, sending promo button fallback: {e}")
-            await post_api_fn(
-                "sendMessage",
-                {
-                    "chat_id": str(chat_id),
-                    "text": f"🎬 文章已核准發布（{post_id[:8]}），可點擊下方按鈕產出 15s 行銷短片：",
-                    "reply_markup": promo_markup,
-                },
-                config,
-            )
+            logger.warning(f"TelegramBlogHandlers: Post-approval PDF skipped: {e}")
+            if promo_markup:
+                await post_api_fn(
+                    "sendMessage",
+                    {
+                        "chat_id": str(chat_id),
+                        "text": f"🎬 文章已核准發布（{post_id[:8]}），可點擊下方按鈕產出 15s 行銷短片：",
+                        "reply_markup": promo_markup,
+                    },
+                    config,
+                )
     return {"status": "processed" if ok else "failed", "action": action.value, "post_id": post_id}

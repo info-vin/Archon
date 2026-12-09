@@ -143,6 +143,7 @@ async def _render_lead_swiss_assets(
     job_title: str,
     pitch_content: str,
     config: NotificationConfig,
+    track: str | None = None,
 ) -> tuple[bytes, bytes]:
     """DRY helper: resolve optional published Bob reference (Scheme C) and render Swiss PNG + PDF."""
     from .briefing_payloads import build_swiss_deck_payload, fetch_latest_published_blog_ref
@@ -156,6 +157,7 @@ async def _render_lead_swiss_assets(
         location=lead.get("location"),
         pitch_content=pitch_content,
         market_ref=market_ref,
+        track=track or str(lead.get("track") or ""),
         config=config,
     )
     return await render_briefing_assets(deck, BriefingTheme.SWISS, config=config)
@@ -180,10 +182,16 @@ async def _handle_deep_research_action(
 
     lead_track = str(lead.get("track") or LeadTrackEnum.ALICE.value).lower()
     if lead_track == LeadTrackEnum.DAVID.value:
-        instruction = f"針對「{company} - {job_title}」產出 David 求職履歷亮點、技術對齊點與面試切入策略（參考位置：{lead.get('location') or '雙北'}）。"
+        instruction = (
+            f"針對「{company} - {job_title}」產出 David 求職履歷亮點、技術對齊點、面試切入策略，"
+            f"並附上「面試準備與 30-60-90 天上任推進時程表」（參考位置：{lead.get('location') or '雙北'}）。"
+        )
         target_uuid = AgentUUIDs.SUPERVISOR
     else:
-        instruction = f"針對「{company}（{lead.get('industry') or '企業'}）- {job_title}」執行深度公司背調與 B2B 顧問切入點分析。"
+        instruction = (
+            f"針對「{company}（{lead.get('industry') or '企業'}）- {job_title}」執行深度公司背調、痛點與解法分析，"
+            "並務必產出「分階段導入時程與里程碑」（含 Day 1 20 分鐘架構對焦、Week 1-2 PoC 驗證、Week 3-4 MVP 上線與驗收指標）。"
+        )
         target_uuid = AgentUUIDs.MARKET_BOT
     assignee_id, assignee_name = normalize_agent_identity(target_uuid)
 
@@ -296,7 +304,7 @@ async def handle_lead_callback_query(
         try:
             from .telegram_service import telegram_service
 
-            png_bytes, _ = await _render_lead_swiss_assets(sb, lead, company, job_title, content, config)
+            png_bytes, _ = await _render_lead_swiss_assets(sb, lead, company, job_title, content, config, track=track)
             photo_sent = await telegram_service.send_photo(
                 png_bytes,
                 caption=reply_text,

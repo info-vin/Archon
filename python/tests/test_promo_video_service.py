@@ -124,7 +124,7 @@ async def test_generate_promo_video_produces_real_mp4() -> None:
 @pytest.mark.asyncio
 async def test_telegram_blog_approve_attaches_video_button_and_bg_vid_sends_video() -> None:
     assert is_blog_callback("bg_vid:post-1234")
-    cfg = NotificationConfig()
+    cfg = NotificationConfig(PROMO_VIDEO_ENABLED=True)
     post_api = AsyncMock(return_value={"ok": True})
     fake_sb = MagicMock()
     mock_send_doc = AsyncMock(return_value=True)
@@ -223,7 +223,7 @@ def test_build_promo_beat_html_uses_dynamic_cta_label_and_config_default() -> No
 
 @pytest.mark.asyncio
 async def test_bg_ok_preserves_promo_button_when_pdf_render_fails() -> None:
-    cfg = NotificationConfig()
+    cfg = NotificationConfig(PROMO_VIDEO_ENABLED=True)
     post_api = AsyncMock(return_value={"ok": True})
     fake_sb = MagicMock()
     with (

@@ -88,6 +88,10 @@ class NotificationConfig(BaseModel):
         alias="BLOG_FORBIDDEN_TERMS",
     )
     b2b_meeting_minutes: int = Field(default=20, alias="B2B_MEETING_MINUTES")
+    poc_days_label: str = Field(default="14 天", alias="POC_DAYS_LABEL")
+    mvp_days_label: str = Field(default="30 天", alias="MVP_DAYS_LABEL")
+    usd_to_twd_rate: float = Field(default=32.0, alias="USD_TO_TWD_RATE")
+    promo_video_enabled: bool = Field(default=False, alias="PROMO_VIDEO_ENABLED")
     pitch_max_chars: int = Field(default=280, alias="PITCH_MAX_CHARS")
     telegraph_api_url: str = Field(default="https://api.telegra.ph", alias="TELEGRAPH_API_URL")
     telegraph_access_token: str | None = Field(default=None, alias="TELEGRAPH_ACCESS_TOKEN")

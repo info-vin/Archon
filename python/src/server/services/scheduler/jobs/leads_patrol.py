@@ -110,6 +110,55 @@ async def build_lead_outreach_draft(lead: dict, supabase_client: Any = None) -> 
     return f"🏢 **【{company} — {title}】**\n切入摘要：{snippet}"
 
 
+def _format_token_count(total_tokens: int) -> str:
+    """Format token count concisely (e.g. 25.4 萬 or 8,400)."""
+    if total_tokens >= 10_000:
+        return f"{total_tokens / 10_000:.1f} 萬"
+    return f"{total_tokens:,}"
+
+
+def build_daily_roi_summary(supabase: Any, since_iso: str, qualified_count: int) -> str:
+    """Build a concise 1-line ROI summary (screened count, token volume/cost, cost per qualified lead)."""
+    try:
+        from src.server.repositories.base_repository import BaseRepository
+        from src.server.schemas.settings import NotificationConfig
+        from src.server.services.settings_service import load_settings_model
+
+        notif_cfg = load_settings_model(NotificationConfig, supabase)
+        twd_rate = notif_cfg.usd_to_twd_rate
+
+        repo = BaseRepository(supabase)
+        ok_leads, res_leads = repo.execute_query(
+            supabase.table("leads").select("id").gt("created_at", since_iso),
+            "Fetch screened lead count for ROI summary",
+        )
+        screened_count = len(res_leads.get("data", [])) if ok_leads and isinstance(res_leads, dict) else qualified_count
+        screened_count = max(screened_count, qualified_count)
+
+        ok_tok, res_tok = repo.execute_query(
+            supabase.table("token_usage").select("cost_usd, input_tokens, output_tokens").gt("created_at", since_iso),
+            "Fetch token cost for ROI summary",
+        )
+        rows_tok = res_tok.get("data", []) if ok_tok and isinstance(res_tok, dict) else []
+        total_usd = sum(float(r.get("cost_usd") or 0.0) for r in rows_tok if isinstance(r, dict))
+        total_tokens = sum(
+            int(r.get("input_tokens") or 0) + int(r.get("output_tokens") or 0)
+            for r in rows_tok
+            if isinstance(r, dict)
+        )
+        total_twd = total_usd * twd_rate
+        cpl_usd = total_usd / max(1, qualified_count)
+        cpl_twd = cpl_usd * twd_rate
+        return (
+            f"\n💰 ROI 摘要：新入庫 {screened_count} → 高意向 {qualified_count} 家｜"
+            f"Token {_format_token_count(total_tokens)}（${total_usd:.4f} / 約 NT${total_twd:.1f}）｜"
+            f"單家獲客成本 ${cpl_usd:.4f}（約 NT${cpl_twd:.1f}）"
+        )
+    except Exception as roi_err:
+        logger.debug(f"Clockwork: Daily ROI summary skipped: {roi_err}")
+        return ""
+
+
 async def run_market_report() -> bool:
     """Triggering Bob (MarketingBot) to summarize recent leads."""
     logger.info("✍️ Clockwork: Triggering Bob's Market Report...")
@@ -195,11 +244,13 @@ async def run_market_report() -> bool:
                     f"• {lead['company_name']}（{lead.get('enrichment_score', 0)} 分｜{lead.get('location') or '雙北'}）"
                     for lead in leads[:3]
                 )
+                roi_line = build_daily_roi_summary(supabase, last_run_time, len(leads))
                 telegram_report = (
                     f"🎯 【商業雷達總覽】{datetime.now(cst).strftime('%Y-%m-%d %H:%M')}\n"
                     f"📊 本期篩選出 {len(leads)} 家高意向潛客：\n"
                     f"{top_lines}\n"
                     f"👇 詳細背景與一鍵提案請見下方互動卡片（完整草稿已寫入 Sales Follow-up 工單）。"
+                    f"{roi_line}"
                 )
                 await telegram_service.send_message(telegram_report, parse_mode="")
                 logger.info("✅ Clockwork: Dispatched concise leads radar overview to Telegram.")

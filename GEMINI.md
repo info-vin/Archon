@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-12-05，已完成 Phase 5.35（B2B 20 分鐘會議結構、外部官網實證、決定性品質門禁）、David 求職質化防呆（`bf8b71df`）、`Supervisor` 脫離 `apscheduler` 與單一入隊修復（`bbe42c03`），並建立 `.agents/skills/cross-container-preflight` 與 `.agents/skills/b2b-content-hygiene` 及對應預演腳本（`scripts/preflight_cross_container.py`、`scripts/preflight_telegram.py`），同步完成雲端陳年工單／低價值潛客封存。
-*   **今日目標 (Today's Goal)**: 提交並推送 Skills、預演腳本與 `GEMINI.md` 更新至 `origin/dev/twins`，並續追 `Phase_5.13` 外部平台金鑰輪換與 `00f7c7ee` 待審文章處理。
+*   **當前狀態 (Current Context)**: 2026-12-09，已完成 Phase 5.38（Choice B 三卡分工：內部 BMC 審批圖卡、對外雜誌產業快報、對外高對比 Swiss SCQA One-Pager、商業雷達 Token 數量與成本 ROI、深度背調時程、`promo_video_enabled=False` SSOT 凍結），並修復 `test_audio_semantic_loop.py` 401/GOOGLE_API_KEY 跳過邏輯，全量門禁與審查通過。
+*   **今日目標 (Today's Goal)**: 重啟 `archon-server` 使 Phase 5.38 Telegram 流程上線，並續追 `Phase_5.13` 外部平台金鑰輪換。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -114,6 +114,15 @@
 ---
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
+
+### 2026-12-09：Phase 5.38 Choice B 簡報三卡架構、SCQA One-Pager 與 ROI 雷達
+1.  **Choice B 三卡分工與高對比重構（SSOT / DRY）**：
+    *   於 `settings.py`（`NotificationConfig`）新增 `poc_days_label`、`mvp_days_label`、`usd_to_twd_rate`、`promo_video_enabled=False`（凍結 15s 短片按鈕）。
+    *   `briefing_renderer.py` / `briefing_payloads.py` 落地三卡定位：**① 內部 BMC 九宮格**（`BriefingTheme.BMC`，於 `telegram_blog_handlers.py` 送審時搭配實測 ROI 產出）、**② 對外雜誌產業快報**（`BriefingTheme.EDITORIAL`，移除內部編輯字眼，於 `bg_ok` 核准後附帶分段論點輸出 PDF）、**③ 對外高對比 Swiss Executive One-Pager**（`BriefingTheme.SWISS`，深藍 Hero Action Title + SCQA 衝突帶 + 語意分段 `_split_pitch_sections` 修復圖文不符）。
+2.  **商業雷達 ROI ＋ 深度背調時程 ＋ Live 測試修復**：
+    *   `leads_patrol.py` 新增公開 `build_daily_roi_summary`，於商業雷達底部附帶「篩選數 / Token 數量 / USD+NT$ 成本 / 單家獲客成本」（並於 `telegram_blog_handlers.py` 對齊 `SchedulerConfig.market_report_fallback_hours`）。
+    *   `telegram_lead_handlers.py` 深度背調與 David 求職亮點工單補入分階段時程與驗收指標；`test_audio_semantic_loop.py` 補齊 `GOOGLE_API_KEY` fallback 與 `401`/`UNAUTHENTICATED` 跳過條件。
+    *   全量門禁（`ruff`、`mypy` 313 檔 0 錯誤、`phase_audit.py --offline` 0 monoliths / 重複密度 `3.47%`、`preflight_cross_container.py`、`preflight_telegram.py --dry-run` 與 `pytest` 26 passed）全數通過。
 
 ### 2026-12-05：工程經驗沉澱為可執行 Skills、Telegram 預演與雲端資料清理
 1.  **新增兩套可執行 Skills 與預演腳本（Progressive Disclosure）**：

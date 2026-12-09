@@ -25,10 +25,12 @@ async def test_audio_semantic_loop_live(client):
         # Allow pass-through for real API calls during live test
         respx.route(host__regex=r".*generativelanguage\.googleapis\.com").pass_through()
 
-        # 1. Fetch live API key
-        api_key = os.getenv("GEMINI_API_KEY")
+        # 1. Fetch live API key (prefer GEMINI_API_KEY, fallback to GOOGLE_API_KEY)
+        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
         if not api_key:
             api_key = await credential_service.get_credential("GEMINI_API_KEY")
+        if not api_key:
+            api_key = await credential_service.get_credential("GOOGLE_API_KEY")
 
         if not api_key or api_key == "fake-api-key":
             pytest.skip("Skipping live integration test: GEMINI_API_KEY not found in environment or DB")
@@ -74,7 +76,24 @@ async def test_audio_semantic_loop_live(client):
             )
         except Exception as e:
             err_msg = str(e)
-            if any(msg in err_msg for msg in ["leaked", "PERMISSION_DENIED", "API key was reported as leaked", "API_KEY_INVALID", "500 INTERNAL", "503 UNAVAILABLE", "429", "quota", "ResourceExhausted", "Too Many Requests"]):
+            if any(
+                msg in err_msg
+                for msg in [
+                    "401",
+                    "UNAUTHENTICATED",
+                    "API key not valid",
+                    "leaked",
+                    "PERMISSION_DENIED",
+                    "API key was reported as leaked",
+                    "API_KEY_INVALID",
+                    "500 INTERNAL",
+                    "503 UNAVAILABLE",
+                    "429",
+                    "quota",
+                    "ResourceExhausted",
+                    "Too Many Requests",
+                ]
+            ):
                 pytest.skip(f"Skipping live integration test: API key/Upstream issue ({e})")
             raise
 
