@@ -6,6 +6,7 @@ import pytest
 
 from src.server.services.credential_service import credential_service
 from src.server.services.credentials import provider_configs
+from src.server.services.llm.base import DEFAULT_LLM_CONTEXT_TYPE, LLMContextType
 from src.server.services.llm.clients import get_llm_client
 
 
@@ -163,3 +164,42 @@ async def test_human_override_forces_fallback_tier(mock_openai, mock_provider_co
             mock_set_tier.assert_called_with(3)
             # Ensure Tier 1 was never called for completion
             mock_tier1_client.chat.completions.create.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("custom_context_type", "expected_context_type"),
+    [
+        (LLMContextType.EXTRACTION_DATA_PARSE, LLMContextType.EXTRACTION_DATA_PARSE),
+        (None, DEFAULT_LLM_CONTEXT_TYPE),
+    ],
+)
+@patch("openai.AsyncOpenAI")
+async def test_get_llm_client_propagates_context_type_to_usage_logging(
+    mock_openai, mock_provider_config, custom_context_type, expected_context_type
+):
+    """Verify get_llm_client propagates explicit context_type and falls back to SSOT default."""
+    import asyncio
+
+    mock_client = MagicMock()
+    mock_client.close = AsyncMock()
+    mock_client.aclose = AsyncMock()
+    mock_openai.return_value = mock_client
+
+    mock_usage = MagicMock(prompt_tokens=12, completion_tokens=8)
+    mock_response = MagicMock(usage=mock_usage, choices=[MagicMock(message=MagicMock(content="ok"))])
+    mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
+
+    mock_log_usage = AsyncMock()
+    kwargs = {"context_type": custom_context_type} if custom_context_type is not None else {}
+
+    with patch.object(provider_configs, "get_active_provider", AsyncMock(return_value=mock_provider_config)), \
+         patch.object(credential_service, "get_credential", AsyncMock(return_value="0")), \
+         patch("src.server.services.token_usage_service.TokenUsageService.log_usage", mock_log_usage):
+
+        async with get_llm_client(**kwargs) as client:
+            await client.chat.completions.create(model="gemini-3.1-flash", messages=[{"role": "user", "content": "hi"}])
+            await asyncio.sleep(0)
+
+    mock_log_usage.assert_awaited_once()
+    assert mock_log_usage.await_args.kwargs["context_type"] == expected_context_type

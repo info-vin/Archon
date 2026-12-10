@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import src.server.services.agents.dispatcher
+from src.server.prompts import MARKETBOT_SYSTEM_PROMPT
 from src.server.services.agent_registry import get_agent_config
 from src.server.services.agent_service import AgentService
 from src.server.services.projects.task_service import task_service as real_task_service
@@ -17,7 +18,7 @@ class TestAgentAwakening:
         assert market_config is not None
         assert market_config["name"] == "Archon MarketBot"
         assert "search_job_market" in market_config["tools"]
-        assert "Marketing Content Writer" in market_config["system_prompt"] or "Blog" in market_config["system_prompt"]
+        assert market_config["system_prompt"] == MARKETBOT_SYSTEM_PROMPT
 
         # 2. Librarian
         lib_config = get_agent_config("librarian")

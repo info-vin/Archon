@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from src.server.services.credential_service import credential_service
 from src.server.services.credentials.provider_configs import get_active_provider
+from src.server.services.llm.base import LLMContextType
 from src.server.services.llm_provider_service import get_llm_client
 from src.server.services.prompt_service import prompt_service
 
@@ -47,7 +48,7 @@ async def _generate_commit_message(diff: str, original_message: str) -> str:
         if not model:
             raise ValueError("chat_model is not configured in provider_config")
 
-        async with get_llm_client() as client:
+        async with get_llm_client(context_type=LLMContextType.MCP_COMMIT_MESSAGE) as client:
             response = await client.chat.completions.create(
                 model=model, messages=[{"role": "user", "content": prompt}], max_tokens=150, temperature=0.3
             )

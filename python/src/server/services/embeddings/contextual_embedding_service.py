@@ -10,6 +10,7 @@ import asyncio
 import openai
 
 from ...config.logfire_config import search_logger
+from ..llm.base import LLMContextType
 from ..llm_provider_service import get_llm_client
 from ..threading_service import get_threading_service
 
@@ -29,7 +30,9 @@ async def generate_contextual_embedding(
 
     try:
         async with threading_service.rate_limited_operation(estimated_tokens):
-            async with get_llm_client(provider=provider) as client:
+            async with get_llm_client(
+                provider=provider, context_type=LLMContextType.CONTEXTUAL_EMBEDDING_SINGLE
+            ) as client:
                 # Optimized prompt following Anthropic's "Situating" pattern
                 prompt = f"""<document>
 {doc_context}
@@ -148,7 +151,7 @@ async def generate_contextual_embeddings_batch(
         - Boolean indicating if contextual embedding was performed
     """
     try:
-        async with get_llm_client(provider=provider) as client:
+        async with get_llm_client(provider=provider, context_type=LLMContextType.CONTEXTUAL_EMBEDDING_BATCH) as client:
             # Get model choice from credential service (RAG setting)
             model_choice = await _get_model_choice(provider)
 

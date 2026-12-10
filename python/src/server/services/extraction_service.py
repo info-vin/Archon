@@ -122,9 +122,10 @@ class ExtractionService(BaseRepository):
 
             # Phase 4.7 Optimization: Use standard LLM client pattern
             from ..config.model_ssot import SYSTEM_MODELS
+            from .llm.base import LLMContextType
             from .llm_provider_service import get_llm_client
 
-            async with get_llm_client() as client:
+            async with get_llm_client(context_type=LLMContextType.EXTRACTION_SCHEMA_INFERENCE) as client:
                 # Use Gemini 2.0 Flash for stability and long context
                 response = await client.chat.completions.create(
                     model=SYSTEM_MODELS["DEFAULT_TEXT"],
@@ -245,8 +246,9 @@ class ExtractionService(BaseRepository):
         schema_json = schema["schema_definition"]
         system_prompt_template = prompt_service.get_prompt("DATA_EXTRACTION_EXPERT")
         system_prompt = system_prompt_template.format(schema_json=schema_json)
+        from .llm.base import LLMContextType
 
-        async with get_llm_client() as client:
+        async with get_llm_client(context_type=LLMContextType.EXTRACTION_DATA_PARSE) as client:
             response = await client.chat.completions.create(
                 model=SYSTEM_MODELS["DEFAULT_TEXT"],
                 messages=[

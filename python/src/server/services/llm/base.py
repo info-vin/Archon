@@ -1,10 +1,29 @@
 import asyncio
 import time
+from enum import StrEnum
 from typing import Any, cast
 
 from ...config.logfire_config import get_logger
 
 logger = get_logger(__name__)
+
+
+class LLMContextType(StrEnum):
+    """SSOT context_type tags for LLM token usage attribution."""
+
+    DEFAULT = "llm_client_call"
+    EXTRACTION_SCHEMA_INFERENCE = "extraction_schema_inference"
+    EXTRACTION_DATA_PARSE = "extraction_data_parse"
+    SOURCE_METADATA_SUMMARY = "source_metadata_summary"
+    SOURCE_TITLE_METADATA = "source_title_metadata"
+    CONTEXTUAL_EMBEDDING_SINGLE = "contextual_embedding_single"
+    CONTEXTUAL_EMBEDDING_BATCH = "contextual_embedding_batch"
+    DEV_OPS_AGENT_EXECUTION = "dev_ops_agent_execution"
+    AGENT_DISPATCH = "agent_dispatch"
+    MCP_COMMIT_MESSAGE = "mcp_commit_message"
+
+
+DEFAULT_LLM_CONTEXT_TYPE = LLMContextType.DEFAULT
 
 
 # --- Mock Classes ---
@@ -280,7 +299,7 @@ class UsageTrackingCompletions:
                         provider=str(self._context.get("provider", "unknown")),
                         input_tokens=int(response.usage.prompt_tokens),
                         output_tokens=int(response.usage.completion_tokens),
-                        context_type="llm_client_call",
+                        context_type=str(self._context.get("context_type") or DEFAULT_LLM_CONTEXT_TYPE),
                     )
                 )
         except Exception as e:
@@ -298,9 +317,21 @@ class UsageTrackingChat:
 
 
 class UsageTrackingClient:
-    def __init__(self, original_client: Any, user_id: str | None, request_id: str, provider: str) -> None:
+    def __init__(
+        self,
+        original_client: Any,
+        user_id: str | None,
+        request_id: str,
+        provider: str,
+        context_type: str = DEFAULT_LLM_CONTEXT_TYPE,
+    ) -> None:
         self._original = original_client
-        self._context = {"user_id": user_id, "request_id": request_id, "provider": provider}
+        self._context = {
+            "user_id": user_id,
+            "request_id": request_id,
+            "provider": provider,
+            "context_type": context_type,
+        }
         self.chat = UsageTrackingChat(original_client.chat, self._context)
 
     def __getattr__(self, name: str) -> Any:

@@ -8,7 +8,7 @@ import openai
 
 from ...config.logfire_config import get_logger
 from ...schemas.settings import NetworkConfig
-from .base import MockLLMClient, UsageTrackingClient
+from .base import DEFAULT_LLM_CONTEXT_TYPE, MockLLMClient, UsageTrackingClient
 
 logger = get_logger(__name__)
 
@@ -142,6 +142,7 @@ async def get_llm_client(
     user_id: str | None = None,
     request_id: str | None = None,
     api_key: str | None = None,
+    context_type: str = DEFAULT_LLM_CONTEXT_TYPE,
 ) -> AsyncIterator[Any]:
     """Create an async OpenAI-compatible client based on the configured provider."""
     from ..llm_provider_service import is_valid_provider, sanitize_for_log
@@ -189,7 +190,13 @@ async def get_llm_client(
             )
 
         if client and hasattr(client, "chat") and hasattr(client.chat, "completions"):
-            yield UsageTrackingClient(client, user_id, request_id or str(uuid.uuid4()), provider_name or "unknown")
+            yield UsageTrackingClient(
+                client,
+                user_id,
+                request_id or str(uuid.uuid4()),
+                provider_name or "unknown",
+                context_type=context_type,
+            )
         else:
             yield client
     finally:

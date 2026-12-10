@@ -11,6 +11,7 @@ from ..prompts.dev_ops_prompts import DEVBOT_TOOLS, get_devbot_analysis_prompt
 from ..utils.code_modifier import CodeModifier
 from .agent_tool_executor import AgentToolExecutor
 from .credential_service import credential_service
+from .llm.base import LLMContextType
 from .llm_provider_service import get_llm_client
 
 
@@ -65,7 +66,9 @@ class DevOpsAgentService:
 
             await GlobalThrottler.wait_for_capacity(tier="pro")
 
-            async with get_llm_client(api_key=admin_api_key) as client:
+            async with get_llm_client(
+                api_key=admin_api_key, context_type=LLMContextType.DEV_OPS_AGENT_EXECUTION
+            ) as client:
                 response = await client.chat.completions.create(
                     model=model, messages=messages, tools=tools, tool_choice="auto" if tools else None, temperature=0.1
                 )

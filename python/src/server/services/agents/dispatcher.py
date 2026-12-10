@@ -14,6 +14,7 @@ from src.server.config.model_ssot import SYSTEM_MODELS
 from src.server.services.agent_registry import get_agent_config
 from src.server.services.crawling.crawling_service import CrawlingService
 from src.server.services.credential_service import credential_service
+from src.server.services.llm.base import LLMContextType
 from src.server.services.llm.clients import get_llm_client
 from src.server.services.projects.task_service import task_service
 from src.server.services.shared_constants import AgentUUIDs
@@ -122,7 +123,7 @@ class DefaultLLMStrategy(BaseAgentStrategy):
 
             await GlobalThrottler.wait_for_capacity(tier=tier)
 
-            async with get_llm_client(api_key=admin_api_key) as client:
+            async with get_llm_client(api_key=admin_api_key, context_type=LLMContextType.AGENT_DISPATCH) as client:
                 logger.info(
                     f"Generating content using SDK for model {active_model} with {len(agent_tools_list)} tools."
                 )

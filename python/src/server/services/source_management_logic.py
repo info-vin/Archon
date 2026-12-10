@@ -7,6 +7,7 @@ from supabase import Client
 
 from src.server.config.logfire_config import search_logger
 from src.server.repositories.base_repository import BaseRepository
+from src.server.services.llm.base import LLMContextType
 from src.server.services.llm_provider_service import get_llm_client
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ async def extract_source_summary(
 The above content is from the documentation for '{source_id}'. Please provide a concise summary (3-5 sentences) that describes what this library/tool/framework is about. The summary should help understand what the library/tool/framework accomplishes and the purpose."""
 
     try:
-        async with get_llm_client(provider=provider) as client:
+        async with get_llm_client(provider=provider, context_type=LLMContextType.SOURCE_METADATA_SUMMARY) as client:
             from src.server.services.credential_service import credential_service
 
             rag_settings = await credential_service.get_credentials_by_category("rag_strategy")
@@ -81,7 +82,7 @@ async def generate_source_title_and_metadata(
     title = source_id
     if content and len(content.strip()) > 100:
         try:
-            async with get_llm_client(provider=provider) as client:
+            async with get_llm_client(provider=provider, context_type=LLMContextType.SOURCE_TITLE_METADATA) as client:
                 from src.server.config.model_ssot import SYSTEM_MODELS
                 from src.server.services.credential_service import credential_service
 
