@@ -96,8 +96,9 @@ export const statsApi = {
     return await callAPI<any>('/api/marketing/stats');
   },
 
-  async getMarketingIntelligence(): Promise<any> {
-    return await callAPI<any>('/api/marketing/intelligence');
+  async getMarketingIntelligence(days?: number): Promise<any> {
+    const query = days ? `?days=${encodeURIComponent(String(days))}` : '';
+    return await callAPI<any>(`/api/marketing/intelligence${query}`);
   },
 
   async getConsolidatedNexusState(): Promise<any> {

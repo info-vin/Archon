@@ -92,6 +92,7 @@ class MarketingTrendsResponse(BaseModel):
 
 class MarketingIntelligenceResponse(BaseModel):
     total_leads: int = Field(default=0, description="Total number of leads analysed")
+    window_days: int | None = Field(default=None, description="Optional lookback window in days")
     funnel: dict[str, int] = Field(default_factory=dict, description="Funnel stage counts")
     distribution: dict[str, int] = Field(default_factory=dict, description="Industry/Role category distribution")
     metrics: dict[str, Any] = Field(default_factory=dict, description="Key performance metrics")

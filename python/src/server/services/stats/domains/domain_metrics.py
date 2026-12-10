@@ -71,12 +71,19 @@ class MarketingMetrics(BaseRepository):
         super().__init__(supabase_client)
         self.supabase: Any = self.supabase_client
 
-    async def get_marketing_intelligence(self, user_id: str | None = None) -> dict[str, Any]:
-        """Marketing 2.0: Deep Lead Analysis & ROI (Phase 4.6.42)."""
+    async def get_marketing_intelligence(
+        self, user_id: str | None = None, days: int | None = None
+    ) -> dict[str, Any]:
+        """Marketing 2.0: Deep Lead Analysis & Funnel Conversion (with optional lookback days)."""
         try:
+            from datetime import timedelta
+
             query = self.supabase.table("leads").select("*")  # 合法
             if user_id:
                 query = query.or_(f"assigned_sales_id.eq.{user_id},assigned_sales_id.is.null")
+            if days is not None and days > 0:
+                since_iso = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+                query = query.gt("created_at", since_iso)
             success, res = await self.execute_query_async(query, "Get marketing intelligence leads")
             leads = res.get("data", []) if success else []
 
@@ -112,8 +119,13 @@ class MarketingMetrics(BaseRepository):
 
             avg_velocity = round(velocity_sum / converted_count, 1) if converted_count > 0 else 0.0
 
+            qualified_cnt = funnel.get(LeadStatusEnum.QUALIFIED.value, 0)
+            contacted_cnt = funnel.get(LeadStatusEnum.CONTACTED.value, 0)
+            archived_cnt = funnel.get(LeadStatusEnum.ARCHIVED.value, 0)
+            actionable_total = qualified_cnt + contacted_cnt + archived_cnt
             return {
                 "total_leads": len(leads),
+                "window_days": days,
                 "funnel": funnel,
                 "distribution": distribution,
                 "metrics": {
@@ -123,6 +135,10 @@ class MarketingMetrics(BaseRepository):
                     )
                     if leads
                     else 0.0,
+                    "qualified_to_contacted_pct": round(contacted_cnt / actionable_total * 100, 1)
+                    if actionable_total > 0
+                    else 0.0,
+                    "archived_rate_pct": round(archived_cnt / len(leads) * 100, 1) if leads else 0.0,
                 },
                 "timestamp": datetime.now(UTC).isoformat(),
             }

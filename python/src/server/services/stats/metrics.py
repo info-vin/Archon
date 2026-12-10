@@ -43,5 +43,5 @@ class MetricsManager:
     async def get_recent_token_usage(self, limit: int = 20) -> list[dict[str, Any]]:
         return await self.system_metrics.get_recent_token_usage(limit)
 
-    async def get_marketing_intelligence(self, user_id: str | None = None) -> dict[str, Any]:
-        return await self.marketing_metrics.get_marketing_intelligence(user_id)
+    async def get_marketing_intelligence(self, user_id: str | None = None, days: int | None = None) -> dict[str, Any]:
+        return await self.marketing_metrics.get_marketing_intelligence(user_id, days=days)

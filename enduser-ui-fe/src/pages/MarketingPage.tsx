@@ -4,6 +4,7 @@ import { SearchIcon, TableIcon, MapPinIcon } from '../components/Icons';
 import { useMarketingLogic } from '../features/marketing/hooks/useMarketingLogic';
 import { MarketingJobSearch } from '../features/marketing/components/MarketingJobSearch';
 import { MarketingLeadsStack } from '../features/marketing/components/MarketingLeadsStack';
+import { IntelligenceHud } from '../features/marketing/components/IntelligenceHud';
 import { VisitLogModal } from '../features/marketing/components/VisitLogModal';
 
 const MarketingPage: React.FC = () => {
@@ -52,6 +53,8 @@ const MarketingPage: React.FC = () => {
             </button>
           </div>
         </header>
+
+        {activeTab === 'leads' && <IntelligenceHud />}
 
         {activeTab === 'search' ? (
           <MarketingJobSearch

@@ -246,12 +246,13 @@ async def get_marketing_trends(
 
 @router.get("/intelligence", response_model=MarketingIntelligenceResponse)
 async def get_marketing_intelligence(
+    days: int | None = Query(default=None, ge=1, le=365, description="Optional lookback window in days"),
     current_user: UserProfileDTO = Depends(get_current_user),
 ) -> MarketingIntelligenceResponse:
     from ..services.stats.metrics import MetricsManager
 
     metrics = MetricsManager()
-    res = await metrics.get_marketing_intelligence(user_id=str(current_user.id))
+    res = await metrics.get_marketing_intelligence(user_id=str(current_user.id), days=days)
     return MarketingIntelligenceResponse.model_validate(res)
 
 
