@@ -279,3 +279,14 @@ def test_briefing_payloads_strips_markdown_emoji_and_filters_red_flag_blog_ref()
     assert "跨系統整合瓶頸" in a1
     assert "API 中介層" in a2
     assert "1. 目前 RAG" in a3 and "2. 預計何時" in a3
+
+    # Regression: Phase 5.40 aligned SALES_PITCH format maps cleanly into Swiss SCQA columns
+    scqa_pitch = (
+        "- 現況 (As-Is) 與不作為代價：醫療數據庫直連 LLM 缺乏稽核層，試錯成本擴大。\n"
+        "- 目標 (To-Be) 與時程：不換核心系統，Day 1 20 分鐘對焦 → 14 天 PoC → 30 天 MVP。\n"
+        "- 探索提問 (Discovery)：1. 目前幻覺檢核點為何？ 2. 哪段資料交換最拖慢交付？"
+    )
+    scqa_deck = build_swiss_deck_payload(company="衛利生物科技", job_title="全端工程師", pitch_content=scqa_pitch)
+    assert "試錯成本擴大" in scqa_deck["columns"][0]["body"]
+    assert "14 天 PoC" in scqa_deck["columns"][1]["body"]
+    assert "1. 目前幻覺檢核點為何" in scqa_deck["columns"][2]["body"]
