@@ -200,21 +200,24 @@ async def run_market_report() -> bool:
             logger.info("✍️ Clockwork: No new qualified leads to report on. (Cycle logged)")
             return False
 
+        from src.server.schemas.blog_quality_settings import BlogQualityConfig
+        from src.server.services.prompt_service import prompt_service
+        from src.server.services.settings_service import load_settings_model
+
+        blog_config = load_settings_model(BlogQualityConfig, supabase)
+        focused_leads = leads[: max(1, blog_config.blog_focus_lead_limit)]
         cst = ZoneInfo(scheduler_config.system_timezone)
         lead_summary = "\n".join(
-            [
-                f"- **{lead['company_name']}** (Score: {lead.get('enrichment_score', 0)})\n"
-                f"  職缺: {lead['job_title']}\n"
-                f"  痛點需求: {lead.get('identified_need', '無詳細需求')[:150]}...\n"
-                f"  原始連結: {lead.get('source_job_url', '無')}"
-                for lead in leads
-            ]
+            f"- **{lead['company_name']}** (產業: {lead.get('industry') or '未標註'} | Score: {lead.get('enrichment_score', 0)})\n"
+            f"  職缺: {lead['job_title']}\n"
+            f"  痛點需求: {lead.get('identified_need', '無詳細需求')}\n"
+            f"  官網/連結: {lead.get('company_website') or lead.get('source_job_url', '無')}"
+            for lead in focused_leads
         )
         task_title = f"Daily Market Intelligence ({datetime.now(cst).strftime('%Y-%m-%d')})"
-
-        from src.server.services.prompt_service import prompt_service
-        prompt_template = prompt_service.get_prompt("LEADS_PATROL_PROMPT")
-        task_desc = prompt_template.format(lead_count=len(leads), lead_summary=lead_summary)
+        task_desc = prompt_service.get_prompt("LEADS_PATROL_PROMPT").format(
+            lead_count=len(focused_leads), lead_summary=lead_summary
+        )
 
         project_id = get_default_project_id(supabase, "Failed to find project for marketing task")
         if not project_id:

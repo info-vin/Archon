@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -111,10 +112,21 @@ async def test_draft_daily_market_report_physical_returns_failed_on_db_error() -
 async def test_draft_daily_market_report_physical_sends_telegram_card_on_success() -> None:
     mock_sb = MagicMock()
     generator = BlogGenerator(mock_sb)
+    valid_content = (
+        "生技團隊在既有核心系統外疊加事件驅動中介層時，應以 SSOT 主從劃分搭配 Webhook、冪等鍵（idempotency）與 DLQ 死信佇列，"
+        "避免點對點 Cron 互寫造成雙寫衝突與靜默失敗。若團隊尚未釐清客戶主檔寫入權限，則不建議急著導入自動化。"
+        "企業在導入可稽核中介層時，應先盤點資料流與失敗重試規範，確保前線團隊能穩定追蹤每筆同步狀態。" * 5
+    )
     fake_response = SimpleNamespace(
-        text=(
-            '{"title": "Market Daily", "content": "### Insight", "excerpt": "Summary", '
-            '"key_points": ["Point 1", "Point 2"], "used_references": ["Acme"]}'
+        text=json.dumps(
+            {
+                "title": "Market Daily",
+                "content": valid_content,
+                "excerpt": "Summary",
+                "key_points": ["Point 1", "Point 2"],
+                "used_references": ["Acme"],
+            },
+            ensure_ascii=False,
         )
     )
     mock_send_card = AsyncMock(return_value=True)
@@ -132,8 +144,8 @@ async def test_draft_daily_market_report_physical_sends_telegram_card_on_success
         post_id="post-uuid-1",
         title="Market Daily",
         excerpt="Summary",
-        content="### Insight",
-        ai_score=30,
+        content=valid_content,
+        ai_score=88,
         key_points=["Point 1", "Point 2"],
         used_references=["Acme"],
     )

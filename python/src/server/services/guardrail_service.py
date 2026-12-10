@@ -2,6 +2,7 @@ import re
 from typing import NamedTuple
 
 from ..config.logfire_config import get_logger
+from ..schemas.blog_quality_settings import BlogQualityConfig
 
 logger = get_logger(__name__)
 
@@ -166,3 +167,65 @@ class GuardrailService:
         if max_chars is not None and len((text or "").strip()) > max_chars:
             issues.append(f"字數超過 {max_chars} 字上限（目前 {len((text or '').strip())} 字）")
         return issues
+
+    @classmethod
+    def score_b2b_article(
+        cls,
+        title: str,
+        content: str,
+        *,
+        context_text: str = "",
+        config: BlogQualityConfig | None = None,
+    ) -> tuple[int, list[str]]:
+        """Score a B2B article (0-100) using E-E-A-T structure, grounding, and negative-boundary checks."""
+        cfg = config or BlogQualityConfig()
+        body = (content or "").strip()
+        if len(body) < cfg.blog_stub_min_length:
+            return cfg.blog_score_stub, [f"篇幅過短（不足 {cfg.blog_stub_min_length} 字）"]
+
+        full_text = f"{(title or '').strip()}\n{body}".strip()
+        full_lower = full_text.lower()
+        reasons: list[str] = []
+
+        if len(body) < cfg.blog_min_length:
+            score = cfg.blog_score_short_base + int(
+                cfg.blog_score_short_scale * len(body) / max(cfg.blog_min_length, 1)
+            )
+            reasons.append(f"篇幅不足 {cfg.blog_min_length} 字（目前 {len(body)} 字）")
+        else:
+            score = cfg.blog_score_base
+
+        arch_hits = sum(1 for term in cfg.arch_term_list() if term.lower() in full_lower)
+        if arch_hits >= cfg.blog_min_arch_hits:
+            score += cfg.blog_score_arch_bonus
+        elif arch_hits > 0:
+            score += max(1, cfg.blog_score_arch_bonus // 3)
+            reasons.append(f"技術架構邊界偏薄（僅命中 {arch_hits} 項工程名詞，需至少 {cfg.blog_min_arch_hits} 項）")
+        else:
+            reasons.append("缺少具體系統邊界或工程實作機制（如 API、冪等、DLQ、RAG、Schema）")
+
+        neg_hits = sum(1 for term in cfg.negative_boundary_list() if term.lower() in full_lower)
+        if neg_hits >= cfg.blog_min_negative_hits:
+            score += cfg.blog_score_negative_bonus
+        else:
+            reasons.append("缺少『何時不該導入／維運代價』等負向邊界條件")
+
+        issues = cls.find_b2b_quality_issues(full_text, context_text=context_text)
+        if issues:
+            score -= len(issues) * cfg.blog_score_violation_penalty
+            reasons.extend(issues)
+        else:
+            score += cfg.blog_score_grounding_bonus
+
+        ctx_metrics = {re.sub(r"\s+", "", m) for m in re.findall(cfg.blog_metric_pattern, context_text or "")}
+        text_metrics = {re.sub(r"\s+", "", m) for m in re.findall(cfg.blog_metric_pattern, full_text)}
+        evidence_hits = sum(1 for term in cfg.evidence_term_list() if term.lower() in full_lower)
+        has_grounded_evidence = bool(
+            ctx_metrics and (ctx_metrics & text_metrics) and evidence_hits >= cfg.blog_min_evidence_hits
+        )
+        if has_grounded_evidence:
+            score += cfg.blog_score_evidence_bonus
+        else:
+            score = min(score, cfg.blog_max_ungrounded_score)
+
+        return max(0, min(100, score)), reasons

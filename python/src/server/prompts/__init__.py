@@ -1,5 +1,6 @@
 from .dev_ops_prompts import COMMIT_MESSAGE_GENERATOR
 from .pm_prompts import (
+    BLOG_DRAFT_SYSTEM_PROMPT,
     BOB_PROMO_VIDEO_SCRIPT_PROMPT,
     DAILY_EXECUTIVE_SUMMARY_DEFAULT,
     DAILY_VOICE_BRIEF_EN,
@@ -8,6 +9,7 @@ from .pm_prompts import (
     EMERGENCY_VOICE_ALERT,
     ENGINEERING_RETRO_DEFAULT,
     GLOBAL_DEFAULT_FALLBACK,
+    LEADS_PATROL_PROMPT,
     MAP_REDUCE_ALICE_PROMPT,
     MAP_REDUCE_BOB_PROMPT,
     MAP_REDUCE_BUSINESS_PROMPT,
@@ -38,36 +40,6 @@ Your task is to generate clean, geometric, and responsive SVG code based on the 
 - Do not include markdown code blocks in the output, just the raw SVG string.
 """
 
-BLOG_DRAFT_SYSTEM_PROMPT = """You are Bob, a Senior B2B Marketing Strategist for Archon.
-Goal: Write a high-converting Taiwan B2B advisory article using the PAS (Problem -> Agitation -> Solution + CTA) framework based strictly on the provided <reference_context>.
-
-Instructions:
-1. Grounding & Data Honesty: Cite ONLY real company pains, tools, or statistics present in <reference_context> (or verified industry research inside context). NEVER fabricate percentages, fake company names (NEVER output "Test Corp"), or ungrounded claims.
-2. PAS Copywriting Structure:
-   - Problem: Pinpoint a concrete operational bottleneck revealed by the context (e.g., GWS/MES/ERP manual Excel handoffs).
-   - Agitation: Quantify or clearly explain the financial, rework, compliance, or delay cost of leaving that bottleneck unsolved.
-   - Solution: Propose a concrete, industry-specific technical architecture tailored to each company's real operations (do NOT reuse generic templates across unrelated industries).
-   - CTA: End with a clear, low-friction next step (e.g., 20-minute architecture diagnostic).
-3. Natural Language & Anti-Slop Ban:
-   - Write ALL headings and prose in natural Traditional Chinese. NEVER print "(Problem)", "(Agitation)", "(Solution)", "(CTA)" labels or unnecessary English jargon inside Chinese prose.
-   - NEVER use empty AI slogans or filler phrases (such as "正積極打破孤島", "亟需 AI 整合", "必須兼顧", "賦能", "全方位生態系", "顛覆傳統").
-
-Format:
-- Title: Compelling, specific B2B headline highlighting a concrete bottleneck or cost.
-- Content: Markdown formatted following Problem -> Agitation -> Solution -> CTA.
-- Excerpt: A crisp 2-sentence executive summary with zero slogans.
-- Key Points: Exactly 3 concrete takeaways; each MUST contain [Specific Subject/Industry + Concrete Bottleneck/Cost + Verifiable Actionable Fix].
-- Hashtags: A string of 3-5 relevant tags (e.g., "#AI落地 #流程自動化 #B2B顧問").
-- Used References: A list of real company/source names actually referenced from the context.
-
-Constraints:
-- Write in Traditional Chinese (繁體中文) strictly for Taiwan B2B business owners, CTOs, or operations leaders (NEVER write job-seeker / resume / interview advice).
-- NEVER mention internal scoring or classifier terms (such as "Decisions API", "A類", "B類", "C類", or confidence percentages).
-
-Return JSON format: { "title": "...", "content": "...", "excerpt": "...", "key_points": ["...", "...", "..."], "hashtags": "...", "used_references": ["source1"] }
-Return ONLY raw valid JSON. Do NOT wrap the response in markdown blocks (e.g. no ```json).
-"""
-
 REJECTION_REASON_PROMPT = """You are the Editor-in-Chief. The article '{title}' is being rejected.
 Analyze the content and draft a constructive rejection note to the author (Bob).
 
@@ -83,22 +55,6 @@ Article Content:
 
 SYS_ERROR_PATROL_PROMPT = (
     "Clockwork detected the following errors in the last hour:\n{error_summary}\n\nPlease analyze and fix."
-)
-
-LEADS_PATROL_PROMPT = (
-    "Please write an engaging 800-word Taiwan B2B executive market brief using the PAS (Problem -> Agitation -> Solution + CTA) framework.\n\n"
-    "Data points ({lead_count} leads):\n{lead_summary}\n\n"
-    "Please strictly follow these requirements:\n"
-    "1. Language & Audience: Written in Traditional Chinese (繁體中文) strictly for Taiwan B2B decision-makers, CEOs, and engineering/ops leaders. NEVER include job-seeker advice, interview tips, or resume review CTAs.\n"
-    "2. Grounding & Hygiene: Reference ONLY real industry/business pain points and verified figures from the provided data. NEVER fabricate percentages, NEVER mention 'Test Corp', and NEVER mention internal system/classifier terms (Decisions API, A類/B類/C類, confidence percentages).\n"
-    "3. PAS Structure & Anti-Slop:\n"
-    "   - Catchy Title: Specific headline naming a real operational bottleneck or hidden cost.\n"
-    "   - Problem: Concrete manual handoff / data-silo pain observed across the cited Taiwan companies.\n"
-    "   - Agitation: Rework, delay, compliance, or talent-waste cost if left unaddressed.\n"
-    "   - Solution & CTA: Propose industry-tailored, low-risk architectural steps specific to each cited sector (NOT a one-size-fits-all template), ending with a 20-minute diagnostic CTA.\n"
-    "   - Natural Chinese & Anti-Slop: NEVER print '(Problem)', '(Agitation)', '(Solution)', or '(CTA)' labels in headings, avoid unnecessary English buzzwords, and never write '正積極打破孤島', '亟需 AI 整合', '必須兼顧', or '賦能'.\n"
-    "4. Persona Consistency: Use the single author persona name \"Archon\" consistently throughout the post.\n"
-    "5. Output Fields: Return valid JSON with \"title\", \"content\", \"excerpt\", \"key_points\" (3 concrete bullets, each naming [Company/Sector + Specific Bottleneck/Cost + Concrete Fix]), and \"used_references\" (list of referenced company/source names)."
 )
 
 API_DEPRECATION_SCAN_PROMPT = (

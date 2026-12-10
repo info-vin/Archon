@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -51,7 +52,15 @@ async def test_blog_generator_draft_daily_market_report_physical(mock_get_prompt
     mock_client_instance = MockGenaiClient.return_value
     mock_generate = AsyncMock()
     mock_response = MagicMock()
-    mock_response.text = '{"title": "Test Report", "content": "Test Content", "excerpt": "Test"}'
+    valid_content = (
+        "面對跨系統資料斷層，企業應以 SSOT 主從劃分搭配 Webhook、冪等鍵（idempotency）與 DLQ 死信佇列建立可稽核中介層，"
+        "避免點對點 Cron 互寫造成雙寫衝突。若團隊尚未釐清主檔寫入權限，則不建議急著導入自動化。"
+        "團隊在推進流程整合時，應先確立例外重試與監控告警機制，確保資料流穩定。" * 5
+    )
+    mock_response.text = json.dumps(
+        {"title": "Test Report", "content": valid_content, "excerpt": "Test"},
+        ensure_ascii=False,
+    )
     mock_generate.return_value = mock_response
     mock_client_instance.aio.models.generate_content = mock_generate
 
@@ -79,5 +88,5 @@ async def test_blog_generator_draft_daily_market_report_physical(mock_get_prompt
         mock_table.insert.assert_called_once()
         insert_payload = mock_table.insert.call_args[0][0]
         assert insert_payload["title"] == "Test Report"
-        assert insert_payload["content"] == "Test Content"
+        assert insert_payload["content"] == valid_content
         assert insert_payload["status"] == "review"

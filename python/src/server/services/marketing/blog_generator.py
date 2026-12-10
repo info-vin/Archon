@@ -18,8 +18,6 @@ from .content_handler import get_logger
 logger = get_logger(__name__)
 
 
-
-
 class BlogGenerator(BaseRepository):
     """Handles blog drafting and automated generation from leads using RAG."""
 
@@ -174,6 +172,25 @@ class BlogGenerator(BaseRepository):
             return str(rows[0].get("id") or "")
         return None
 
+    async def _generate_json_with_prompt(
+        self, contents: str, sys_prompt: str, context_label: str, candidate_keys: list[str] | None = None
+    ) -> tuple[str, dict[str, Any]]:
+        """Invoke Gemini with JSON output mode and parse the response payload safely."""
+        from ..llm.gemini_client import generate_content_with_fallback
+
+        kwargs: dict[str, Any] = {
+            "model": SYSTEM_MODELS["DEFAULT_TEXT"],
+            "contents": contents,
+            "config": types.GenerateContentConfig(system_instruction=sys_prompt, response_mime_type="application/json"),
+            "client_cls": genai.Client,
+            "context_label": context_label,
+        }
+        if candidate_keys is not None:
+            kwargs["candidate_keys"] = candidate_keys
+        response = await generate_content_with_fallback(**kwargs)
+        raw_text = response.text or ""
+        return raw_text, safe_json_loads(raw_text) if raw_text else {}
+
     async def draft_daily_market_report_physical(self, task_id: str, task_data: dict) -> str:
         """Physical execution of the daily market report blog drafting."""
         try:
@@ -185,53 +202,57 @@ class BlogGenerator(BaseRepository):
                 )
                 return f"Skipped duplicate daily market report (existing post: {existing_post_id})."
 
-            from ..llm.gemini_client import generate_content_with_fallback
+            from src.server.schemas.blog_quality_settings import BlogQualityConfig
+            from src.server.services.settings_service import load_settings_model
 
-            # Use BLOG_DRAFT prompt to enforce JSON
+            blog_config = load_settings_model(BlogQualityConfig, self.supabase_client)
             sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
-
             task_desc = task_data.get("description", "")
+            rag_context = await self._get_expert_style_context(task_desc[:300])
+            full_context = f"{task_desc}\n{rag_context}".strip()
 
-            response = await generate_content_with_fallback(
-                model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                contents=f"Generate the daily market report based on this instruction:\n\n{task_desc}",
-                config=types.GenerateContentConfig(
-                    system_instruction=sys_prompt, response_mime_type="application/json"
-                ),
-                client_cls=genai.Client,
-                context_label="BlogGenerator.draft_daily_market_report",
+            raw_text, result = await self._generate_json_with_prompt(
+                f"Generate the daily market report based on this instruction:\n\n{full_context}",
+                sys_prompt,
+                "BlogGenerator.draft_daily_market_report",
             )
-            if not response.text:
+            if not raw_text:
                 return "Failed to generate market report."
 
-            result = safe_json_loads(response.text)
-            issues = GuardrailService.find_b2b_quality_issues(
-                f"{result.get('title', '')}\n{result.get('content', '')}",
-                context_text=task_desc,
+            draft_title = str(result.get("title", task_data.get("title", "Daily Market Intelligence")))
+            draft_content = str(result.get("content", ""))
+            issues = GuardrailService.find_b2b_quality_issues(f"{draft_title}\n{draft_content}", context_text=full_context)
+            draft_score, score_reasons = GuardrailService.score_b2b_article(
+                draft_title, draft_content, context_text=full_context, config=blog_config
             )
-            if issues:
-                rewrite_resp = await generate_content_with_fallback(
-                    model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                    contents=(
-                        f"Instruction:\n{task_desc}\n\nPrevious JSON:\n{response.text}\n\n"
-                        f"[Quality Gate Feedback — Rewrite JSON once to fix]: {'; '.join(issues)}"
+            feedback = issues + (
+                [r for r in score_reasons if r not in issues] if draft_score < blog_config.blog_min_send_score else []
+            )
+            if feedback and blog_config.blog_max_rewrite_attempts > 0:
+                _, rewritten = await self._generate_json_with_prompt(
+                    (
+                        f"Instruction:\n{full_context}\n\nPrevious JSON:\n{raw_text}\n\n"
+                        f"[Quality Gate Feedback (Score {draft_score}/{blog_config.blog_min_send_score}) — "
+                        f"Rewrite JSON once to fix all gaps]: {'; '.join(feedback)}"
                     ),
-                    config=types.GenerateContentConfig(
-                        system_instruction=sys_prompt, response_mime_type="application/json"
-                    ),
-                    client_cls=genai.Client,
-                    context_label="BlogGenerator.draft_daily_market_report.rewrite",
+                    sys_prompt,
+                    "BlogGenerator.draft_daily_market_report.rewrite",
                 )
-                if rewrite_resp.text:
-                    rewritten = safe_json_loads(rewrite_resp.text)
-                    if rewritten:
-                        result = rewritten
+                if rewritten:
+                    result = rewritten
+
+            final_title = str(result.get("title", task_data.get("title", "Daily Market Intelligence")))
+            final_content = str(result.get("content", ""))
+            final_score, final_reasons = GuardrailService.score_b2b_article(
+                final_title, final_content, context_text=full_context, config=blog_config
+            )
+            passes_gate = final_score >= blog_config.blog_min_send_score
             new_post = {
-                "title": str(result.get("title", task_data.get("title", "Daily Market Intelligence"))),
-                "content": str(result.get("content", "")),
+                "title": final_title,
+                "content": final_content,
                 "excerpt": str(result.get("excerpt", "")),
-                "status": "review",
-                "ai_score": self.calculate_ai_score(str(result.get("content", ""))),
+                "status": "review" if passes_gate else "draft",
+                "ai_score": final_score,
             }
 
             ok, insert_res = self.execute_query(
@@ -243,13 +264,12 @@ class BlogGenerator(BaseRepository):
 
             inserted_rows = insert_res.get("data", []) if isinstance(insert_res, dict) else []
             post_id = str(inserted_rows[0].get("id") or "") if isinstance(inserted_rows, list) and inserted_rows else ""
-            if post_id:
+            if post_id and passes_gate:
                 try:
                     from ..system.telegram_bot_gateway import telegram_bot_gateway
 
                     raw_score = new_post.get("ai_score")
-                    raw_points = result.get("key_points")
-                    raw_refs = result.get("used_references")
+                    raw_points, raw_refs = result.get("key_points"), result.get("used_references")
                     await telegram_bot_gateway.send_blog_approval_card(
                         post_id=post_id,
                         title=str(new_post["title"]),
@@ -261,9 +281,12 @@ class BlogGenerator(BaseRepository):
                     )
                 except Exception as tg_err:
                     logger.warning(f"BlogGenerator: Failed to send Telegram blog approval card: {tg_err}")
-
+            elif not passes_gate:
+                logger.warning(
+                    "BlogGenerator: Draft %s scored %s (< %s); held as 'draft'. Reasons: %s",
+                    post_id, final_score, blog_config.blog_min_send_score, "; ".join(final_reasons),
+                )
             return "Successfully generated Daily Market Intelligence blog post."
-
         except Exception as e:
             logger.error(f"Error drafting daily market report physical: {e}", exc_info=True)
             return f"Failed to draft daily market report: {e}"
@@ -275,45 +298,28 @@ class BlogGenerator(BaseRepository):
             leads = leads_res.get("data", []) if success else []
             if not leads:
                 return "No leads found for enrichment."
-
-            from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
+            from ..llm.gemini_client import get_gemini_api_keys
 
             candidate_keys = await get_gemini_api_keys()
             sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
-
-            generated_count = 0
             new_posts = []
             for lead in leads:
-                response = await generate_content_with_fallback(
-                    model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                    contents=f"Generate a blog post. Target Company: {lead.get('company_name')}. Identified Need: {lead.get('identified_need')}. Job Title: {lead.get('job_title')}",
-                    config=types.GenerateContentConfig(
-                        system_instruction=sys_prompt, response_mime_type="application/json"
-                    ),
-                    candidate_keys=candidate_keys,
-                    client_cls=genai.Client,
-                    context_label="BlogGenerator.draft_from_leads",
-                )
-                if not response.text:
+                prompt = f"Generate a blog post. Target Company: {lead.get('company_name')}. Identified Need: {lead.get('identified_need')}. Job Title: {lead.get('job_title')}"
+                raw_text, result = await self._generate_json_with_prompt(prompt, sys_prompt, "BlogGenerator.draft_from_leads", candidate_keys)
+                if not raw_text:
                     continue
-
-                result = safe_json_loads(response.text)
-                new_post = {
+                content_str = str(result.get("content", ""))
+                new_posts.append({
                     "title": str(result.get("title", f"Draft for {lead.get('company_name')}")),
-                    "content": str(result.get("content", "")),
+                    "content": content_str,
                     "excerpt": str(result.get("excerpt", "")),
                     "status": "draft",
-                    "ai_score": self.calculate_ai_score(str(result.get("content", ""))),
+                    "ai_score": self.calculate_ai_score(content_str),
                     "lead_id": lead.get("id"),
-                }
-                new_posts.append(new_post)
-                generated_count += 1
-
+                })
             if new_posts:
                 self.execute_query(self.supabase_client.table("blog_posts").insert(new_posts), "Insert generated posts") # 合法
-
-            return f"Successfully generated {generated_count} blog drafts from {len(lead_ids)} leads."
-
+            return f"Successfully generated {len(new_posts)} blog drafts from {len(lead_ids)} leads."
         except Exception as e:
             logger.error(f"BlogGenerator: Physical draft from leads failed: {e}")
             raise e
@@ -361,9 +367,12 @@ class BlogGenerator(BaseRepository):
             logger.warning(f"BlogGenerator: Failed to retrieve constraints: {e}")
         return context_text
 
-    def calculate_ai_score(self, content: str) -> int:
-        if len(content) < 100:
-            return 30
-        if "Archon" in content:
-            return 85
-        return 75
+    def calculate_ai_score(self, content: str, *, title: str = "", context_text: str = "") -> int:
+        from src.server.schemas.blog_quality_settings import BlogQualityConfig
+        from src.server.services.settings_service import load_settings_model
+
+        config = load_settings_model(BlogQualityConfig, self.supabase_client)
+        score, _ = GuardrailService.score_b2b_article(
+            title, content, context_text=context_text, config=config
+        )
+        return score
