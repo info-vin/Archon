@@ -561,6 +561,66 @@ def duplication_and_complexity_audit(
     return dup_pct, high_cc
 
 
+GIT_LOOKBACK_DAYS = 14
+GIT_FIX_RATIO_WARN = 0.25
+GIT_FIX_RATIO_TARGET = 0.20
+GIT_HOTSPOT_LINES_THRESHOLD = 360
+
+
+def git_behavioral_health_audit() -> None:
+    """Step 13: Audit 14-day git fix ratio (Change Bursts) and cross-reference hotspots with near-monolith files."""
+    print_header("Step 13: Git Behavioral Health (14-Day Fix Ratio & Change Bursts)")
+    if not os.path.isdir(".git"):
+        print("ℹ️  No .git directory found; skipping git behavioral audit.")
+        return
+
+    res = subprocess.run(
+        ["git", "log", f"--since={GIT_LOOKBACK_DAYS} days ago", "--format=%H|%s", "--name-only"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        print("ℹ️  Git history unavailable for behavioral audit.")
+        return
+
+    from collections import Counter
+
+    total_commits = 0
+    fix_commits = 0
+    file_hits: Counter[str] = Counter()
+    for line in res.stdout.splitlines():
+        if "|" in line and len(line.split("|", 1)[0]) == 40:
+            total_commits += 1
+            subj = line.split("|", 1)[1].strip().lower()
+            if subj.startswith("fix:") or subj.startswith("fix("):
+                fix_commits += 1
+        elif line.strip() and (line.startswith("python/src/") or line.startswith("enduser-ui-fe/src/")):
+            file_hits[line.strip()] += 1
+
+    if total_commits == 0:
+        print("ℹ️  No commits in the lookback window.")
+        return
+
+    fix_ratio = fix_commits / total_commits
+    icon = "✅" if fix_ratio <= GIT_FIX_RATIO_TARGET else ("⚠️ " if fix_ratio <= GIT_FIX_RATIO_WARN else "❌")
+    print(
+        f"{icon} {GIT_LOOKBACK_DAYS}-day fix ratio: {fix_commits}/{total_commits} = {fix_ratio * 100:.1f}% "
+        f"(target <= {GIT_FIX_RATIO_TARGET * 100:.0f}%, warn > {GIT_FIX_RATIO_WARN * 100:.0f}%)"
+    )
+    print(f"📌 Top 5 {GIT_LOOKBACK_DAYS}-day source hotspots:")
+    for path, hits in file_hits.most_common(5):
+        line_note = ""
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                loc = sum(1 for _ in f)
+            if loc > GIT_HOTSPOT_LINES_THRESHOLD:
+                line_note = f" ⚠️ ({loc}L > {GIT_HOTSPOT_LINES_THRESHOLD}L)"
+            else:
+                line_note = f" ({loc}L)"
+        print(f"   - {hits:2d} commits | {path}{line_note}")
+
+
 def main() -> None:
     import argparse
 
@@ -585,6 +645,7 @@ def main() -> None:
     repository_bypass_audit()
     agent_rules_audit()
     duplication_and_complexity_audit()
+    git_behavioral_health_audit()
     print_header("Audit Complete")
 
 

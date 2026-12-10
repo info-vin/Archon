@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-12-09，已完成 Phase 5.38（Choice B 三卡分工：內部 BMC 審批圖卡、對外雜誌產業快報、對外高對比 Swiss SCQA One-Pager、商業雷達 Token 數量與成本 ROI、深度背調時程、`promo_video_enabled=False` SSOT 凍結），並修復 `test_audio_semantic_loop.py` 401/GOOGLE_API_KEY 跳過邏輯，全量門禁與審查通過。
-*   **今日目標 (Today's Goal)**: 重啟 `archon-server` 使 Phase 5.38 Telegram 流程上線，並續追 `Phase_5.13` 外部平台金鑰輪換。
+*   **當前狀態 (Current Context)**: 2026-12-10，已完成 Phase 5.39（拆解 `telegram_lead_handlers.py` 至 341L 並脫離高 CC 榜單、`Phase_5.13` 401 金鑰末 4 碼實證對帳、`scripts/phase_audit.py` 新增 14 天 Step 13 Git 行為健康門禁），並完成 90 天／30 天時序回測驗證。
+*   **今日目標 (Today's Goal)**: 重啟 `archon-server` 使 Phase 5.38/5.39 上線，並持續依 14 天 Change Bursts 與 Co-change 規則守護排程與 Telegram 閉環品質。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -114,6 +114,11 @@
 ---
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
+
+### 2026-12-10：Phase 5.39 Git 行為鑑識回測、熱點拆解、金鑰對帳與 14 天門禁
+1.  **熱點拆解（`telegram_lead_handlers.py` 381L → 341L）**：將 `handle_lead_callback_query` 拆出 `_handle_pitch_generation_action`、`_handle_mark_contacted_action`、`_handle_skip_archive_action` 三個模組內 helper，脫離 `>360` 預警線與高 CC 榜單，重複密度降至 `3.45%`。
+2.  **`Phase_5.13` 401 金鑰實證對帳**：實測 `.env` `GEMINI_API_KEY`（`...j0A5`, len=54）回傳 401 而雲端 DB（`...Uj0A`, len=53）有效，已由使用者同步更換。
+3.  **14 天 Git 行為健康門禁（Step 13）**：透過 `[T-90..T-30] → [T-30..T0]` 時序回測證偽 90 天長視窗對新模組的盲區後，於 `scripts/phase_audit.py` 新增 14 天 `fix` 率與 Change Bursts 熱點稽核。
 
 ### 2026-12-09：Phase 5.38 Choice B 簡報三卡架構、SCQA One-Pager 與 ROI 雷達
 1.  **Choice B 三卡分工與高對比重構（SSOT / DRY）**：

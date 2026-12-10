@@ -22,6 +22,8 @@ from src.server.utils import get_supabase_client
 
 from .telegram_formatting import reply_callback_and_message
 
+PostApiFn = Callable[[str, dict[str, Any], NotificationConfig], Awaitable[dict[str, Any]]]
+
 logger = get_logger(__name__)
 
 
@@ -202,14 +204,122 @@ async def _handle_deep_research_action(
     return {"status": "processed", "action": TelegramLeadAction.DEEP_RESEARCH.value, "lead_id": lead_id, "task_id": task_id}
 
 
+async def _handle_pitch_generation_action(
+    sb: Any, lead: dict[str, Any], action: TelegramLeadAction, lead_id: str,
+    chat_id: str | int, callback_id: str, config: NotificationConfig, post_api_fn: PostApiFn,
+) -> dict[str, Any]:
+    """Generate David/Alice pitch, persist pitch_content, and deliver Swiss PNG + fallback text."""
+    company = str(lead.get("company_name") or "目標公司")
+    job_title = str(lead.get("job_title") or "職缺")
+    if not lead.get("company_website") or not lead.get("industry"):
+        from src.server.services.enrichment_service import EnrichmentService
+
+        if await EnrichmentService.enrich_lead(lead_id):
+            fetched_lead = await asyncio.to_thread(_fetch_lead_by_id, sb, lead_id)
+            if fetched_lead:
+                lead = fetched_lead
+
+    if action == TelegramLeadAction.ALICE_PITCH:
+        from src.server.services.settings_service import load_settings_model
+
+        crawler_cfg = await asyncio.to_thread(load_settings_model, CrawlerJobConfig, sb)
+        if not is_official_company_website(lead.get("company_website"), crawler_cfg):
+            resolved_site = await resolve_official_website(company, lead.get("company_website"), crawler_cfg)
+            if resolved_site:
+                await asyncio.to_thread(_update_lead_fields, sb, lead_id, {"company_website": resolved_site}, "Resolve official website")
+                lead["company_website"] = resolved_site
+    track = LeadTrackEnum.DAVID.value if action == TelegramLeadAction.DAVID_PITCH else LeadTrackEnum.ALICE.value
+    context = {
+        k: lead.get(k)
+        for k in ("location", "salary", "contact_name", "industry", "company_employees", "company_website", "identified_need")
+    }
+    pitch_res = await SalesPitchGenerator(sb).generate_pitch(company=company, job_title=job_title, track=track, context=context)
+    content = str(pitch_res.get("content") or "").strip()
+    if not content or pitch_res.get("error_code"):
+        err_msg = str(pitch_res.get("message") or "草稿生成失敗")
+        if callback_id:
+            await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": "❌ 生成失敗"}, config)
+        await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": f"❌ {company} 草稿生成失敗：{err_msg[:300]}"}, config)
+        return {"status": "error", "action": action.value, "lead_id": lead_id, "error": err_msg}
+
+    await asyncio.to_thread(_update_lead_fields, sb, lead_id, {"pitch_content": content}, "Save lead pitch_content")
+    xray_url = str(pitch_res.get("linkedin_xray_url") or build_linkedin_xray_url(company))
+    header = "📝 David As-To-Be" if track == LeadTrackEnum.DAVID.value else "💼 Alice 顧問結論"
+    contact_val = str(lead.get("contact_name") or "").strip().upper()
+    generic_labels = {lbl.strip().upper() for lbl in _load_crawler_config(sb).generic_contact_labels.split(",") if lbl.strip()}
+    dm_warn = "⚠️ 尚未鎖定決策者，建議先點「🔍 找決策者」確認對象後再寄出\n\n" if (not contact_val or contact_val in generic_labels) else ""
+    reply_text = f"{header}｜{company}\n\n{dm_warn}{content[:config.telegram_reply_max_chars]}"
+    reply_markup = {"inline_keyboard": [[{"text": "🔍 找決策者", "url": xray_url}], _build_status_buttons(lead_id)]}
+    if callback_id:
+        await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"已生成 {header}"}, config)
+
+    photo_sent = False
+    try:
+        from .telegram_service import telegram_service
+
+        png_bytes, _ = await _render_lead_swiss_assets(sb, lead, company, job_title, content, config, track=track)
+        photo_sent = await telegram_service.send_photo(
+            png_bytes, caption=reply_text, filename=f"alice_swiss_{lead_id[:8]}.png", parse_mode="", reply_markup=reply_markup
+        )
+        if photo_sent and len(reply_text) > 1024:
+            await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply_text, "disable_web_page_preview": True}, config)
+    except Exception as e:
+        logger.debug(f"TelegramLeadHandlers: Swiss PNG preview fallback to text: {e}")
+
+    if not photo_sent:
+        await post_api_fn(
+            "sendMessage", {"chat_id": str(chat_id), "text": reply_text, "disable_web_page_preview": True, "reply_markup": reply_markup}, config
+        )
+    return {"status": "processed", "action": action.value, "lead_id": lead_id, "track": track}
+
+
+async def _handle_mark_contacted_action(
+    sb: Any, lead: dict[str, Any], lead_id: str, chat_id: str | int,
+    callback_id: str, config: NotificationConfig, post_api_fn: PostApiFn,
+) -> dict[str, Any]:
+    """Transition lead to contacted with SSOT follow-up date and send Swiss PDF briefing."""
+    company, job_title = str(lead.get("company_name") or "目標公司"), str(lead.get("job_title") or "職缺")
+    followup_days = await asyncio.to_thread(_get_followup_days, sb)
+    now = datetime.now(UTC)
+    next_followup = now + timedelta(days=followup_days)
+    await asyncio.to_thread(
+        _update_lead_fields, sb, lead_id,
+        {"status": LeadStatusEnum.CONTACTED.value, "last_contacted_at": now.isoformat(), "next_followup_date": next_followup.isoformat()},
+        "Mark lead contacted from Telegram",
+    )
+    reply = f"✅ 已標記聯絡：{company}（{job_title}）\n將於 {followup_days} 天後（{next_followup.strftime('%Y-%m-%d')}）提醒跟進。"
+    if callback_id:
+        await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"✅ 已更新為 {LeadStatusEnum.CONTACTED.value}"}, config)
+    await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply}, config)
+    try:
+        from .telegram_service import telegram_service
+
+        _, pdf_bytes = await _render_lead_swiss_assets(sb, lead, company, job_title, str(lead.get("pitch_content") or ""), config)
+        await telegram_service.send_document(
+            pdf_bytes, caption=f"📄 瑞士極簡顧問簡報 PDF｜{company}", filename=f"alice_briefing_{lead_id[:8]}.pdf", parse_mode=""
+        )
+    except Exception as e:
+        logger.debug(f"TelegramLeadHandlers: Post-contact PDF skipped: {e}")
+    return {"status": "processed", "action": TelegramLeadAction.MARK_CONTACTED.value, "lead_id": lead_id, "followup_days": followup_days}
+
+
+async def _handle_skip_archive_action(
+    sb: Any, lead: dict[str, Any], lead_id: str, chat_id: str | int,
+    callback_id: str, config: NotificationConfig, post_api_fn: PostApiFn,
+) -> dict[str, Any]:
+    """Archive a skipped lead from Telegram callback."""
+    company, job_title = str(lead.get("company_name") or "目標公司"), str(lead.get("job_title") or "職缺")
+    await asyncio.to_thread(
+        _update_lead_fields, sb, lead_id,
+        {"status": LeadStatusEnum.ARCHIVED.value, "auto_archived_reason": "telegram_skipped"}, "Archive lead skipped from Telegram",
+    )
+    await reply_callback_and_message(post_api_fn, config, chat_id, callback_id, "🗑️ 已封存", f"🗑️ 已封存略過：{company}（{job_title}）")
+    return {"status": "processed", "action": TelegramLeadAction.SKIP_ARCHIVE.value, "lead_id": lead_id}
+
+
 async def handle_lead_callback_query(
-    action_raw: str,
-    lead_id: str,
-    chat_id: str | int,
-    callback_id: str,
-    config: NotificationConfig,
-    post_api_fn: Callable[[str, dict[str, Any], NotificationConfig], Awaitable[dict[str, Any]]],
-    supabase_client: Any = None,
+    action_raw: str, lead_id: str, chat_id: str | int, callback_id: str,
+    config: NotificationConfig, post_api_fn: PostApiFn, supabase_client: Any = None,
 ) -> dict[str, Any]:
     """Execute lead pitch generation, contacted state transition, or archive skip."""
     action = TelegramLeadAction(action_raw)
@@ -221,161 +331,13 @@ async def handle_lead_callback_query(
             await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": msg}, config)
         return {"status": "not_found", "lead_id": lead_id}
 
-    company = str(lead.get("company_name") or "目標公司")
-    job_title = str(lead.get("job_title") or "職缺")
-
     if action == TelegramLeadAction.DEEP_RESEARCH:
         return await _handle_deep_research_action(
-            lead=lead,
-            lead_id=lead_id,
-            company=company,
-            job_title=job_title,
-            chat_id=chat_id,
-            callback_id=callback_id,
-            config=config,
-            post_api_fn=post_api_fn,
+            lead=lead, lead_id=lead_id, company=str(lead.get("company_name") or "目標公司"),
+            job_title=str(lead.get("job_title") or "職缺"), chat_id=chat_id, callback_id=callback_id, config=config, post_api_fn=post_api_fn,
         )
-
     if action in (TelegramLeadAction.DAVID_PITCH, TelegramLeadAction.ALICE_PITCH):
-        if not lead.get("company_website") or not lead.get("industry"):
-            from src.server.services.enrichment_service import EnrichmentService
-
-            if await EnrichmentService.enrich_lead(lead_id):
-                lead = await asyncio.to_thread(_fetch_lead_by_id, sb, lead_id) or lead
-
-        if action == TelegramLeadAction.ALICE_PITCH:
-            from src.server.services.settings_service import load_settings_model
-
-            crawler_cfg = await asyncio.to_thread(load_settings_model, CrawlerJobConfig, sb)
-            if not is_official_company_website(lead.get("company_website"), crawler_cfg):
-                resolved_site = await resolve_official_website(company, lead.get("company_website"), crawler_cfg)
-                if resolved_site:
-                    await asyncio.to_thread(
-                        _update_lead_fields, sb, lead_id, {"company_website": resolved_site}, "Resolve official website"
-                    )
-                    lead["company_website"] = resolved_site
-        track = LeadTrackEnum.DAVID.value if action == TelegramLeadAction.DAVID_PITCH else LeadTrackEnum.ALICE.value
-        context = {
-            "location": lead.get("location"),
-            "salary": lead.get("salary"),
-            "contact_name": lead.get("contact_name"),
-            "industry": lead.get("industry"),
-            "company_employees": lead.get("company_employees"),
-            "company_website": lead.get("company_website"),
-            "identified_need": lead.get("identified_need"),
-        }
-        pitch_res = await SalesPitchGenerator(sb).generate_pitch(
-            company=company,
-            job_title=job_title,
-            track=track,
-            context=context,
-        )
-        content = str(pitch_res.get("content") or "").strip()
-        if not content or pitch_res.get("error_code"):
-            err_msg = str(pitch_res.get("message") or "草稿生成失敗")
-            if callback_id:
-                await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": "❌ 生成失敗"}, config)
-            await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": f"❌ {company} 草稿生成失敗：{err_msg[:300]}"}, config)
-            return {"status": "error", "action": action.value, "lead_id": lead_id, "error": err_msg}
-
-        await asyncio.to_thread(_update_lead_fields, sb, lead_id, {"pitch_content": content}, "Save lead pitch_content")
-        xray_url = str(pitch_res.get("linkedin_xray_url") or build_linkedin_xray_url(company))
-        header = "📝 David As-To-Be" if track == LeadTrackEnum.DAVID.value else "💼 Alice 顧問結論"
-        contact_val = str(lead.get("contact_name") or "").strip().upper()
-        generic_labels = {
-            lbl.strip().upper() for lbl in _load_crawler_config(sb).generic_contact_labels.split(",") if lbl.strip()
-        }
-        dm_warn = (
-            "⚠️ 尚未鎖定決策者，建議先點「🔍 找決策者」確認對象後再寄出\n\n"
-            if (not contact_val or contact_val in generic_labels)
-            else ""
-        )
-        reply_text = f"{header}｜{company}\n\n{dm_warn}{content[:config.telegram_reply_max_chars]}"
-        reply_markup = {
-            "inline_keyboard": [
-                [{"text": "🔍 找決策者", "url": xray_url}],
-                _build_status_buttons(lead_id),
-            ]
-        }
-        if callback_id:
-            await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"已生成 {header}"}, config)
-
-        photo_sent = False
-        try:
-            from .telegram_service import telegram_service
-
-            png_bytes, _ = await _render_lead_swiss_assets(sb, lead, company, job_title, content, config, track=track)
-            photo_sent = await telegram_service.send_photo(
-                png_bytes,
-                caption=reply_text,
-                filename=f"alice_swiss_{lead_id[:8]}.png",
-                parse_mode="",
-                reply_markup=reply_markup,
-            )
-            if photo_sent and len(reply_text) > 1024:
-                await post_api_fn(
-                    "sendMessage",
-                    {"chat_id": str(chat_id), "text": reply_text, "disable_web_page_preview": True},
-                    config,
-                )
-        except Exception as e:
-            logger.debug(f"TelegramLeadHandlers: Swiss PNG preview fallback to text: {e}")
-
-        if not photo_sent:
-            await post_api_fn(
-                "sendMessage",
-                {
-                    "chat_id": str(chat_id),
-                    "text": reply_text,
-                    "disable_web_page_preview": True,
-                    "reply_markup": reply_markup,
-                },
-                config,
-            )
-        return {"status": "processed", "action": action.value, "lead_id": lead_id, "track": track}
-
+        return await _handle_pitch_generation_action(sb, lead, action, lead_id, chat_id, callback_id, config, post_api_fn)
     if action == TelegramLeadAction.MARK_CONTACTED:
-        followup_days = await asyncio.to_thread(_get_followup_days, sb)
-        now = datetime.now(UTC)
-        next_followup = now + timedelta(days=followup_days)
-        await asyncio.to_thread(
-            _update_lead_fields,
-            sb,
-            lead_id,
-            {
-                "status": LeadStatusEnum.CONTACTED.value,
-                "last_contacted_at": now.isoformat(),
-                "next_followup_date": next_followup.isoformat(),
-            },
-            "Mark lead contacted from Telegram",
-        )
-        reply = f"✅ 已標記聯絡：{company}（{job_title}）\n將於 {followup_days} 天後（{next_followup.strftime('%Y-%m-%d')}）提醒跟進。"
-        if callback_id:
-            await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"✅ 已更新為 {LeadStatusEnum.CONTACTED.value}"}, config)
-        await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply}, config)
-        try:
-            from .telegram_service import telegram_service
-
-            _, pdf_bytes = await _render_lead_swiss_assets(
-                sb, lead, company, job_title, str(lead.get("pitch_content") or ""), config
-            )
-            await telegram_service.send_document(
-                pdf_bytes,
-                caption=f"📄 瑞士極簡顧問簡報 PDF｜{company}",
-                filename=f"alice_briefing_{lead_id[:8]}.pdf",
-                parse_mode="",
-            )
-        except Exception as e:
-            logger.debug(f"TelegramLeadHandlers: Post-contact PDF skipped: {e}")
-        return {"status": "processed", "action": action.value, "lead_id": lead_id, "followup_days": followup_days}
-
-    await asyncio.to_thread(
-        _update_lead_fields,
-        sb,
-        lead_id,
-        {"status": LeadStatusEnum.ARCHIVED.value, "auto_archived_reason": "telegram_skipped"},
-        "Archive lead skipped from Telegram",
-    )
-    reply = f"🗑️ 已封存略過：{company}（{job_title}）"
-    await reply_callback_and_message(post_api_fn, config, chat_id, callback_id, "🗑️ 已封存", reply)
-    return {"status": "processed", "action": action.value, "lead_id": lead_id}
+        return await _handle_mark_contacted_action(sb, lead, lead_id, chat_id, callback_id, config, post_api_fn)
+    return await _handle_skip_archive_action(sb, lead, lead_id, chat_id, callback_id, config, post_api_fn)
