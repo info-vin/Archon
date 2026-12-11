@@ -1,5 +1,6 @@
 """SSOT Scheduler & Clockwork job configuration extracted from settings.py."""
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
@@ -11,33 +12,24 @@ class SchedulerConfig(BaseModel):
     hf_sleep_start: str = Field(default="17:18", alias="HF_SLEEP_START")
     hf_sleep_end: str = Field(default="07:20", alias="HF_SLEEP_END")
 
+    def _dynamic_schedule_time(self, *, minutes: int = 0, hours: int = 0) -> datetime:
+        return datetime.strptime(self.hf_sleep_start, "%H:%M") - timedelta(minutes=minutes, hours=hours)
+
     @property
     def dynamic_token_analysis_hour(self) -> int:
-        from datetime import datetime, timedelta
-
-        t = datetime.strptime(self.hf_sleep_start, "%H:%M") - timedelta(minutes=30)
-        return t.hour
+        return self._dynamic_schedule_time(minutes=30).hour
 
     @property
     def dynamic_token_analysis_minute(self) -> int:
-        from datetime import datetime, timedelta
-
-        t = datetime.strptime(self.hf_sleep_start, "%H:%M") - timedelta(minutes=30)
-        return t.minute
+        return self._dynamic_schedule_time(minutes=30).minute
 
     @property
     def dynamic_daily_summary_hour(self) -> int:
-        from datetime import datetime, timedelta
-
-        t = datetime.strptime(self.hf_sleep_start, "%H:%M") - timedelta(hours=1)
-        return t.hour
+        return self._dynamic_schedule_time(hours=1).hour
 
     @property
     def dynamic_daily_summary_minute(self) -> int:
-        from datetime import datetime, timedelta
-
-        t = datetime.strptime(self.hf_sleep_start, "%H:%M") - timedelta(hours=1)
-        return t.minute
+        return self._dynamic_schedule_time(hours=1).minute
 
     scheduler_misfire_grace_time: int = Field(default=600, alias="SCHEDULER_MISFIRE_GRACE_TIME")
     enable_engineering_audit_jobs: bool = Field(default=False, alias="ENABLE_ENGINEERING_AUDIT_JOBS")
@@ -92,7 +84,6 @@ class SchedulerConfig(BaseModel):
                 ("MONTHLY_JULES_COMPACTION_DAY", "MONTHLY_AGENT_RULES_COMPACTION_DAY"),
                 ("MONTHLY_JULES_COMPACTION_HOUR", "MONTHLY_AGENT_RULES_COMPACTION_HOUR"),
                 ("MONTHLY_JULES_COMPACTION_MINUTE", "MONTHLY_AGENT_RULES_COMPACTION_MINUTE"),
-                ("JULES_MAX_ENTRIES_FILE", "AGENT_RULES_MAX_ENTRIES_PER_FILE"),
                 ("JULES_MAX_ENTRIES_PER_FILE", "AGENT_RULES_MAX_ENTRIES_PER_FILE"),
             ):
                 if old_key in data and new_key not in data:

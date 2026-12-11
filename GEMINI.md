@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-12-10，已完成 Phase 5.39（拆解 `telegram_lead_handlers.py` 至 341L 並脫離高 CC 榜單、`Phase_5.13` 401 金鑰末 4 碼實證對帳、`scripts/phase_audit.py` 新增 14 天 Step 13 Git 行為健康門禁），並完成 90 天／30 天時序回測驗證。
-*   **今日目標 (Today's Goal)**: 重啟 `archon-server` 使 Phase 5.38/5.39 上線，並持續依 14 天 Change Bursts 與 Co-change 規則守護排程與 Telegram 閉環品質。
+*   **當前狀態 (Current Context)**: 2026-12-11，已完成 `tia_tests.py` AST TIA 與測試弱化門禁（SSOT 常數化、`Makefile` `test-be-tia --strict`、`phase_audit.py` 乾淨工作區回退檢查 `HEAD~1..HEAD`）、抽離 `SchedulerConfig` 至 `scheduler_settings.py`（`settings.py` 降至 274L），並完成週期報告門禁與常駐品質驗證（`ruff`、`mypy` 316 檔、`phase_audit.py --offline` 重複密度 3.46%、14 天 fix ratio 18.9%）。
+*   **今日目標 (Today's Goal)**: 確認工作區變更並提交推送至 `origin/dev/twins`，持續維持週期報告與排程門禁穩定運作。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -114,6 +114,14 @@
 ---
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
+
+### 2026-12-11：AST TIA 門禁、`SchedulerConfig` 抽離與 SSOT/DRY 收斂
+1.  **TIA 與測試弱化門禁（`scripts/tia_tests.py` / `scripts/phase_audit.py` / `Makefile`）**：
+    *   抽離 SSOT 常數 `DEFAULT_MAX_HOPS`（`TIA_MAX_HOPS=2`）與 `MAX_NET_ASSERTION_DROP`（`TIA_MAX_ASSERTION_DROP=2`）。
+    *   `check_test_weakening` 支援 `fallback_prev_if_clean=True`（乾淨工作區自動比對 `HEAD~1..HEAD`）；`Makefile` `test-be-tia` 啟用 `--strict`。
+2.  **Schema 拆檔與 DRY 收斂（`python/src/server/schemas/scheduler_settings.py`）**：
+    *   自 `settings.py` 抽離 `SchedulerConfig`（`settings.py` 降至 `274L`），並新增 `_dynamic_schedule_time` helper 消除 4 處重複 `strptime - timedelta` 與 1 筆冗餘別名。
+3.  **品質門禁實測**：`ruff check` 通過、`mypy src/` 316 檔 0 錯誤、`phase_audit.py --offline` exit 0（重複密度 `3.46%`、14 天 `fix ratio` `18.9%`）、`pytest` 21 passed。
 
 ### 2026-12-10：Phase 5.39 Git 行為鑑識回測、熱點拆解、金鑰對帳與 14 天門禁
 1.  **熱點拆解（`telegram_lead_handlers.py` 381L → 341L）**：將 `handle_lead_callback_query` 拆出 `_handle_pitch_generation_action`、`_handle_mark_contacted_action`、`_handle_skip_archive_action` 三個模組內 helper，脫離 `>360` 預警線與高 CC 榜單，重複密度降至 `3.45%`。

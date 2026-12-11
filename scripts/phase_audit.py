@@ -59,7 +59,8 @@ def monolith_check():
     warning_files = []
     
     for base_dir in target_dirs:
-        if not os.path.exists(base_dir): continue
+        if not os.path.exists(base_dir):
+            continue
         for root, _, files in os.walk(base_dir):
             for file in files:
                 if file.endswith((".py", ".ts", ".tsx")) and not any(x in root for x in ["tests", "__tests__", "node_modules"]):
@@ -71,7 +72,8 @@ def monolith_check():
                             large_files.append((file_path, lines))
                         elif lines > 360:
                             warning_files.append((file_path, lines))
-                    except: pass
+                    except Exception:
+                        pass
                         
     def print_separated(files_list, label_icon, label_text):
         if not files_list:
@@ -167,7 +169,7 @@ def docker_deploy_sync_audit():
             print(f"   - {issue}")
         sys.exit(1)
     else:
-        print(f"✅ Dockerfile.server and deploy_to_hf.sh are 100% in sync.")
+        print("✅ Dockerfile.server and deploy_to_hf.sh are 100% in sync.")
 
 def architecture_health_audit():
     print_header("Step 6: Backend Type Health (mypy --disallow-untyped-defs errors)")
@@ -246,16 +248,20 @@ def ssot_hardcoding_audit():
     task_routing_pattern = re.compile(r"([\"'][^\"']+[\"']\s+(?:==|in)\s+task_(?:type|title))|(task_(?:type|title)\s+(?:==|in)\s+[\"'][^\"']+[\"'])")
     
     for base_dir in target_dirs:
-        if not os.path.exists(base_dir): continue
+        if not os.path.exists(base_dir):
+            continue
         for root, _, files in os.walk(base_dir):
             for file in files:
                 if file.endswith(".py") and not any(x in root for x in ["tests", "__tests__"]):
                     file_path = os.path.join(root, file)
                     with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
                         for line_num, line in enumerate(f, 1):
-                            if line.strip().startswith("#"): continue
-                            if line.strip().startswith("__all__"): continue
-                            if "# 合法" in line: continue
+                            if line.strip().startswith("#"):
+                                continue
+                            if line.strip().startswith("__all__"):
+                                continue
+                            if "# 合法" in line:
+                                continue
                             
                             sleep_match = sleep_pattern.search(line)
                             if sleep_match:
@@ -297,7 +303,8 @@ def os_getenv_audit():
     pattern = re.compile(r"os\.getenv\(|os\.environ")
     
     for target_dir in target_dirs:
-        if not os.path.exists(target_dir): continue
+        if not os.path.exists(target_dir):
+            continue
         for root, _, files in os.walk(target_dir):
             for file in files:
                 if file.endswith(".py") and not any(x in root for x in ["tests", "__tests__"]):
@@ -309,8 +316,10 @@ def os_getenv_audit():
                     
                 with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
                     for line_num, line in enumerate(f, 1):
-                        if line.strip().startswith("#"): continue
-                        if "# 合法" in line: continue
+                        if line.strip().startswith("#"):
+                            continue
+                        if "# 合法" in line:
+                            continue
                         if pattern.search(line):
                             issues.append((file_path, line_num, line.strip()))
                             
@@ -332,7 +341,8 @@ def repository_bypass_audit():
     issues = []
     pattern = re.compile(r"\.execute\(\)")
     
-    if not os.path.exists(target_dir): return
+    if not os.path.exists(target_dir):
+        return
     for root, _, files in os.walk(target_dir):
         for file in files:
             if file.endswith(".py") and not any(x in root for x in ["tests", "__tests__"]):
@@ -344,8 +354,10 @@ def repository_bypass_audit():
                     
                 with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
                     for line_num, line in enumerate(f, 1):
-                        if line.strip().startswith("#"): continue
-                        if "# 合法" in line: continue
+                        if line.strip().startswith("#"):
+                            continue
+                        if "# 合法" in line:
+                            continue
                         if pattern.search(line):
                             issues.append((file_path, line_num, line.strip()))
                             
@@ -623,7 +635,7 @@ def git_behavioral_health_audit() -> None:
     try:
         from tia_tests import check_test_weakening
 
-        weakened = check_test_weakening("HEAD")
+        weakened = check_test_weakening("HEAD", fallback_prev_if_clean=True)
         if weakened:
             print(f"⚠️  Test-Weakening Signals ({len(weakened)}): {'; '.join(weakened)}")
         else:

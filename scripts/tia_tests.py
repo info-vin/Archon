@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import os
 import subprocess
 import sys
 from collections import defaultdict, deque
@@ -13,6 +14,9 @@ ROOT = Path(__file__).resolve().parent.parent
 PYTHON_DIR = ROOT / "python"
 SRC_DIR = PYTHON_DIR / "src"
 TESTS_DIR = PYTHON_DIR / "tests"
+
+DEFAULT_MAX_HOPS = int(os.environ.get("TIA_MAX_HOPS", "2"))
+MAX_NET_ASSERTION_DROP = int(os.environ.get("TIA_MAX_ASSERTION_DROP", "2"))
 
 
 def _path_to_module(path: Path) -> str:
@@ -69,7 +73,7 @@ def build_reverse_graph() -> tuple[dict[str, set[str]], dict[str, Path]]:
     return rev_graph, test_modules
 
 
-def find_affected_tests(changed_paths: list[str], max_hops: int = 2) -> list[str]:
+def find_affected_tests(changed_paths: list[str], max_hops: int = DEFAULT_MAX_HOPS) -> list[str]:
     """Return sorted relative test paths (under python/) impacted by changed_paths."""
     rev_graph, test_modules = build_reverse_graph()
     direct_tests: set[str] = set()
@@ -100,7 +104,7 @@ def find_affected_tests(changed_paths: list[str], max_hops: int = 2) -> list[str
     return sorted(impacted_tests)
 
 
-def check_test_weakening(base_ref: str = "HEAD") -> list[str]:
+def check_test_weakening(base_ref: str = "HEAD", fallback_prev_if_clean: bool = False) -> list[str]:
     """Detect newly added @pytest.mark.skip markers or net-deleted assertions in git diff."""
     res = subprocess.run(
         ["git", "diff", base_ref, "--", "python/tests/"],
@@ -109,6 +113,14 @@ def check_test_weakening(base_ref: str = "HEAD") -> list[str]:
         text=True,
         check=False,
     )
+    if not res.stdout.strip() and fallback_prev_if_clean and base_ref == "HEAD":
+        res = subprocess.run(
+            ["git", "diff", "HEAD~1", "HEAD", "--", "python/tests/"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     warnings: list[str] = []
     added_asserts = 0
     removed_asserts = 0
@@ -125,7 +137,7 @@ def check_test_weakening(base_ref: str = "HEAD") -> list[str]:
             body = line[1:].strip()
             if body.startswith("assert ") or ".assert_" in body:
                 removed_asserts += 1
-    if removed_asserts > added_asserts + 2:
+    if removed_asserts > added_asserts + MAX_NET_ASSERTION_DROP:
         warnings.append(f"net assertion drop: -{removed_asserts} vs +{added_asserts}")
     return warnings
 
@@ -154,7 +166,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="AST-based Test Impact Analysis (TIA) for python/src & python/tests.")
     parser.add_argument("files", nargs="*", help="Changed file paths (relative to repo root). Defaults to git diff.")
     parser.add_argument("--base", default="HEAD", help="Git ref to diff against when no files are passed.")
-    parser.add_argument("--hops", type=int, default=2, help="Max reverse-import hops through src/ (default: 2).")
+    parser.add_argument(
+        "--hops",
+        type=int,
+        default=DEFAULT_MAX_HOPS,
+        help=f"Max reverse-import hops through src/ (default: {DEFAULT_MAX_HOPS}).",
+    )
     parser.add_argument("--run", action="store_true", help="Execute pytest on the discovered affected tests.")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero if test-weakening signals are detected.")
     args = parser.parse_args()

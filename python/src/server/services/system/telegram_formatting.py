@@ -188,3 +188,37 @@ async def reply_callback_and_message(
     if reply_markup:
         payload["reply_markup"] = reply_markup
     await post_api_fn("sendMessage", payload, config)
+
+
+async def post_with_parse_fallback(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    parse_mode: str,
+    json_body: dict[str, Any] | None = None,
+    form_data: dict[str, Any] | None = None,
+    files: dict[str, Any] | None = None,
+) -> tuple[httpx.Response, bool, str]:
+    """POST payload and strip parse_mode once on HTTP 400 parse errors."""
+    async def _send() -> httpx.Response:
+        if json_body is not None:
+            return await client.post(url, json=json_body)
+        return await client.post(url, data=form_data, files=files)
+
+    try:
+        resp = await _send()
+        if resp.status_code == 400 and parse_mode:
+            raise httpx.HTTPStatusError("400", request=resp.request, response=resp)
+        resp.raise_for_status()
+        return resp, False, ""
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 400 or not parse_mode:
+            raise
+        err_txt = exc.response.text
+        if json_body is not None:
+            json_body.pop("parse_mode", None)
+        elif form_data is not None:
+            form_data.pop("parse_mode", None)
+        resp = await _send()
+        resp.raise_for_status()
+        return resp, True, err_txt

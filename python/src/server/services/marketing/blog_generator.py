@@ -33,75 +33,44 @@ class BlogGenerator(BaseRepository):
 
         try:
             context_text = await self._get_expert_style_context(f"{topic} {industry}")
-            from ..llm.gemini_client import generate_content_with_fallback, get_gemini_api_keys
+            from ..llm.gemini_client import get_gemini_api_keys
 
             candidate_keys = await get_gemini_api_keys()
             if not candidate_keys:
                 return False, {"error_code": 401, "message": "API Key missing"}
 
             sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
-            google_search_tool = types.Tool(google_search=types.GoogleSearch())
-
             prompt_contents = f"Topic: {topic}\nContext: {context_text}"
             if industry:
                 prompt_contents += f"\nTarget Industry: {', '.join(industry)}"
             if keywords:
                 prompt_contents += f"\nInstruction / Keywords: {keywords}"
 
-            response = await generate_content_with_fallback(
-                model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                contents=prompt_contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=sys_prompt, response_mime_type="application/json", tools=[google_search_tool]
-                ),
+            response, raw_text, result = await self._invoke_gemini_json(
+                prompt_contents,
+                sys_prompt,
+                "BlogGenerator.draft_blog",
                 candidate_keys=candidate_keys,
-                client_cls=genai.Client,
-                context_label="BlogGenerator.draft_blog",
+                tools=[types.Tool(google_search=types.GoogleSearch())],
             )
+            self._log_blog_tokens(response)
 
-            # Token Usage
-            try:
-                from ..agent_registry import get_agent_uuid
-
-                agent_uuid = get_agent_uuid("market-bot")
-                asyncio.create_task(
-                    TokenUsageService.log_usage(
-                        request_id=f"blog-{uuid.uuid4().hex[:8]}",
-                        user_id=agent_uuid,
-                        model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                        provider="google",
-                        input_tokens=getattr(response.usage_metadata, "prompt_token_count", 0) or 0,
-                        output_tokens=getattr(response.usage_metadata, "candidates_token_count", 0) or 0,
-                        context_type="blog_generation",
-                    )
-                )
-            except Exception as log_err:
-                logger.warning(f"BlogGenerator: Failed to log blog tokens: {log_err}")
-
-            if not response.text:
+            if not raw_text:
                 return False, {"error": "AI Empty response"}
 
-            result = safe_json_loads(response.text)
             is_safe, audit = GuardrailService.audit_output(str(result.get("content", "")), context_text)
             if not is_safe:
                 return False, {"error_code": 422, "message": f"AI Output Blocked: {audit}"}
 
             new_post = {
-                "title": str(result.get("title", "Untitled")),
-                "content": str(result.get("content", "")),
-                "excerpt": str(result.get("excerpt", "")),
-                "status": "review",
+                "title": str(result.get("title", "Untitled")), "content": str(result.get("content", "")),
+                "excerpt": str(result.get("excerpt", "")), "status": "review",
                 "ai_score": self.calculate_ai_score(str(result.get("content", ""))),
-                "image_url": "https://picsum.photos/seed/market/1024/1024", # 合法
+                "image_url": "https://picsum.photos/seed/market/1024/1024",  # 合法
             }
             if not preview_only:
-                self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert new post") # 合法
-            return True, {
-                "title": new_post["title"],
-                "content": new_post["content"],
-                "excerpt": new_post["excerpt"],
-                "status": "review",
-            }
+                self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert new post")  # 合法
+            return True, {"title": new_post["title"], "content": new_post["content"], "excerpt": new_post["excerpt"], "status": "review"}
         except Exception as e:
             logger.error(f"BlogGenerator: Blog drafting failed: {e}")
             return False, {"error_code": 500, "message": str(e)}
@@ -172,120 +141,129 @@ class BlogGenerator(BaseRepository):
             return str(rows[0].get("id") or "")
         return None
 
+    def _log_blog_tokens(self, response: Any) -> None:
+        """Best-effort async token usage logging for blog generation."""
+        try:
+            from ..agent_registry import get_agent_uuid
+
+            asyncio.create_task(TokenUsageService.log_usage(
+                request_id=f"blog-{uuid.uuid4().hex[:8]}", user_id=get_agent_uuid("market-bot"),
+                model=SYSTEM_MODELS["DEFAULT_TEXT"], provider="google",
+                input_tokens=getattr(response.usage_metadata, "prompt_token_count", 0) or 0,
+                output_tokens=getattr(response.usage_metadata, "candidates_token_count", 0) or 0,
+                context_type="blog_generation",
+            ))
+        except Exception as log_err:
+            logger.warning(f"BlogGenerator: Failed to log blog tokens: {log_err}")
+
+    async def _invoke_gemini_json(
+        self, contents: str, sys_prompt: str, context_label: str,
+        candidate_keys: list[str] | None = None, tools: list[types.Tool] | None = None,
+    ) -> tuple[Any, str, dict[str, Any]]:
+        """Invoke Gemini with JSON output mode and return (response, raw_text, parsed_dict)."""
+        from ..llm.gemini_client import generate_content_with_fallback
+
+        cfg_kw: dict[str, Any] = {"system_instruction": sys_prompt, "response_mime_type": "application/json"}
+        if tools:
+            cfg_kw["tools"] = tools
+        kw: dict[str, Any] = {
+            "model": SYSTEM_MODELS["DEFAULT_TEXT"], "contents": contents, "config": types.GenerateContentConfig(**cfg_kw),
+            "client_cls": genai.Client, "context_label": context_label,
+        }
+        if candidate_keys is not None:
+            kw["candidate_keys"] = candidate_keys
+        response = await generate_content_with_fallback(**kw)
+        raw_text = response.text or ""
+        return response, raw_text, safe_json_loads(raw_text) if raw_text else {}
+
     async def _generate_json_with_prompt(
         self, contents: str, sys_prompt: str, context_label: str, candidate_keys: list[str] | None = None
     ) -> tuple[str, dict[str, Any]]:
         """Invoke Gemini with JSON output mode and parse the response payload safely."""
-        from ..llm.gemini_client import generate_content_with_fallback
+        _, raw_text, parsed = await self._invoke_gemini_json(contents, sys_prompt, context_label, candidate_keys)
+        return raw_text, parsed
 
-        kwargs: dict[str, Any] = {
-            "model": SYSTEM_MODELS["DEFAULT_TEXT"],
-            "contents": contents,
-            "config": types.GenerateContentConfig(system_instruction=sys_prompt, response_mime_type="application/json"),
-            "client_cls": genai.Client,
-            "context_label": context_label,
-        }
-        if candidate_keys is not None:
-            kwargs["candidate_keys"] = candidate_keys
-        response = await generate_content_with_fallback(**kwargs)
-        raw_text = response.text or ""
-        return raw_text, safe_json_loads(raw_text) if raw_text else {}
+    async def _score_and_rewrite_draft(
+        self, result: dict[str, Any], raw_text: str, full_context: str,
+        sys_prompt: str, default_title: str, blog_config: Any,
+    ) -> tuple[dict[str, Any], str, str, int, list[str]]:
+        """Score draft against B2B quality gate and perform one guided rewrite when needed."""
+        t0, c0 = str(result.get("title", default_title)), str(result.get("content", ""))
+        issues = GuardrailService.find_b2b_quality_issues(f"{t0}\n{c0}", context_text=full_context)
+        s0, reasons0 = GuardrailService.score_b2b_article(t0, c0, context_text=full_context, config=blog_config)
+        feedback = issues + ([r for r in reasons0 if r not in issues] if s0 < blog_config.blog_min_send_score else [])
+        if feedback and blog_config.blog_max_rewrite_attempts > 0:
+            rewrite_prompt = (
+                f"Instruction:\n{full_context}\n\nPrevious JSON:\n{raw_text}\n\n"
+                f"[Quality Gate Feedback (Score {s0}/{blog_config.blog_min_send_score}) — "
+                f"Rewrite JSON once to fix all gaps]: {'; '.join(feedback)}"
+            )
+            _, rewritten = await self._generate_json_with_prompt(
+                rewrite_prompt, sys_prompt, "BlogGenerator.draft_daily_market_report.rewrite"
+            )
+            if rewritten:
+                result = rewritten
+        ft, fc = str(result.get("title", default_title)), str(result.get("content", ""))
+        fs, freasons = GuardrailService.score_b2b_article(ft, fc, context_text=full_context, config=blog_config)
+        return result, ft, fc, fs, freasons
+
+    async def _notify_approval_card(self, post_id: str, new_post: dict[str, Any], result: dict[str, Any]) -> None:
+        """Send Telegram approval card for a quality-passing daily market report."""
+        try:
+            from ..system.telegram_bot_gateway import telegram_bot_gateway
+
+            raw_score, raw_points, raw_refs = new_post.get("ai_score"), result.get("key_points"), result.get("used_references")
+            await telegram_bot_gateway.send_blog_approval_card(
+                post_id=post_id, title=str(new_post["title"]), excerpt=str(new_post["excerpt"]),
+                content=str(new_post["content"]), ai_score=raw_score if isinstance(raw_score, int) else None,
+                key_points=[str(p) for p in raw_points] if isinstance(raw_points, list) else None,
+                used_references=[str(r) for r in raw_refs] if isinstance(raw_refs, list) else None,
+            )
+        except Exception as tg_err:
+            logger.warning(f"BlogGenerator: Failed to send Telegram blog approval card: {tg_err}")
 
     async def draft_daily_market_report_physical(self, task_id: str, task_data: dict) -> str:
         """Physical execution of the daily market report blog drafting."""
         try:
             existing_post_id = self._find_existing_daily_blog_post_id()
             if existing_post_id:
-                logger.info(
-                    "BlogGenerator: Daily market report already exists for today (%s); skipping duplicate draft.",
-                    existing_post_id,
-                )
+                logger.info("BlogGenerator: Daily market report already exists (%s); skipping.", existing_post_id)
                 return f"Skipped duplicate daily market report (existing post: {existing_post_id})."
 
             from src.server.schemas.blog_quality_settings import BlogQualityConfig
             from src.server.services.settings_service import load_settings_model
 
             blog_config = load_settings_model(BlogQualityConfig, self.supabase_client)
-            sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
-            task_desc = task_data.get("description", "")
+            sys_prompt, task_desc = prompt_service.get_prompt("BLOG_DRAFT"), task_data.get("description", "")
             rag_context = await self._get_expert_style_context(task_desc[:300])
             full_context = f"{task_desc}\n{rag_context}".strip()
 
             raw_text, result = await self._generate_json_with_prompt(
                 f"Generate the daily market report based on this instruction:\n\n{full_context}",
-                sys_prompt,
-                "BlogGenerator.draft_daily_market_report",
+                sys_prompt, "BlogGenerator.draft_daily_market_report",
             )
             if not raw_text:
                 return "Failed to generate market report."
 
-            draft_title = str(result.get("title", task_data.get("title", "Daily Market Intelligence")))
-            draft_content = str(result.get("content", ""))
-            issues = GuardrailService.find_b2b_quality_issues(f"{draft_title}\n{draft_content}", context_text=full_context)
-            draft_score, score_reasons = GuardrailService.score_b2b_article(
-                draft_title, draft_content, context_text=full_context, config=blog_config
-            )
-            feedback = issues + (
-                [r for r in score_reasons if r not in issues] if draft_score < blog_config.blog_min_send_score else []
-            )
-            if feedback and blog_config.blog_max_rewrite_attempts > 0:
-                _, rewritten = await self._generate_json_with_prompt(
-                    (
-                        f"Instruction:\n{full_context}\n\nPrevious JSON:\n{raw_text}\n\n"
-                        f"[Quality Gate Feedback (Score {draft_score}/{blog_config.blog_min_send_score}) — "
-                        f"Rewrite JSON once to fix all gaps]: {'; '.join(feedback)}"
-                    ),
-                    sys_prompt,
-                    "BlogGenerator.draft_daily_market_report.rewrite",
-                )
-                if rewritten:
-                    result = rewritten
-
-            final_title = str(result.get("title", task_data.get("title", "Daily Market Intelligence")))
-            final_content = str(result.get("content", ""))
-            final_score, final_reasons = GuardrailService.score_b2b_article(
-                final_title, final_content, context_text=full_context, config=blog_config
+            default_title = str(task_data.get("title", "Daily Market Intelligence"))
+            result, final_title, final_content, final_score, final_reasons = await self._score_and_rewrite_draft(
+                result, raw_text, full_context, sys_prompt, default_title, blog_config
             )
             passes_gate = final_score >= blog_config.blog_min_send_score
             new_post = {
-                "title": final_title,
-                "content": final_content,
-                "excerpt": str(result.get("excerpt", "")),
-                "status": "review" if passes_gate else "draft",
-                "ai_score": final_score,
+                "title": final_title, "content": final_content, "excerpt": str(result.get("excerpt", "")),
+                "status": "review" if passes_gate else "draft", "ai_score": final_score,
             }
-
-            ok, insert_res = self.execute_query(
-                self.supabase_client.table("blog_posts").insert(new_post), "Insert daily market report"
-            )  # 合法
+            ok, insert_res = self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert daily market report")  # 合法
             if not ok:
                 logger.error(f"BlogGenerator: Failed to insert daily market report: {insert_res}")
                 return "Failed to insert Daily Market Intelligence blog post."
-
             inserted_rows = insert_res.get("data", []) if isinstance(insert_res, dict) else []
             post_id = str(inserted_rows[0].get("id") or "") if isinstance(inserted_rows, list) and inserted_rows else ""
             if post_id and passes_gate:
-                try:
-                    from ..system.telegram_bot_gateway import telegram_bot_gateway
-
-                    raw_score = new_post.get("ai_score")
-                    raw_points, raw_refs = result.get("key_points"), result.get("used_references")
-                    await telegram_bot_gateway.send_blog_approval_card(
-                        post_id=post_id,
-                        title=str(new_post["title"]),
-                        excerpt=str(new_post["excerpt"]),
-                        content=str(new_post["content"]),
-                        ai_score=raw_score if isinstance(raw_score, int) else None,
-                        key_points=[str(p) for p in raw_points] if isinstance(raw_points, list) else None,
-                        used_references=[str(r) for r in raw_refs] if isinstance(raw_refs, list) else None,
-                    )
-                except Exception as tg_err:
-                    logger.warning(f"BlogGenerator: Failed to send Telegram blog approval card: {tg_err}")
+                await self._notify_approval_card(post_id, new_post, result)
             elif not passes_gate:
-                logger.warning(
-                    "BlogGenerator: Draft %s scored %s (< %s); held as 'draft'. Reasons: %s",
-                    post_id, final_score, blog_config.blog_min_send_score, "; ".join(final_reasons),
-                )
+                logger.warning("BlogGenerator: Draft %s scored %s (< %s); held as 'draft'. Reasons: %s", post_id, final_score, blog_config.blog_min_send_score, "; ".join(final_reasons))
             return "Successfully generated Daily Market Intelligence blog post."
         except Exception as e:
             logger.error(f"Error drafting daily market report physical: {e}", exc_info=True)

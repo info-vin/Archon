@@ -14,6 +14,7 @@ from .telegram_formatting import (
     build_media_direct_form,
     build_media_proxy_payload,
     extract_message_id_from_response,
+    post_with_parse_fallback,
     sanitize_markdown_snippet,
     split_message_chunks,
 )
@@ -120,22 +121,21 @@ class TelegramService:
         return split_message_chunks(text, max_chunk_size=max_chunk_size)
 
     async def _send_single_payload(
-        self,
-        api_url: str,
-        payload: dict[str, str],
-        config: NotificationConfig,
-        original_chunk: str,
-        is_retry: bool = False,
-        record_delivery: bool = False,
+        self, api_url: str, payload: dict[str, Any], config: NotificationConfig,
+        original_chunk: str, is_retry: bool = False, record_delivery: bool = False,
     ) -> bool:
         """Sends a single chunk payload with retries and failure persistence."""
         max_retries = config.telegram_retries
         for attempt in range(max_retries):
             try:
                 async with httpx.AsyncClient(timeout=config.telegram_timeout) as client:
-                    response = await client.post(api_url, json=payload)
-                    response.raise_for_status()
-                    logger.info("✅ TelegramService: Message chunk sent successfully.")
+                    response, fell_back, fb_err_text = await post_with_parse_fallback(
+                        client, api_url, parse_mode=str(payload.get("parse_mode") or ""), json_body=dict(payload),
+                    )
+                    if fell_back:
+                        await self._log_to_db("WARNING", f"TelegramService: 400 markdown parse error recovered via plain text fallback. ({fb_err_text[:100]})")
+                    else:
+                        logger.info("✅ TelegramService: Message chunk sent successfully.")
                     await self._log_delivery_success(response, record_delivery)
                     return True
             except httpx.RequestError as e:
@@ -149,24 +149,8 @@ class TelegramService:
                         await self._queue_failed_message(original_chunk)
             except httpx.HTTPStatusError as e:
                 err_msg = f"TelegramService: HTTP error sending message: {repr(e)} - Response: {e.response.text}"
-                if e.response.status_code == 400 and payload.get("parse_mode"):
-                    logger.warning("⚠️ TelegramService: 400 parse entity error detected, falling back to plain text payload.")
-                    plain_payload = {k: v for k, v in payload.items() if k != "parse_mode"}
-                    try:
-                        async with httpx.AsyncClient(timeout=config.telegram_timeout) as client:
-                            resp_fallback = await client.post(api_url, json=plain_payload)
-                            resp_fallback.raise_for_status()
-                            await self._log_to_db("WARNING", f"TelegramService: 400 markdown parse error recovered via plain text fallback. ({e.response.text[:100]})")
-                            await self._log_delivery_success(resp_fallback, record_delivery)
-                            return True
-                    except Exception as fb_err:
-                        fb_err_msg = f"TelegramService: Fallback plain text failed: {fb_err}"
-                        logger.error(f"❌ {fb_err_msg}")
-                        await self._log_to_db("ERROR", fb_err_msg)
-                else:
-                    logger.error(f"❌ {err_msg}")
-                    await self._log_to_db("ERROR", err_msg)
-
+                logger.error(f"❌ {err_msg}")
+                await self._log_to_db("ERROR", err_msg)
                 if e.response.status_code >= 500:
                     if not is_retry:
                         await self._queue_failed_message(original_chunk)
@@ -233,12 +217,10 @@ class TelegramService:
         """Sends a message via Telegram Bot API with safe chunking and rate spacing."""
         self._current_parse_mode = parse_mode
         config = await self._get_config_async()
-        bot_token, chat_id = config.telegram_token, config.telegram_chat_id
-        if not bot_token or not chat_id:
-            msg = "TelegramService: TELEGRAM_TOKEN or TELEGRAM_TO not configured. Skipping alert."
-            logger.warning(msg)
-            await self._log_to_db("ERROR", msg)
+        creds = await self._require_credentials(config, "alert")
+        if not creds:
             return False
+        bot_token, chat_id = creds
 
         if config.telegram_proxy_url:
             api_url = config.telegram_proxy_url
@@ -269,6 +251,16 @@ class TelegramService:
                 await asyncio.sleep(0.5)  # 合法
         return overall_success
 
+    async def _require_credentials(self, config: NotificationConfig, target_label: str) -> tuple[str, str] | None:
+        """Return (bot_token, chat_id) or log a DB error and return None when missing."""
+        bot_token, chat_id = config.telegram_token, config.telegram_chat_id
+        if bot_token and chat_id:
+            return bot_token, str(chat_id)
+        msg = f"TelegramService: TELEGRAM_TOKEN or TELEGRAM_TO not configured. Skipping {target_label}."
+        logger.warning(msg)
+        await self._log_to_db("ERROR", msg)
+        return None
+
     async def _send_media(
         self, *, endpoint: str, field_name: str, proxy_b64_key: str, mime_type: str,
         media_bytes: bytes, filename: str, caption: str | None = None,
@@ -277,12 +269,10 @@ class TelegramService:
     ) -> bool:
         """Shared proxy-first + direct-fallback media uploader for sendVoice / sendPhoto."""
         config = config or await self._get_config_async()
-        bot_token, chat_id = config.telegram_token, config.telegram_chat_id
-        if not bot_token or not chat_id:
-            msg = f"TelegramService: TELEGRAM_TOKEN or TELEGRAM_TO not configured. Skipping {endpoint}."
-            logger.warning(msg)
-            await self._log_to_db("ERROR", msg)
+        creds = await self._require_credentials(config, endpoint)
+        if not creds:
             return False
+        bot_token, chat_id = creds
 
         direct_url = f"{config.telegram_api_base_url.rstrip('/')}/bot{bot_token}/{endpoint}"
         proxy_url = config.telegram_proxy_url
@@ -293,27 +283,21 @@ class TelegramService:
                     if proxy_url:
                         try:
                             p_body = build_media_proxy_payload(
-                                bot_token=bot_token, chat_id=str(chat_id), proxy_b64_key=proxy_b64_key,
+                                bot_token=bot_token, chat_id=chat_id, proxy_b64_key=proxy_b64_key,
                                 media_bytes=media_bytes, filename=filename, caption=short_cap,
                                 parse_mode=parse_mode, reply_markup=reply_markup,
                             )
-                            p_resp = await client.post(proxy_url, json=p_body)
-                            if p_resp.status_code == 400 and parse_mode:
-                                p_body.pop("parse_mode", None)
-                                p_resp = await client.post(proxy_url, json=p_body)
-                            p_resp.raise_for_status()
+                            await post_with_parse_fallback(client, proxy_url, parse_mode=parse_mode, json_body=p_body)
                             return True
                         except (httpx.RequestError, httpx.HTTPStatusError) as proxy_err:
                             logger.warning(f"TelegramService: Proxy {endpoint} failed ({proxy_err}), falling back to Direct...")
 
                     form = build_media_direct_form(
-                        chat_id=str(chat_id), caption=short_cap, parse_mode=parse_mode, reply_markup=reply_markup,
+                        chat_id=chat_id, caption=short_cap, parse_mode=parse_mode, reply_markup=reply_markup,
                     )
-                    resp = await client.post(direct_url, data=form, files={field_name: (filename, media_bytes, mime_type)})
-                    if resp.status_code == 400 and parse_mode:
-                        form.pop("parse_mode", None)
-                        resp = await client.post(direct_url, data=form, files={field_name: (filename, media_bytes, mime_type)})
-                    resp.raise_for_status()
+                    await post_with_parse_fallback(
+                        client, direct_url, parse_mode=parse_mode, form_data=form, files={field_name: (filename, media_bytes, mime_type)},
+                    )
                     return True
             except Exception as e:
                 logger.warning(f"TelegramService: Failed {endpoint} (Attempt {attempt + 1}/{config.telegram_retries}): {repr(e)}")
@@ -335,8 +319,7 @@ class TelegramService:
 
     async def send_photo(
         self, photo_bytes: bytes, caption: str | None = None, filename: str = "executive_card.png",
-        parse_mode: str = "Markdown", reply_markup: dict[str, Any] | None = None,
-        config: NotificationConfig | None = None,
+        parse_mode: str = "Markdown", reply_markup: dict[str, Any] | None = None, config: NotificationConfig | None = None,
     ) -> bool:
         """Sends a PNG photo card (sendPhoto) with optional inline keyboard buttons."""
         return await self._send_media(
@@ -347,8 +330,7 @@ class TelegramService:
 
     async def send_document(
         self, document_bytes: bytes, caption: str | None = None, filename: str = "briefing.pdf",
-        parse_mode: str = "HTML", reply_markup: dict[str, Any] | None = None,
-        config: NotificationConfig | None = None,
+        parse_mode: str = "HTML", reply_markup: dict[str, Any] | None = None, config: NotificationConfig | None = None,
     ) -> bool:
         """Sends a PDF document (sendDocument) with proxy-first and direct fallback."""
         return await self._send_media(
