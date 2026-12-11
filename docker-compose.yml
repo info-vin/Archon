@@ -277,9 +277,9 @@ services:
         condition: service_healthy
         required: false
 
-  # Ollama Local 推論引擎 (HTTP API)
+  # Ollama Local 推論引擎 (HTTP API) — 改為選用 profile，避免搶佔 Mac 原生 Ollama 11434 埠
   ollama:
-    profiles: ["backend"]
+    profiles: ["ollama-docker"]
     image: ollama/ollama:latest
     container_name: archon-ollama
     ports:
