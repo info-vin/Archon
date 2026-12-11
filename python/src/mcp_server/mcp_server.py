@@ -114,13 +114,30 @@ def persist_tools_cache(target_mcp: FastMCP, cache_path: str = MCP_TOOLS_CACHE_P
     return len(formatted)
 
 
+def _module_keys(module_path: str, register_fn_name: str) -> set[str]:
+    """Derive normalized short keys from a module spec without hardcoding a separate lookup table."""
+    fn_key = register_fn_name.removeprefix("register_").removesuffix("_tools").lower()
+    mod_key = module_path.rsplit(".", 1)[-1].lower()
+    return {k for k in (fn_key, mod_key) if k}
+
+
+def _parse_module_filter(env_name: str) -> set[str]:
+    return {item.strip().lower() for item in os.getenv(env_name, "").split(",") if item.strip()}
+
+
 def register_modules(target_mcp: FastMCP | None = None, cache_path: str = MCP_TOOLS_CACHE_PATH) -> int:
-    """Register all MCP tool modules."""
+    """Register MCP tool modules, optionally filtered via MCP_ENABLED_MODULES / MCP_DISABLED_MODULES."""
     active_mcp = target_mcp or mcp
+    enabled = _parse_module_filter("MCP_ENABLED_MODULES")
+    disabled = _parse_module_filter("MCP_DISABLED_MODULES")
     logger.info("🔧 Registering MCP tool modules...")
     modules_registered = 0
 
     for module_path, register_fn_name, label in _TOOL_MODULE_SPECS:
+        keys = _module_keys(module_path, register_fn_name)
+        if (enabled and not (keys & enabled)) or (keys & disabled):
+            logger.info(f"⏭️ Skipped {label} via MCP module filter")
+            continue
         try:
             module = importlib.import_module(module_path)
             register_fn = getattr(module, register_fn_name)

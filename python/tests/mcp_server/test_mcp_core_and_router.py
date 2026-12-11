@@ -212,3 +212,40 @@ def test_mcp_server_persist_and_register_modules(tmp_path, monkeypatch):
     with patch("src.mcp_server.mcp_server.importlib.import_module", side_effect=ImportError("no mod")):
         with pytest.raises(RuntimeError, match="No MCP modules available"):
             mcp_srv.register_modules(target_mcp=fake_mcp, cache_path=str(out_file))  # type: ignore[arg-type]
+
+
+def test_register_modules_env_filtering(monkeypatch, tmp_path):
+    """Verify MCP_DISABLED_MODULES and MCP_ENABLED_MODULES filter without hardcoding."""
+    import src.mcp_server.mcp_server as mcp_srv
+
+    registered: list[str] = []
+    fake_mcp = SimpleNamespace(
+        _tool_manager=SimpleNamespace(list_tools=lambda: [])
+    )
+    fake_mod = SimpleNamespace(
+        register_rag_tools=lambda _m: registered.append("rag"),
+        register_notebooklm_tools=lambda _m: registered.append("notebooklm"),
+        register_gdrive_tools=lambda _m: registered.append("gdrive"),
+    )
+    monkeypatch.setattr(
+        mcp_srv,
+        "_TOOL_MODULE_SPECS",
+        (
+            ("src.mcp_server.features.rag", "register_rag_tools", "RAG"),
+            ("src.mcp_server.features.notebooklm", "register_notebooklm_tools", "NotebookLM"),
+            ("src.mcp_server.features.google_drive", "register_gdrive_tools", "GDrive"),
+        ),
+    )
+    out_file = tmp_path / "filtered_tools.json"
+
+    with patch("src.mcp_server.mcp_server.importlib.import_module", return_value=fake_mod):
+        monkeypatch.setenv("MCP_DISABLED_MODULES", "notebooklm,google_drive")
+        monkeypatch.delenv("MCP_ENABLED_MODULES", raising=False)
+        assert mcp_srv.register_modules(target_mcp=fake_mcp, cache_path=str(out_file)) == 1  # type: ignore[arg-type]
+        assert registered == ["rag"]
+
+        registered.clear()
+        monkeypatch.delenv("MCP_DISABLED_MODULES", raising=False)
+        monkeypatch.setenv("MCP_ENABLED_MODULES", "rag,gdrive")
+        assert mcp_srv.register_modules(target_mcp=fake_mcp, cache_path=str(out_file)) == 2  # type: ignore[arg-type]
+        assert registered == ["rag", "gdrive"]
