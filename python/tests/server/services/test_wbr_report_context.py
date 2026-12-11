@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.server.repositories.base_repository import BaseRepository
-from src.server.schemas.wbr_settings import WBRBenchmarkConfig
+from src.server.schemas.wbr_settings import DailyReportConfig, MonthlyReportConfig, WBRBenchmarkConfig
 from src.server.services.guardrail_service import GuardrailService
 from src.server.services.report_context import (
     fetch_leads_context,
@@ -132,3 +132,58 @@ def test_score_wbr_report_enforces_95_gate_against_untracked_and_missing_drivers
     solid_score, solid_reasons = GuardrailService.score_wbr_report(solid_report, context_text=ctx, config=cfg)
     assert solid_score >= cfg.wbr_min_send_score
     assert solid_reasons == []
+
+
+def test_score_daily_and_monthly_report_gates() -> None:
+    d_cfg = DailyReportConfig()
+    d_ctx = "Active Qualified Leads Pool:\n- 靜安健康股份有限公司 (AI) -> qualified"
+    bad_daily = "### 下一步\n請處理異常。\n### 論述\n今日無異常。\n" + ("細節補充" * 35)
+    bad_d_score, bad_d_reasons = GuardrailService.score_daily_report(bad_daily, context_text=d_ctx, config=d_cfg)
+    assert bad_d_score < d_cfg.daily_min_send_score
+    assert any("待聯絡企業" in r for r in bad_d_reasons)
+
+    good_daily = (
+        "### 下一步行動\n1. 今日優先聯絡靜安健康進行架構對焦。\n"
+        "### 三條論述\n1. 靜安健康具明確照護數位轉型痛點。\n2. 部落格待簽核 1 篇。\n3. 系統無活躍錯誤。\n"
+        "| 指標 | 數值 |\n| :--- | :--- |\n| 待聯絡 | 靜安健康 |"
+    )
+    good_d_score, good_d_reasons = GuardrailService.score_daily_report(good_daily, context_text=d_ctx, config=d_cfg)
+    assert good_d_score >= d_cfg.daily_min_send_score
+    assert good_d_reasons == []
+
+    m_cfg = MonthlyReportConfig()
+    m_ctx = "### 🎯 管理者戰略關注焦點 (Management Steering Focus)\n衝刺靜安健康外聯轉化"
+    jargon_monthly = (
+        "### 下一步決策\n1. 調整 WAF 與 Auto-Repair 參數。\n"
+        "### 商業論述\n本月潛客轉換成本穩定。\n| 指標 | 數值 |\n| :--- | :--- |\n| 潛客 | 12 家 |"
+        + ("補充說明" * 50)
+    )
+    j_score, j_reasons = GuardrailService.score_monthly_report(jargon_monthly, context_text=m_ctx, config=m_cfg)
+    assert j_score < m_cfg.monthly_min_send_score
+    assert any("工程術語" in r for r in j_reasons)
+
+    clean_monthly = (
+        "### 下一步決策\n1. 聚焦靜安健康與福又達進行月度顧問成交推進。\n"
+        "### 執行成績與商業成果\n針對上月戰略關注焦點，本月已完成焦點名單盤點並維持單筆合格商機成本可控，"
+        "持續推進潛客外聯轉換閉環。\n| 指標 | 本月 | 上月 | 狀態 |\n| :--- | :--- | :--- | :--- |\n"
+        "| 合格潛客 | 12 家 | 8 家 | 🟢 |" + ("月度營運摘要" * 20)
+    )
+    c_score, c_reasons = GuardrailService.score_monthly_report(clean_monthly, context_text=m_ctx, config=m_cfg)
+    assert c_score >= m_cfg.monthly_min_send_score
+    assert c_reasons == []
+
+
+@pytest.mark.asyncio
+async def test_enforce_daily_quality_gate_triggers_single_rewrite() -> None:
+    svc = ReportService()
+    svc.supabase_client = MagicMock()
+    d_ctx = "Active Qualified Leads Pool:\n- 靜安健康股份有限公司 (AI) -> qualified" + ("x" * 100)
+    weak_daily = "### 下一步\n請處理。\n### 論述\n無。\n" + ("補充說明" * 35)
+    strong_daily = (
+        "### 下一步行動\n1. 今日優先聯絡靜安健康。\n### 論述\n靜安健康具明確導入需求。\n"
+        "| 指標 | 數值 |\n| :--- | :--- |\n| 潛客 | 靜安健康 |" + ("補充說明" * 15)
+    )
+    svc._rewrite_summary_once = AsyncMock(return_value=strong_daily)  # type: ignore[method-assign]
+    out = await svc.enforce_daily_quality_gate(weak_daily, context_text=d_ctx)
+    svc._rewrite_summary_once.assert_awaited_once()
+    assert "靜安健康" in out

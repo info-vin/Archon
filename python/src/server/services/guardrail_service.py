@@ -3,7 +3,7 @@ from typing import NamedTuple
 
 from ..config.logfire_config import get_logger
 from ..schemas.blog_quality_settings import BlogQualityConfig
-from ..schemas.wbr_settings import WBRBenchmarkConfig
+from ..schemas.wbr_settings import DailyReportConfig, MonthlyReportConfig, WBRBenchmarkConfig
 
 logger = get_logger(__name__)
 
@@ -264,11 +264,8 @@ class GuardrailService:
         driver_cited = (not needs_driver) or any(
             label in text for label in cfg.driver_label_keywords()
         )
-        lead_names = [
-            re.sub(r"(?:股份有限公司|有限公司|公司)$", "", name)
-            for name in re.findall(r"-\s*([^\s(]+(?:股份有限公司|有限公司|公司))", context_text or "")
-        ]
-        lead_cited = any(name and name in text for name in lead_names) or (
+        lead_names = cls._extract_short_company_names(context_text)
+        lead_cited = any(name in text for name in lead_names) or (
             "Active Qualified Leads Pool" not in (context_text or "")
         )
         if driver_cited and lead_cited:
@@ -286,4 +283,91 @@ class GuardrailService:
         else:
             score += cfg.wbr_score_action_bonus
 
+        return max(0, min(100, score)), reasons
+
+    @staticmethod
+    def _extract_short_company_names(context_text: str) -> list[str]:
+        return [
+            short
+            for name in re.findall(r"-\s*([^\s(]+(?:股份有限公司|有限公司|公司))", context_text or "")
+            if (short := re.sub(r"(?:股份有限公司|有限公司|公司)$", "", name))
+        ]
+
+    @staticmethod
+    def _has_latex(text: str) -> bool:
+        return bool(re.search(r"\$[^$\n]{1,80}\$|\\frac", text or ""))
+
+    @classmethod
+    def score_daily_report(
+        cls, report_text: str, *, context_text: str = "", config: DailyReportConfig | None = None
+    ) -> tuple[int, list[str]]:
+        """Score Daily Executive Summary (0-100) for >=85 actionable inputs, blockers, and hygiene."""
+        cfg = config or DailyReportConfig()
+        text = (report_text or "").strip()
+        if len(text) < cfg.daily_min_report_length:
+            return cfg.daily_score_stub, [f"日報篇幅過短（不足 {cfg.daily_min_report_length} 字）"]
+
+        reasons: list[str] = []
+        score = cfg.daily_score_base
+        if len(text) > cfg.daily_max_report_length:
+            score -= cfg.daily_score_penalty
+            reasons.append(f"日報超過 {cfg.daily_max_report_length} 字上限（目前 {len(text)} 字）")
+
+        lead_names = cls._extract_short_company_names(context_text)
+        action_ok = (not lead_names) or any(n in text for n in lead_names) or any(
+            k in text for k in ("無待聯絡", "無活躍錯誤", "待簽核", "部落格")
+        )
+        if action_ok:
+            score += cfg.daily_score_action_bonus
+        else:
+            reasons.append("未點名今日具體待聯絡企業或待簽核文章")
+
+        if cls._has_latex(text) or "未追蹤" in text:
+            score -= cfg.daily_score_penalty
+            reasons.append("含禁用 LaTeX 或『未追蹤』字樣")
+        else:
+            score += cfg.daily_score_hygiene_bonus
+
+        if ("下一步" in text or "決策" in text) and ("論述" in text or "|" in text or "數據" in text):
+            score += cfg.daily_score_pyramid_bonus
+        else:
+            reasons.append("缺少金字塔結構（下一步／決策 ＋ 論述／佐證數據）")
+        return max(0, min(100, score)), reasons
+
+    @classmethod
+    def score_monthly_report(
+        cls, report_text: str, *, context_text: str = "", config: MonthlyReportConfig | None = None
+    ) -> tuple[int, list[str]]:
+        """Score Monthly Executive MBR (0-100) for >=95 outcomes, steering follow-through, and zero jargon."""
+        cfg = config or MonthlyReportConfig()
+        text = (report_text or "").strip()
+        if len(text) < cfg.monthly_min_report_length:
+            return cfg.monthly_score_stub, [f"月報篇幅過短（不足 {cfg.monthly_min_report_length} 字）"]
+
+        reasons: list[str] = []
+        score = cfg.monthly_score_base
+        if ("下一步" not in text and "決策" not in text) or "|" not in text:
+            score -= cfg.monthly_score_penalty
+            reasons.append("缺少『下一步決策』或 GFM 數據表")
+
+        has_steering = "Management Steering Focus" in (context_text or "")
+        if (not has_steering) or any(k in text for k in ("執行", "成績", "進度", "焦點", "達成")):
+            score += cfg.monthly_score_steering_bonus
+        else:
+            reasons.append("未回應管理者戰略關注焦點（MANAGEMENT_STEERING_FOCUS）執行進度")
+
+        if any(k in text for k in ("商機", "潛客", "成本", "轉換", "外聯")):
+            score += cfg.monthly_score_outcome_bonus
+        else:
+            reasons.append("缺少商業成果指標（商機／單筆成本／轉換閉環）")
+
+        jargon_hits = [j for j in cfg.forbidden_jargon_list() if j.lower() in text.lower()]
+        if jargon_hits or cls._has_latex(text) or "未追蹤" in text:
+            score -= cfg.monthly_score_penalty
+            if jargon_hits:
+                reasons.append(f"含底層工程術語：{', '.join(jargon_hits)}")
+            if cls._has_latex(text) or "未追蹤" in text:
+                reasons.append("含禁用 LaTeX 或『未追蹤』")
+        else:
+            score += cfg.monthly_score_clean_bonus
         return max(0, min(100, score)), reasons

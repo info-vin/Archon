@@ -104,3 +104,40 @@ class WBRBenchmarkConfig(BaseModel):
         if previous <= 0:
             return False
         return ((current - previous) / previous) * 100.0 > self.wbr_wow_warn_pct
+
+
+class DailyReportConfig(BaseModel):
+    """Configurable standards for Daily Executive Summary (>= 85 gate)."""
+
+    daily_min_send_score: int = Field(default=85, alias="DAILY_MIN_SEND_SCORE")
+    daily_min_report_length: int = Field(default=120, alias="DAILY_MIN_REPORT_LENGTH")
+    daily_max_report_length: int = Field(default=600, alias="DAILY_MAX_REPORT_LENGTH")
+    daily_max_rewrite_attempts: int = Field(default=1, alias="DAILY_MAX_REWRITE_ATTEMPTS")
+    daily_score_stub: int = Field(default=30, alias="DAILY_SCORE_STUB")
+    daily_score_base: int = Field(default=50, alias="DAILY_SCORE_BASE")
+    daily_score_action_bonus: int = Field(default=25, alias="DAILY_SCORE_ACTION_BONUS")
+    daily_score_hygiene_bonus: int = Field(default=15, alias="DAILY_SCORE_HYGIENE_BONUS")
+    daily_score_pyramid_bonus: int = Field(default=10, alias="DAILY_SCORE_PYRAMID_BONUS")
+    daily_score_penalty: int = Field(default=15, alias="DAILY_SCORE_PENALTY")
+
+
+class MonthlyReportConfig(BaseModel):
+    """Configurable standards for Monthly Executive MBR (>= 95 gate, zero engineering jargon)."""
+
+    monthly_min_send_score: int = Field(default=95, alias="MONTHLY_MIN_SEND_SCORE")
+    monthly_min_report_length: int = Field(default=250, alias="MONTHLY_MIN_REPORT_LENGTH")
+    monthly_max_rewrite_attempts: int = Field(default=1, alias="MONTHLY_MAX_REWRITE_ATTEMPTS")
+    monthly_score_stub: int = Field(default=30, alias="MONTHLY_SCORE_STUB")
+    monthly_score_base: int = Field(default=50, alias="MONTHLY_SCORE_BASE")
+    monthly_score_steering_bonus: int = Field(default=20, alias="MONTHLY_SCORE_STEERING_BONUS")
+    monthly_score_outcome_bonus: int = Field(default=15, alias="MONTHLY_SCORE_OUTCOME_BONUS")
+    monthly_score_clean_bonus: int = Field(default=15, alias="MONTHLY_SCORE_CLEAN_BONUS")
+    monthly_score_penalty: int = Field(default=15, alias="MONTHLY_SCORE_PENALTY")
+    monthly_forbidden_jargon: str = Field(
+        default="WAF,Auto-Repair,lead_evaluator,token_usage,playwright,apscheduler,uvicorn,supabase",
+        alias="MONTHLY_FORBIDDEN_JARGON",
+    )
+
+    def forbidden_jargon_list(self) -> list[str]:
+        """Return engineering jargon terms banned from executive monthly reports."""
+        return [t.strip() for t in (self.monthly_forbidden_jargon or "").split(",") if t.strip()]

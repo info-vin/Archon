@@ -310,8 +310,11 @@ class AgentService:
             logger.info(
                 f"ReportService: Dispatching finished Daily Executive Summary{source_label} to Telegram for task {task_id}"
             )
+            gated_daily = await report_service.enforce_daily_quality_gate(
+                str(final_result), str(task_data.get("description", ""))
+            )
             await report_service.send_summary_telegram(
-                title_prefix="Daily", content=str(final_result), task_id=task_id
+                title_prefix="Daily", content=gated_daily, task_id=task_id
             )
         else:
             from .system.telegram_bot_gateway import telegram_bot_gateway

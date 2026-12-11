@@ -206,6 +206,107 @@ class ReportService(BaseRepository):
             logger.error(f"💥 ReportService: Daily Executive Summary generation failed: {e}", exc_info=True)
             raise e
 
+    async def _rewrite_summary_once(
+        self, *, sys_prompt_key: str, context_text: str, draft: str, min_score: int, score: int, reasons: list[str], label: str
+    ) -> str | None:
+        """Perform a single targeted Gemini rewrite when a summary misses its quality gate."""
+        try:
+            from google import genai
+            from google.genai import types
+
+            from src.server.config.model_ssot import SYSTEM_MODELS
+            from src.server.services.llm.gemini_client import generate_content_with_fallback
+            from src.server.services.prompt_service import prompt_service
+
+            sys_p = prompt_service.get_prompt(sys_prompt_key)
+            rewrite_prompt = (
+                f"原始數據上下文：\n{context_text}\n\n初稿報告：\n{draft}\n\n"
+                f"[品質門禁退回（目前 {score}/{min_score} 分）— 請一次改寫補齊以下缺口，嚴禁出現「未追蹤」]：\n"
+                + "; ".join(reasons)
+            )
+            rw_resp = await generate_content_with_fallback(
+                model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                contents=rewrite_prompt,
+                config=types.GenerateContentConfig(system_instruction=sys_p),
+                client_cls=genai.Client,
+                context_label=label,
+            )
+            return rw_resp.text.strip() if rw_resp.text else None
+        except Exception as rw_err:
+            logger.warning(f"ReportService: Quality rewrite ({label}) failed: {rw_err}")
+            return None
+
+    async def enforce_daily_quality_gate(self, content: str, context_text: str = "") -> str:
+        """Score Daily Executive Summary (>= 85) and trigger 1 targeted rewrite if below threshold."""
+        from src.server.schemas.wbr_settings import DailyReportConfig
+        from src.server.services.guardrail_service import GuardrailService
+        from src.server.services.settings_service import load_settings_model
+
+        cfg = load_settings_model(DailyReportConfig, self.supabase_client)
+        score, reasons = GuardrailService.score_daily_report(content, context_text=context_text, config=cfg)
+        if score < cfg.daily_min_send_score and cfg.daily_max_rewrite_attempts > 0 and len(context_text) > 80:
+            rw = await self._rewrite_summary_once(
+                sys_prompt_key=PromptNameEnum.WORKFLOW_SUPERVISOR_DAILY.value,
+                context_text=context_text,
+                draft=content,
+                min_score=cfg.daily_min_send_score,
+                score=score,
+                reasons=reasons,
+                label="ReportService.daily_quality_rewrite",
+            )
+            if rw:
+                rw_score, rw_reasons = GuardrailService.score_daily_report(rw, context_text=context_text, config=cfg)
+                if rw_score >= score:
+                    content, score, reasons = rw, rw_score, rw_reasons
+        if score < cfg.daily_min_send_score:
+            logger.warning("ReportService: Daily scored %s (< %s). Reasons: %s", score, cfg.daily_min_send_score, "; ".join(reasons))
+        return content
+
+    async def _enforce_map_reduce_quality_gate(self, title_prefix: str, output_str: str, context_md: str) -> tuple[str, bool]:
+        """Enforce >= 95 quality gate for Weekly WBR and Monthly MBR summaries."""
+        if "Top Cost Drivers:" not in context_md or title_prefix not in ("Weekly", "Monthly"):
+            return output_str, True
+
+        from src.server.schemas.wbr_settings import MonthlyReportConfig, WBRBenchmarkConfig
+        from src.server.services.guardrail_service import GuardrailService
+        from src.server.services.settings_service import load_settings_model
+
+        is_weekly = title_prefix == "Weekly"
+        if is_weekly:
+            w_cfg = load_settings_model(WBRBenchmarkConfig, self.supabase_client)
+            min_score, max_rw = w_cfg.wbr_min_send_score, w_cfg.wbr_max_rewrite_attempts
+
+            def _score(txt: str) -> tuple[int, list[str]]:
+                return GuardrailService.score_wbr_report(txt, context_text=context_md, config=w_cfg)
+        else:
+            m_cfg = load_settings_model(MonthlyReportConfig, self.supabase_client)
+            min_score, max_rw = m_cfg.monthly_min_send_score, m_cfg.monthly_max_rewrite_attempts
+
+            def _score(txt: str) -> tuple[int, list[str]]:
+                return GuardrailService.score_monthly_report(txt, context_text=context_md, config=m_cfg)
+
+        score, reasons = _score(output_str)
+
+        if score < min_score and max_rw > 0:
+            rw = await self._rewrite_summary_once(
+                sys_prompt_key=PromptNameEnum.MAP_REDUCE_SUPERVISOR_PROMPT.value,
+                context_text=context_md,
+                draft=output_str,
+                min_score=min_score,
+                score=score,
+                reasons=reasons,
+                label=f"ReportService.{title_prefix.lower()}_quality_rewrite",
+            )
+            if rw:
+                rw_score, rw_reasons = _score(rw)
+                if rw_score >= score:
+                    output_str, score, reasons = rw, rw_score, rw_reasons
+
+        if score < min_score:
+            logger.warning("ReportService: %s scored %s (< %s); held for review. Reasons: %s", title_prefix, score, min_score, "; ".join(reasons))
+            return output_str, False
+        return output_str, True
+
     async def _execute_map_reduce_summary(self, days: int, title_prefix: str, prompt_key: str) -> None:
         logger.info(f"📊 ReportService: Triggering {title_prefix} (Map-Reduce)...")
         try:
@@ -233,56 +334,7 @@ class ReportService(BaseRepository):
             if not output_str or output_str.startswith("Failed to generate summary"):
                 raise RuntimeError(f"{title_prefix} Executive Summary generation failed: {output_str[:240]}")
 
-            wbr_score: int | None = None
-            auto_complete = True
-            if title_prefix == "Weekly" and "Top Cost Drivers:" in context_md:
-                from src.server.schemas.wbr_settings import WBRBenchmarkConfig
-                from src.server.services.guardrail_service import GuardrailService
-                from src.server.services.settings_service import load_settings_model
-
-                wbr_cfg = load_settings_model(WBRBenchmarkConfig, self.supabase_client)
-                wbr_score, wbr_reasons = GuardrailService.score_wbr_report(
-                    output_str, context_text=context_md, config=wbr_cfg
-                )
-                if wbr_score < wbr_cfg.wbr_min_send_score and wbr_cfg.wbr_max_rewrite_attempts > 0:
-                    try:
-                        from google import genai
-                        from google.genai import types
-
-                        from src.server.config.model_ssot import SYSTEM_MODELS
-                        from src.server.services.llm.gemini_client import generate_content_with_fallback
-
-                        sys_p = prompt_service.get_prompt(PromptNameEnum.MAP_REDUCE_SUPERVISOR_PROMPT.value)
-                        rewrite_prompt = (
-                            f"原始數據上下文：\n{context_md}\n\n"
-                            f"初稿週報：\n{output_str}\n\n"
-                            f"[WBR >= {wbr_cfg.wbr_min_send_score} 品質門禁退回（目前 {wbr_score} 分）— 請一次改寫補齊以下缺口，嚴禁出現「未追蹤」]：\n"
-                            + "; ".join(wbr_reasons)
-                        )
-                        rw_resp = await generate_content_with_fallback(
-                            model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                            contents=rewrite_prompt,
-                            config=types.GenerateContentConfig(system_instruction=sys_p),
-                            client_cls=genai.Client,
-                            context_label="ReportService.weekly_wbr_rewrite",
-                        )
-                        if rw_resp.text:
-                            rw_text = rw_resp.text.strip()
-                            rw_score, rw_reasons = GuardrailService.score_wbr_report(
-                                rw_text, context_text=context_md, config=wbr_cfg
-                            )
-                            if rw_score >= wbr_score:
-                                output_str, wbr_score, wbr_reasons = rw_text, rw_score, rw_reasons
-                    except Exception as rw_err:
-                        logger.warning(f"ReportService: WBR rewrite failed: {rw_err}")
-
-                if wbr_score < wbr_cfg.wbr_min_send_score:
-                    auto_complete = False
-                    logger.warning(
-                        "ReportService: Weekly WBR scored %s (< %s); held for review. Reasons: %s",
-                        wbr_score, wbr_cfg.wbr_min_send_score, "; ".join(wbr_reasons),
-                    )
-
+            output_str, auto_complete = await self._enforce_map_reduce_quality_gate(title_prefix, output_str, context_md)
             task_desc = await report_enrichment_service.attach_podcast_audio(output_str)
 
             log_type = f"{title_prefix.lower().replace(' ', '_')}_executive_summary"
