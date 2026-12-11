@@ -218,6 +218,11 @@ test-be-fast:
 	@touch .env.test
 	@cd python && $(UV) sync --group dev --group mcp --group agents --group server && $(UV) run --env-file ../.env.test pytest -m "not integration"
 
+# Run AST-based Test Impact Analysis (TIA) on affected backend tests
+test-be-tia:
+	@echo "Running TIA affected backend tests..."
+	@cd python && .venv/bin/python ../scripts/tia_tests.py --run
+
 # Run all linters
 lint: lint-fe lint-be test-lean
 

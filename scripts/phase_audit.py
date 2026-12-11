@@ -620,6 +620,17 @@ def git_behavioral_health_audit() -> None:
                 line_note = f" ({loc}L)"
         print(f"   - {hits:2d} commits | {path}{line_note}")
 
+    try:
+        from tia_tests import check_test_weakening
+
+        weakened = check_test_weakening("HEAD")
+        if weakened:
+            print(f"⚠️  Test-Weakening Signals ({len(weakened)}): {'; '.join(weakened)}")
+        else:
+            print("✅ Test-Weakening Audit passed (0 added skips / net assertion drops).")
+    except Exception as exc:
+        print(f"ℹ️  Test-Weakening Audit skipped: {exc}")
+
 
 def main() -> None:
     import argparse

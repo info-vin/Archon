@@ -18,9 +18,10 @@ git status --short && git diff --stat && git diff
 ```
 
 ### Step 2: 執行現有確定性門禁（不造輪子）
-依異動範圍執行對應現有工具（至少執行基礎 3 項）：
+依異動範圍執行對應現有工具（至少執行基礎 4 項）：
 ```bash
 cd python && .venv/bin/ruff check src/ tests/ && .venv/bin/mypy src
+python3 scripts/tia_tests.py --run
 python3 scripts/phase_audit.py --offline
 ```
 - 若異動 `agents/`、`scheduler/`、`report_service.py`：加跑 `cd python && .venv/bin/python ../scripts/preflight_cross_container.py`。
