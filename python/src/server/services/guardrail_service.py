@@ -3,6 +3,7 @@ from typing import NamedTuple
 
 from ..config.logfire_config import get_logger
 from ..schemas.blog_quality_settings import BlogQualityConfig
+from ..schemas.wbr_settings import WBRBenchmarkConfig
 
 logger = get_logger(__name__)
 
@@ -227,5 +228,62 @@ class GuardrailService:
             score += cfg.blog_score_evidence_bonus
         else:
             score = min(score, cfg.blog_max_ungrounded_score)
+
+        return max(0, min(100, score)), reasons
+
+    @classmethod
+    def score_wbr_report(
+        cls,
+        report_text: str,
+        *,
+        context_text: str = "",
+        config: WBRBenchmarkConfig | None = None,
+    ) -> tuple[int, list[str]]:
+        """Score an executive WBR report (0-100) for >=95 completeness, root-cause depth, and zero vague slop."""
+        cfg = config or WBRBenchmarkConfig()
+        text = (report_text or "").strip()
+        if len(text) < cfg.wbr_min_report_length:
+            return cfg.wbr_score_stub, [
+                f"週報篇幅過短（不足 {cfg.wbr_min_report_length} 字，目前 {len(text)} 字）"
+            ]
+
+        reasons: list[str] = []
+        score = cfg.wbr_score_base
+        if "下一步" not in text and "決策" not in text:
+            score -= cfg.wbr_score_penalty
+            reasons.append("缺少『下一步行動／決策』段落")
+
+        has_table = "|" in text and ("---" in text or ":---" in text)
+        has_cols = all(col in text for col in ("實際值", "標準值", "WoW", "狀態"))
+        if has_table and has_cols:
+            score += cfg.wbr_score_table_bonus
+        else:
+            reasons.append("佐證數據表缺少完整欄位（需含 實際值 | 標準值 | WoW | 狀態）")
+
+        needs_driver = "Top Cost Drivers:" in (context_text or "")
+        driver_cited = (not needs_driver) or any(
+            label in text for label in cfg.driver_label_keywords()
+        )
+        lead_names = [
+            re.sub(r"(?:股份有限公司|有限公司|公司)$", "", name)
+            for name in re.findall(r"-\s*([^\s(]+(?:股份有限公司|有限公司|公司))", context_text or "")
+        ]
+        lead_cited = any(name and name in text for name in lead_names) or (
+            "Active Qualified Leads Pool" not in (context_text or "")
+        )
+        if driver_cited and lead_cited:
+            score += cfg.wbr_score_root_cause_bonus
+        else:
+            if not driver_cited:
+                reasons.append("未點名具體 API 耗能來源（如 Top Cost Drivers 中的具體模組）")
+            if not lead_cited:
+                reasons.append("未點名具體待推進或滯留企業名稱")
+
+        vague_hits = [term for term in cfg.forbidden_vague_list() if term in text]
+        if vague_hits:
+            score -= len(vague_hits) * cfg.wbr_score_penalty
+            reasons.append(f"含高管報表禁用空泛詞或未追蹤欄：{', '.join(vague_hits)}")
+        else:
+            score += cfg.wbr_score_action_bonus
 
         return max(0, min(100, score)), reasons

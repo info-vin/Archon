@@ -139,7 +139,7 @@ class NotificationConfig(BaseModel):
         )
 
 class BudgetConfig(BaseModel):
-    weekly_budget_threshold: float = Field(default=0.25, alias="WEEKLY_BUDGET_THRESHOLD")
+    weekly_budget_threshold: float = Field(default=0.80, alias="WEEKLY_BUDGET_THRESHOLD")
 
 
 class TTSConfig(BaseModel):

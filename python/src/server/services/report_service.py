@@ -229,7 +229,61 @@ class ReportService(BaseRepository):
             logger.info(f"📊 ReportService: Executing beta_graph Map-Reduce for {title_prefix} summary...")
             run_result: Any = await beta_graph.run(deps=None, state=state)
             output = run_result.output if hasattr(run_result, "output") else run_result
-            task_desc = await report_enrichment_service.attach_podcast_audio(str(output))
+            output_str = str(output or "").strip()
+            if not output_str or output_str.startswith("Failed to generate summary"):
+                raise RuntimeError(f"{title_prefix} Executive Summary generation failed: {output_str[:240]}")
+
+            wbr_score: int | None = None
+            auto_complete = True
+            if title_prefix == "Weekly" and "Top Cost Drivers:" in context_md:
+                from src.server.schemas.wbr_settings import WBRBenchmarkConfig
+                from src.server.services.guardrail_service import GuardrailService
+                from src.server.services.settings_service import load_settings_model
+
+                wbr_cfg = load_settings_model(WBRBenchmarkConfig, self.supabase_client)
+                wbr_score, wbr_reasons = GuardrailService.score_wbr_report(
+                    output_str, context_text=context_md, config=wbr_cfg
+                )
+                if wbr_score < wbr_cfg.wbr_min_send_score and wbr_cfg.wbr_max_rewrite_attempts > 0:
+                    try:
+                        from google import genai
+                        from google.genai import types
+
+                        from src.server.config.model_ssot import SYSTEM_MODELS
+                        from src.server.services.llm.gemini_client import generate_content_with_fallback
+
+                        sys_p = prompt_service.get_prompt(PromptNameEnum.MAP_REDUCE_SUPERVISOR_PROMPT.value)
+                        rewrite_prompt = (
+                            f"原始數據上下文：\n{context_md}\n\n"
+                            f"初稿週報：\n{output_str}\n\n"
+                            f"[WBR >= {wbr_cfg.wbr_min_send_score} 品質門禁退回（目前 {wbr_score} 分）— 請一次改寫補齊以下缺口，嚴禁出現「未追蹤」]：\n"
+                            + "; ".join(wbr_reasons)
+                        )
+                        rw_resp = await generate_content_with_fallback(
+                            model=SYSTEM_MODELS["DEFAULT_TEXT"],
+                            contents=rewrite_prompt,
+                            config=types.GenerateContentConfig(system_instruction=sys_p),
+                            client_cls=genai.Client,
+                            context_label="ReportService.weekly_wbr_rewrite",
+                        )
+                        if rw_resp.text:
+                            rw_text = rw_resp.text.strip()
+                            rw_score, rw_reasons = GuardrailService.score_wbr_report(
+                                rw_text, context_text=context_md, config=wbr_cfg
+                            )
+                            if rw_score >= wbr_score:
+                                output_str, wbr_score, wbr_reasons = rw_text, rw_score, rw_reasons
+                    except Exception as rw_err:
+                        logger.warning(f"ReportService: WBR rewrite failed: {rw_err}")
+
+                if wbr_score < wbr_cfg.wbr_min_send_score:
+                    auto_complete = False
+                    logger.warning(
+                        "ReportService: Weekly WBR scored %s (< %s); held for review. Reasons: %s",
+                        wbr_score, wbr_cfg.wbr_min_send_score, "; ".join(wbr_reasons),
+                    )
+
+            task_desc = await report_enrichment_service.attach_podcast_audio(output_str)
 
             log_type = f"{title_prefix.lower().replace(' ', '_')}_executive_summary"
             log_details: SummaryLogDetailsDTO = {
@@ -237,7 +291,7 @@ class ReportService(BaseRepository):
                 "output_tokens": state.shared.output_tokens, "model": state.shared.model_used,
             }
             await self._create_summary_task_and_log(
-                days=days, title_prefix=title_prefix, task_desc=task_desc, log_details=log_details, auto_complete=True
+                days=days, title_prefix=title_prefix, task_desc=task_desc, log_details=log_details, auto_complete=auto_complete
             )
         except Exception as e:
             logger.error(f"💥 ReportService: {title_prefix} Executive Summary generation failed: {e}", exc_info=True)

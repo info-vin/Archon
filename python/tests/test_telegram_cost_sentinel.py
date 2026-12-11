@@ -36,8 +36,8 @@ async def test_analyze_token_usage_triggers_alert_when_exceeded(mock_get_supabas
     mock_execute_daily.data = [{"input_tokens": 100, "output_tokens": 100, "cost_usd": 0.01}]
 
     mock_execute_weekly = MagicMock()
-    # Total cost = 0.30 (> 0.25 threshold)
-    mock_execute_weekly.data = [{"cost_usd": 0.30}]
+    # Total cost = 0.90 (> 0.80 threshold)
+    mock_execute_weekly.data = [{"cost_usd": 0.90}]
 
     # We need to chain the supabase query builder mock
     mock_select = mock_supabase.table.return_value.select.return_value
@@ -48,7 +48,7 @@ async def test_analyze_token_usage_triggers_alert_when_exceeded(mock_get_supabas
     mock_send_message.assert_called_once()
     args, _ = mock_send_message.call_args
     assert "Weekly Budget Exceeded" in args[0]
-    assert "$0.3000 USD" in args[0]
+    assert "$0.9000 USD" in args[0]
 
 @pytest.mark.asyncio
 @patch("src.server.services.system.telegram_service.telegram_service.send_message", new_callable=AsyncMock)

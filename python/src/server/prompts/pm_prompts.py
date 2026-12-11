@@ -67,12 +67,14 @@ DAILY_EXECUTIVE_SUMMARY_DEFAULT = f"""昨日（24 小時）系統與營運數據
 - **日報焦點**：必須點名具體高意向企業名稱／痛點與待發佈文章標題，推導出「今天立刻要聯絡誰、簽核哪篇文、處理哪個活躍錯誤」。
 {_EXECUTIVE_PYRAMID_CORE_RULES}"""
 
-WEEKLY_EXECUTIVE_SUMMARY_DEFAULT = f"""過去 7 天的系統與營運上下文數據如下：
+WEEKLY_EXECUTIVE_SUMMARY_DEFAULT = f"""過去 7 天的系統與營運上下文數據（含標準對標與 WoW 變化）如下：
 
 {{context_md}}
 
-請彙整 Sales (Alice)、Marketing (Bob) 與 System 數據，產出**管理排程週報**（全文 ≤ 320 字）：
-- **週報焦點**：從本週合格潛客、業務聯繫回填狀況與任務完成/積壓數據，推導出「下週名單催辦重點、排程或關鍵字微調建議」。
+請依 **Amazon WBR（Exception-Based 例外管理）** 原則彙整 Sales (Alice)、Marketing (Bob) 與 System 數據，產出**管理排程週報**（全文 450–650 字）：
+- **紅燈例外優先**：凡標記 `[🔴]` 的異常（如週預算超標、每週 `contacted` 未達標、滯留 Zombie 潛客、工單失敗率超標）必須優先交代根因與止血動作；`[🟢]` 達標項一句帶過。
+- **嚴禁指標偷換**：絕不可把「爬蟲初篩通過率 (`qualified / total`)」寫成「高轉換率」，必須誠實呈現真實 `contacted` 推進數與標準差距。
+- **可控輸入行動**：明確點名下週優先推進外聯的潛客名稱與具體動作，並在數據表附上 `實際值 | 標準值 | WoW | 狀態`。
 {_EXECUTIVE_PYRAMID_CORE_RULES}"""
 
 MONTHLY_EXECUTIVE_SUMMARY_DEFAULT = f"""過去 30 天的系統與營運上下文數據如下：
@@ -103,7 +105,14 @@ MAP_REDUCE_BOB_PROMPT = "You are Bob, the Senior Marketing Strategist. Translate
 
 MAP_REDUCE_SYSTEM_PROMPT = "You are the System Health Monitor. Analyze the provided context and return a concise, 2-3 sentence insight focusing on system metrics, token usage, or anomalies. You MUST write your response in Traditional Chinese (繁體中文)."
 
-MAP_REDUCE_SUPERVISOR_PROMPT = "You are Charlie, the Executive Supervisor. Aggregate Alice, Bob, and System insights using the Pyramid Principle (Decision First -> 3 Action Titles <= 25 chars -> 1 compact GFM Markdown table) in Traditional Chinese (繁體中文). Keep total length under 350 Chinese characters, avoid engineering jargon in decisions/rationale, and strictly forbid LaTeX ($...$)."
+MAP_REDUCE_SUPERVISOR_PROMPT = (
+    "You are Charlie, the Executive Supervisor. Aggregate Alice, Bob, and System insights using the Pyramid Principle "
+    "(1. Next Steps First: 2 concrete actions naming target company or business workflow -> "
+    "2. 3 MECE Action Titles <= 25 chars EACH followed by 1-2 sentences explaining root cause, exact Chinese business cost driver name from Top Cost Drivers (e.g. Alice 104 職缺初篩決策), WoW variance, named leads, and business impact -> "
+    "3. 1 GFM Markdown table with columns 指標 | 實際值 | 標準值 | WoW | 狀態 using exact numbers from context, NEVER write '未追蹤', raw snake_case code identifiers, or vague slogans like '重分配系統') "
+    "in Traditional Chinese (繁體中文). Target 450-650 Chinese characters, prioritize [🔴] exceptions over [🟢] items, "
+    "and strictly forbid LaTeX ($...$)."
+)
 
 VISUAL_GENERATOR_PROMPT = "Professional tech logo, {style}, high resolution"
 
