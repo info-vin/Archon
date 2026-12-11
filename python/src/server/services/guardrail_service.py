@@ -150,21 +150,22 @@ class GuardrailService:
         context_text: str = "",
         forbidden_terms: str | list[str] | None = None,
         max_chars: int | None = None,
+        config: BlogQualityConfig | None = None,
     ) -> list[str]:
-        """Deterministic B2B quality check: red flags, ungrounded percentages, leaked labels, and length."""
+        """Deterministic B2B quality check: red flags, ungrounded percentages, template leaks, and length."""
+        cfg = config or BlogQualityConfig()
         issues: list[str] = []
         flags = cls.find_red_flags(text, forbidden_terms)
         if flags:
             issues.append(f"禁用詞：{', '.join(flags)}")
         ctx_pcts = {re.sub(r"\s+", "", p) for p in re.findall(r"\d+(?:\.\d+)?\s*%", context_text or "")}
-        text_pcts = [
-            p for p in re.findall(r"\d+(?:\.\d+)?\s*%", text or "") if re.sub(r"\s+", "", p) not in ctx_pcts
-        ]
+        text_pcts = [p for p in re.findall(r"\d+(?:\.\d+)?\s*%", text or "") if re.sub(r"\s+", "", p) not in ctx_pcts]
         if text_pcts:
             issues.append(f"未經來源佐證之百分比：{', '.join(dict.fromkeys(text_pcts))}")
-        leaked = [lbl for lbl in ("(Problem)", "(Agitation)", "(Solution)", "(CTA)") if lbl.lower() in (text or "").lower()]
+        text_lower = (text or "").lower()
+        leaked = [lbl for lbl in cfg.template_leak_list() if lbl.lower() in text_lower]
         if leaked:
-            issues.append(f"暴露寫作框架標籤：{', '.join(leaked)}")
+            issues.append(f"暴露寫作框架／樣板詞：{', '.join(leaked)}")
         if max_chars is not None and len((text or "").strip()) > max_chars:
             issues.append(f"字數超過 {max_chars} 字上限（目前 {len((text or '').strip())} 字）")
         return issues
@@ -211,7 +212,10 @@ class GuardrailService:
         else:
             reasons.append("缺少『何時不該導入／維運代價』等負向邊界條件")
 
-        issues = cls.find_b2b_quality_issues(full_text, context_text=context_text)
+        issues = cls.find_b2b_quality_issues(full_text, context_text=context_text, config=cfg)
+        lead_names = cls._extract_short_company_names(context_text)
+        if lead_names and not any(name in full_text for name in lead_names):
+            issues.append("未對齊 Context 目標企業名稱")
         if issues:
             score -= len(issues) * cfg.blog_score_violation_penalty
             reasons.extend(issues)
@@ -287,9 +291,10 @@ class GuardrailService:
 
     @staticmethod
     def _extract_short_company_names(context_text: str) -> list[str]:
+        cleaned = re.sub(r"[*_`]+", "", context_text or "")
         return [
             short
-            for name in re.findall(r"-\s*([^\s(]+(?:股份有限公司|有限公司|公司))", context_text or "")
+            for name in re.findall(r"-\s*([^\s(]+(?:股份有限公司|有限公司|公司))", cleaned)
             if (short := re.sub(r"(?:股份有限公司|有限公司|公司)$", "", name))
         ]
 

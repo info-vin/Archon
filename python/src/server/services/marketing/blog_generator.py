@@ -47,11 +47,8 @@ class BlogGenerator(BaseRepository):
                 prompt_contents += f"\nInstruction / Keywords: {keywords}"
 
             response, raw_text, result = await self._invoke_gemini_json(
-                prompt_contents,
-                sys_prompt,
-                "BlogGenerator.draft_blog",
-                candidate_keys=candidate_keys,
-                tools=[types.Tool(google_search=types.GoogleSearch())],
+                prompt_contents, sys_prompt, "BlogGenerator.draft_blog",
+                candidate_keys=candidate_keys, tools=[types.Tool(google_search=types.GoogleSearch())],
             )
             self._log_blog_tokens(response)
 
@@ -90,33 +87,19 @@ class BlogGenerator(BaseRepository):
 
             # 2. Create Task assigned to MarketBot
             success, res = await task_service.create_task(
-                project_id="marketing_ops",
-                title=title,
-                description=f"AI is drafting blog posts for {len(lead_ids)} leads.",
-                assignee=AgentNames.MARKET_BOT,
-                assignee_id=AgentUUIDs.MARKET_BOT,
-                priority="high",
-                feature="blog_drafting",
+                project_id="marketing_ops", title=title, description=f"AI is drafting blog posts for {len(lead_ids)} leads.",
+                assignee=AgentNames.MARKET_BOT, assignee_id=AgentUUIDs.MARKET_BOT, priority="high", feature="blog_drafting",
             )
-
             if not success:
                 return False, res
 
             task_id = res["task"]["id"]
-
             # 3. Store lead_ids in metadata (or fallback to description if column missing)
             try:
-                self.execute_query(self.supabase_client.table("archon_tasks").update({"metadata": {"lead_ids": lead_ids}}).eq( # 合法
-                    "id", task_id
-                ), "Update task metadata")
+                self.execute_query(self.supabase_client.table("archon_tasks").update({"metadata": {"lead_ids": lead_ids}}).eq("id", task_id), "Update task metadata")  # 合法
             except Exception:
-                # Fallback to description suffix if metadata column is not yet migrated
-                self.execute_query(self.supabase_client.table("archon_tasks").update( # 合法
-                    {"description": res["task"]["description"] + f"\n\n[PARAM:LEAD_IDS:{','.join(lead_ids)}]"}
-                ).eq("id", task_id), "Update task description")
-
+                self.execute_query(self.supabase_client.table("archon_tasks").update({"description": res["task"]["description"] + f"\n\n[PARAM:LEAD_IDS:{','.join(lead_ids)}]"}).eq("id", task_id), "Update task description")  # 合法
             return True, {"task_id": task_id, "status": "dispatched"}
-
         except Exception as e:
             logger.error(f"BlogGenerator: Async draft from leads failed: {e}")
             return False, {"error_code": 500, "message": str(e)}
@@ -183,15 +166,40 @@ class BlogGenerator(BaseRepository):
         _, raw_text, parsed = await self._invoke_gemini_json(contents, sys_prompt, context_label, candidate_keys)
         return raw_text, parsed
 
+    async def _evaluate_eeat_judge(
+        self, title: str, content: str, context_text: str, blog_config: Any
+    ) -> tuple[int, list[str]] | None:
+        """Layer 2 E-E-A-T + B2B marketing voice judge (1-5 weighted to 0-100); returns None on offline/fallback."""
+        if not getattr(blog_config, "blog_enable_eeat_judge", True):
+            return None
+        from src.server.schemas.blog_quality_settings import EEAT_JUDGE_SYSTEM_PROMPT
+
+        judge_input = f"Target Context:\n{context_text[:900]}\n\nTitle: {title}\nContent:\n{content[:1800]}"
+        try:
+            raw_judge, parsed = await self._generate_json_with_prompt(
+                judge_input, EEAT_JUDGE_SYSTEM_PROMPT, "BlogGenerator.eeat_judge"
+            )
+            if not raw_judge or not isinstance(parsed, dict) or not any(k in parsed for k in ("expertise", "trust")):
+                return None
+            score = blog_config.compute_eeat_score(parsed)
+            return score, [str(w).strip() for w in (parsed.get("weaknesses") or []) if str(w).strip()]
+        except Exception as judge_err:
+            logger.warning("BlogGenerator: Layer 2 E-E-A-T judge skipped (%s); using Layer 1 score.", judge_err)
+            return None
+
     async def _score_and_rewrite_draft(
         self, result: dict[str, Any], raw_text: str, full_context: str,
         sys_prompt: str, default_title: str, blog_config: Any,
     ) -> tuple[dict[str, Any], str, str, int, list[str]]:
-        """Score draft against B2B quality gate and perform one guided rewrite when needed."""
+        """Two-layer cascade: Layer 1 deterministic floor -> Layer 2 E-E-A-T judge, with 1 guided rewrite."""
         t0, c0 = str(result.get("title", default_title)), str(result.get("content", ""))
-        issues = GuardrailService.find_b2b_quality_issues(f"{t0}\n{c0}", context_text=full_context)
         s0, reasons0 = GuardrailService.score_b2b_article(t0, c0, context_text=full_context, config=blog_config)
-        feedback = issues + ([r for r in reasons0 if r not in issues] if s0 < blog_config.blog_min_send_score else [])
+        feedback = list(reasons0) if s0 < blog_config.blog_min_send_score else []
+        if not feedback:
+            l2 = await self._evaluate_eeat_judge(t0, c0, full_context, blog_config)
+            if l2 is not None:
+                s0, feedback = l2[0], (l2[1] if l2[0] < blog_config.blog_min_send_score else [])
+
         if feedback and blog_config.blog_max_rewrite_attempts > 0:
             rewrite_prompt = (
                 f"Instruction:\n{full_context}\n\nPrevious JSON:\n{raw_text}\n\n"
@@ -205,6 +213,10 @@ class BlogGenerator(BaseRepository):
                 result = rewritten
         ft, fc = str(result.get("title", default_title)), str(result.get("content", ""))
         fs, freasons = GuardrailService.score_b2b_article(ft, fc, context_text=full_context, config=blog_config)
+        if fs >= blog_config.blog_min_send_score and feedback:
+            l2_final = await self._evaluate_eeat_judge(ft, fc, full_context, blog_config)
+            if l2_final is not None:
+                fs, freasons = l2_final
         return result, ft, fc, fs, freasons
 
     async def _notify_approval_card(self, post_id: str, new_post: dict[str, Any], result: dict[str, Any]) -> None:
@@ -230,13 +242,17 @@ class BlogGenerator(BaseRepository):
                 logger.info("BlogGenerator: Daily market report already exists (%s); skipping.", existing_post_id)
                 return f"Skipped duplicate daily market report (existing post: {existing_post_id})."
 
-            from src.server.schemas.blog_quality_settings import BlogQualityConfig
+            from src.server.schemas.blog_quality_settings import BlogQualityConfig, extract_lead_rag_query_and_website
+            from src.server.services.marketing.sales_pitch import _fetch_company_website_snippet
             from src.server.services.settings_service import load_settings_model
 
             blog_config = load_settings_model(BlogQualityConfig, self.supabase_client)
             sys_prompt, task_desc = prompt_service.get_prompt("BLOG_DRAFT"), task_data.get("description", "")
-            rag_context = await self._get_expert_style_context(task_desc[:300])
-            full_context = f"{task_desc}\n{rag_context}".strip()
+            rag_query, website_url = extract_lead_rag_query_and_website(task_desc)
+            rag_context = await self._get_expert_style_context(rag_query)
+            site_snippet = await _fetch_company_website_snippet(website_url) if website_url else ""
+            site_block = f"\n[官網實證摘要]: {site_snippet}" if site_snippet else ""
+            full_context = f"{task_desc}\n{rag_context}{site_block}".strip()
 
             raw_text, result = await self._generate_json_with_prompt(
                 f"Generate the daily market report based on this instruction:\n\n{full_context}",
@@ -288,12 +304,9 @@ class BlogGenerator(BaseRepository):
                     continue
                 content_str = str(result.get("content", ""))
                 new_posts.append({
-                    "title": str(result.get("title", f"Draft for {lead.get('company_name')}")),
-                    "content": content_str,
-                    "excerpt": str(result.get("excerpt", "")),
-                    "status": "draft",
-                    "ai_score": self.calculate_ai_score(content_str),
-                    "lead_id": lead.get("id"),
+                    "title": str(result.get("title", f"Draft for {lead.get('company_name')}")), "content": content_str,
+                    "excerpt": str(result.get("excerpt", "")), "status": "draft",
+                    "ai_score": self.calculate_ai_score(content_str), "lead_id": lead.get("id"),
                 })
             if new_posts:
                 self.execute_query(self.supabase_client.table("blog_posts").insert(new_posts), "Insert generated posts") # 合法
@@ -309,34 +322,23 @@ class BlogGenerator(BaseRepository):
             return False, {"error": "Post not found"}
         score = self.calculate_ai_score(post.get("content", ""))
         status = "changes_requested" if score < 50 else "review"
-        self.execute_query(self.supabase_client.table("blog_posts").update({"status": status, "ai_score": score}).eq( # 合法
-            "id", post_id
-        ), "Update post status")
+        self.execute_query(self.supabase_client.table("blog_posts").update({"status": status, "ai_score": score}).eq("id", post_id), "Update post status")  # 合法
         return True, {"status": status, "ai_score": score}
 
     async def get_content_context(self, source_id: str, source_type: str) -> dict:
         context_text = ""
         if source_type == "lead":
             success, logs_res = self.execute_query(self.supabase_client.table("visit_logs").select("*").eq("lead_id", source_id), "Fetch visit logs") # 合法
-            logs = logs_res.get("data", []) if success else []
-            for log_item in logs or []:
+            for log_item in (logs_res.get("data", []) if success else []) or []:
                 context_text += f"\n[Log]: {log_item.get('summary') or 'No summary'}\n"
         from ..search.rag_service import RAGService
         success, res = await RAGService().perform_rag_query(query=context_text[:1000] or "General", match_count=3)
-        return {
-            "source_id": source_id,
-            "source_type": source_type,
-            "rag_refs": res.get("results", []) if success else [],
-            "context_summary": context_text,
-        }
+        return {"source_id": source_id, "source_type": source_type, "rag_refs": res.get("results", []) if success else [], "context_summary": context_text}
 
     async def _get_expert_style_context(self, query: str) -> str:
         from ..search.rag_service import RAGService
         success, rag = await RAGService().perform_rag_query(query=query, match_count=5, min_score=0.15)
-        context_text = ""
-        if success:
-            for r in rag.get("results", []):
-                context_text += f"\n[RAG]: {r['content']}\n"
+        context_text = "".join(f"\n[RAG]: {r['content']}\n" for r in rag.get("results", [])) if success else ""
         try:
             constraints = await LibrarianService().get_style_constraints(category="marketing")
             if constraints:
@@ -349,8 +351,5 @@ class BlogGenerator(BaseRepository):
         from src.server.schemas.blog_quality_settings import BlogQualityConfig
         from src.server.services.settings_service import load_settings_model
 
-        config = load_settings_model(BlogQualityConfig, self.supabase_client)
-        score, _ = GuardrailService.score_b2b_article(
-            title, content, context_text=context_text, config=config
-        )
+        score, _ = GuardrailService.score_b2b_article(title, content, context_text=context_text, config=load_settings_model(BlogQualityConfig, self.supabase_client))
         return score

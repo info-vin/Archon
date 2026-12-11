@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.schemas.blog_quality_settings import BlogQualityConfig
+from src.server.schemas.blog_quality_settings import BlogQualityConfig, extract_lead_rag_query_and_website
 from src.server.services.guardrail_service import GuardrailService
 from src.server.services.marketing.blog_generator import BlogGenerator
 
@@ -66,6 +66,130 @@ def test_score_b2b_article_four_tier_differentiation() -> None:
         "生技電商事件驅動整合實測案例", tier1_body, context_text=rag_context, config=cfg
     )
     assert tier1_score >= 95
+
+
+def test_score_b2b_article_blocks_template_leak_and_ungrounded_company() -> None:
+    """Option B: block template-parroting ('負面邊界條件') and context-company omission below 85."""
+    cfg = BlogQualityConfig()
+    leaked_body = _pad_body(
+        "傳統能源公用事業在推進數位轉型時，常依賴點對點 API 呼叫與 RAG 知識庫查詢，"
+        "導致權限控管混亂與 Schema 驗證失敗。\n"
+        "建議建立中間層統一身分驗證與來源標記，無須更動核心資料庫。\n"
+        "然而，團隊在導入此架構時必須注意負面邊界條件：若基礎網路環境尚未穩定，則不宜過早全面自動化部署，以免系統限制放大錯誤率。"
+    )
+    leaked_score, leaked_reasons = GuardrailService.score_b2b_article(
+        "突破欣欣天然氣地端 AI 落地瓶頸",
+        leaked_body,
+        context_text="- 欣欣天然氣股份有限公司 (App工程師)",
+        config=cfg,
+    )
+    assert leaked_score < cfg.blog_min_send_score
+    assert any("樣板詞" in r for r in leaked_reasons)
+
+    unaligned_score, unaligned_reasons = GuardrailService.score_b2b_article(
+        "通用產業 AI 落地架構建議",
+        arch_body := _pad_body(
+            "企業常以 API 閘道與中介層搭配 Webhook、冪等鍵（idempotency）與 DLQ 死信佇列隔離寫入失敗，"
+            "若每月異常低於十筆則不建議急著自動化。"
+        ),
+        context_text="- 欣欣天然氣股份有限公司 (App工程師)",
+        config=cfg,
+    )
+    assert unaligned_score < cfg.blog_min_send_score
+    assert any("未對齊 Context 目標企業名稱" in r for r in unaligned_reasons)
+    assert len(arch_body) >= cfg.blog_min_length
+
+
+def test_eeat_weights_and_rag_intent_isolation() -> None:
+    """Verify 30/25/20/15/10 E-E-A-T weights sum to 1.0 and RAG query strips English prompt boilerplate."""
+    cfg = BlogQualityConfig()
+    total_weight = (
+        cfg.blog_eeat_weight_expertise
+        + cfg.blog_eeat_weight_trust
+        + cfg.blog_eeat_weight_experience
+        + cfg.blog_eeat_weight_actionability
+        + cfg.blog_eeat_weight_authority
+    )
+    assert total_weight == pytest.approx(1.0)
+    assert cfg.compute_eeat_score({"expertise": 5, "trust": 5, "experience": 5, "actionability": 5, "authority": 5}) == 100
+    assert cfg.compute_eeat_score({"expertise": 4, "trust": 4, "experience": 4, "actionability": 4, "authority": 4}) == 80
+
+    polluted_desc = (
+        "Please write an engaging 650-850 character Taiwan B2B executive marketing brief.\n\n"
+        "- **欣欣天然氣股份有限公司** (產業: 公用事業 | Score: 82)\n"
+        "  職缺: App工程師\n"
+        "  痛點需求: 外勤回報與內部系統同步斷層\n"
+        "  官網/連結: https://www.shinshingas.com.tw"
+    )
+    rag_query, site_url = extract_lead_rag_query_and_website(polluted_desc)
+    assert "Please write an engaging" not in rag_query
+    assert "欣欣天然氣股份有限公司" in rag_query
+    assert site_url == "https://www.shinshingas.com.tw"
+
+
+@pytest.mark.asyncio
+async def test_layer2_eeat_judge_blocks_dry_tech_spec_and_approves_marketing_rewrite() -> None:
+    """Layer 1 pass -> Layer 2 E-E-A-T judge rejects dry tech jargon (<85) -> rewrite passes (>=85)."""
+    mock_sb = MagicMock()
+    gen = BlogGenerator(mock_sb)
+    gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
+    gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]
+    gen.execute_query = MagicMock(return_value=(True, {"data": [{"id": "post-eeat-1"}]}))  # type: ignore[method-assign]
+
+    tech_draft = json.dumps(
+        {
+            "title": "欣欣天然氣系統架構設計",
+            "content": _pad_body(
+                "欣欣天然氣應導入中介層、冪等鍵與 DLQ 佇列，保留既有資料庫不汰換。若每月異常低於十筆則先別自動化。"
+            ),
+            "excerpt": "技術摘要",
+            "key_points": ["a", "b", "c"],
+            "used_references": ["欣欣天然氣"],
+        },
+        ensure_ascii=False,
+    )
+    l2_fail_judge = json.dumps(
+        {"expertise": 4, "trust": 4, "experience": 3, "actionability": 2, "authority": 4, "weaknesses": ["過於工程教科書化，改用營運風險與白話價值"]},
+        ensure_ascii=False,
+    )
+    marketing_rewrite = json.dumps(
+        {
+            "title": "欣欣天然氣如何不拆舊系統就補齊外勤對帳斷層？",
+            "content": _pad_body(
+                "欣欣天然氣的外勤回報與內部帳務系統若各自獨立，人工核對與稽核軌跡風險將成倍放大。"
+                "建議保留既有地端系統不汰換，在外層加一道權限隔離與異常攔截機制。若每月異常低於十筆，先收斂表單即可先別自動化。"
+            ),
+            "excerpt": "營運顧問摘要",
+            "key_points": ["a", "b", "c"],
+            "used_references": ["欣欣天然氣"],
+        },
+        ensure_ascii=False,
+    )
+    l2_pass_judge = json.dumps(
+        {"expertise": 5, "trust": 5, "experience": 4, "actionability": 5, "authority": 4, "weaknesses": []},
+        ensure_ascii=False,
+    )
+
+    mock_tg = AsyncMock()
+    with (
+        patch(
+            "src.server.services.llm.gemini_client.generate_content_with_fallback",
+            AsyncMock(
+                side_effect=[
+                    MagicMock(text=tech_draft),
+                    MagicMock(text=l2_fail_judge),
+                    MagicMock(text=marketing_rewrite),
+                    MagicMock(text=l2_pass_judge),
+                ]
+            ),
+        ),
+        patch("src.server.services.marketing.sales_pitch._fetch_company_website_snippet", AsyncMock(return_value="天然氣供應服務")),
+        patch("src.server.services.system.telegram_bot_gateway.telegram_bot_gateway.send_blog_approval_card", mock_tg),
+    ):
+        msg = await gen.draft_daily_market_report_physical("task-eeat", {"description": "- **欣欣天然氣股份有限公司**\n  官網/連結: https://example.com"})
+        assert "Successfully" in msg
+        mock_tg.assert_awaited_once()
+        assert mock_tg.await_args.kwargs["ai_score"] >= 85
 
 
 @pytest.mark.asyncio

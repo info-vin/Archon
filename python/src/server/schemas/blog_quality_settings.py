@@ -30,10 +30,20 @@ class BlogQualityConfig(BaseModel):
     )
     blog_arch_terms: str = Field(
         default=(
-            "API,Webhook,中介層,事件驅動,EDA,冪等,idempotency,DLQ,死信,"
-            "RAG,向量,Schema,SSOT,單一事實,降級,Fallback,重試,Queue,佇列,權限,稽核,Cache,快取"
+            "不汰換,權限隔離,稽核軌跡,人工覆核,異常攔截,只讀,漸進導入,PoC,"
+            "API 閘道,中介層,Webhook,事件驅動,冪等,DLQ,RAG,Schema,SSOT,單一事實,降級,Fallback,佇列,稽核,快取"
         ),
         alias="BLOG_ARCH_TERMS",
+    )
+    blog_enable_eeat_judge: bool = Field(default=True, alias="BLOG_ENABLE_EEAT_JUDGE")
+    blog_eeat_weight_expertise: float = Field(default=0.30, alias="BLOG_EEAT_WEIGHT_EXPERTISE")
+    blog_eeat_weight_trust: float = Field(default=0.25, alias="BLOG_EEAT_WEIGHT_TRUST")
+    blog_eeat_weight_experience: float = Field(default=0.20, alias="BLOG_EEAT_WEIGHT_EXPERIENCE")
+    blog_eeat_weight_actionability: float = Field(default=0.15, alias="BLOG_EEAT_WEIGHT_ACTIONABILITY")
+    blog_eeat_weight_authority: float = Field(default=0.10, alias="BLOG_EEAT_WEIGHT_AUTHORITY")
+    blog_template_leak_terms: str = Field(
+        default="負面邊界條件,注意負面邊界,負面邊界：,(Problem),(Agitation),(Solution),(CTA)",
+        alias="BLOG_TEMPLATE_LEAK_TERMS",
     )
     blog_negative_boundary_terms: str = Field(
         default="不該,不適合,不建議,不需要,代價,限制,先別,切勿,不要急著,不應",
@@ -57,3 +67,48 @@ class BlogQualityConfig(BaseModel):
 
     def evidence_term_list(self) -> list[str]:
         return self.split_terms(self.blog_evidence_terms)
+
+    def template_leak_list(self) -> list[str]:
+        return self.split_terms(self.blog_template_leak_terms)
+
+    def compute_eeat_score(self, scores: dict[str, object]) -> int:
+        """Compute weighted 0-100 E-E-A-T score from 1-5 dimension ratings."""
+        weights = (
+            ("expertise", self.blog_eeat_weight_expertise),
+            ("trust", self.blog_eeat_weight_trust),
+            ("experience", self.blog_eeat_weight_experience),
+            ("actionability", self.blog_eeat_weight_actionability),
+            ("authority", self.blog_eeat_weight_authority),
+        )
+        total_w = sum(w for _, w in weights) or 1.0
+        weighted = 0.0
+        for key, weight in weights:
+            raw = scores.get(key, 3)
+            val = float(raw) if isinstance(raw, int | float | str) else 3.0
+            clamped = max(1.0, min(5.0, val))
+            weighted += (clamped / 5.0) * 100.0 * weight
+        return max(0, min(100, round(weighted / total_w)))
+
+
+EEAT_JUDGE_SYSTEM_PROMPT = (
+    "You are a strict Taiwan B2B Marketing & E-E-A-T Editor. Score 1-5 (5=best, NO verbosity bias) on: "
+    "expertise (real business bottleneck depth), trust (honest adoption trade-offs, no hard sell), "
+    "experience (grounded in target company context), actionability (plain executive ROI, NO backend jargon), "
+    "authority (faithful to context without fabricating stats). "
+    'Return JSON only: {"expertise":1-5,"trust":1-5,"experience":1-5,"actionability":1-5,"authority":1-5,"weaknesses":["..."]}'
+)
+
+
+def extract_lead_rag_query_and_website(task_desc: str) -> tuple[str, str]:
+    """Extract factual entity/pain-point lines for RAG and optional website URL, stripping prompt boilerplate."""
+    fact_lines: list[str] = []
+    website_url = ""
+    for raw_line in (task_desc or "").splitlines():
+        line = raw_line.strip()
+        if line.startswith("- **") or line.startswith(("職缺:", "痛點需求:", "官網/連結:")):
+            fact_lines.append(line)
+        if line.startswith("官網/連結:") and not website_url:
+            candidate = line.split(":", 1)[1].strip()
+            if candidate.startswith("http"):
+                website_url = candidate
+    return ("\n".join(fact_lines)[:300] if fact_lines else (task_desc or "")[:300]), website_url

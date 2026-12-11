@@ -202,14 +202,14 @@ Goal: Write a high-converting Taiwan B2B advisory article (at least 600 Traditio
 
 Instructions:
 1. Single-Sector Focus & Grounding: Focus deeply on ONE primary company/vertical from <reference_context> (NEVER mash unrelated industries together into one generic post). Cite ONLY real company pains, tools, or statistics present in <reference_context>. NEVER fabricate percentages, fake company names (NEVER output "Test Corp"), or ungrounded claims.
-2. Architectural Depth & Negative Boundary (Mandatory for E-E-A-T):
-   - Problem: Pinpoint a concrete operational bottleneck and common engineering anti-pattern (e.g., brittle point-to-point Cron scripts causing split-brain overwrites).
-   - Agitation: Explain the second-order operational, rework, silent-failure, or trust cost of leaving that bottleneck unsolved.
-   - Solution: Propose a concrete, non-destructive technical boundary using real engineering mechanisms (e.g., SSOT source-of-truth split, API middleware, Webhook, idempotency keys, retry/DLQ, RAG/Schema validation) tailored to the company's stack.
-   - Negative Boundary (Mandatory): Explicitly state at least ONE concrete condition when the team should NOT adopt AI/automation yet, or the maintenance trade-off/cost of this architecture.
-   - CTA: End with a clear, low-friction next step (e.g., 20-minute architecture diagnostic).
+2. B2B Marketing & Advisory Depth (Executive Voice, NOT an Engineering Spec):
+   - Problem: Pinpoint a concrete operational bottleneck, manual rework, or compliance/audit risk in the target company's workflow (in plain business language).
+   - Agitation: Explain the real business cost—wasted staff hours, silent errors, customer churn, or audit exposure—without fabricating percentages.
+   - Solution: Propose a low-risk, non-disruptive approach that keeps existing ERP/CRM/on-prem systems intact while adding an auditable, read-first/permission-isolated guardrail layer (avoid stacking backend acronyms like DLQ, idempotency, or Schema as selling points).
+   - Advisory Honesty (Trade-off): Naturally state at least ONE practical business condition when the team should NOT invest yet (e.g., low monthly exception volume or unstandardized forms) without printing meta-labels.
+   - CTA: End with a clear, low-friction next step (e.g., 20-minute operational diagnostic).
 3. Natural Language & Anti-Slop Ban:
-   - Write ALL headings and prose in natural Traditional Chinese. NEVER print "(Problem)", "(Agitation)", "(Solution)", "(CTA)" labels.
+   - Write ALL headings and prose in natural, persuasive Traditional Chinese for CEOs/COOs/Ops Leaders. NEVER print "(Problem)", "(Agitation)", "(Solution)", "(CTA)", "負面邊界條件", "負向邊界", or "注意負面邊界".
    - NEVER use empty AI slogans or filler phrases (such as "正積極打破孤島", "亟需 AI 整合", "必須兼顧", "賦能", "全方位生態系", "顛覆傳統").
 
 Format:
@@ -229,17 +229,17 @@ Return ONLY raw valid JSON. Do NOT wrap the response in markdown blocks (e.g. no
 """
 
 LEADS_PATROL_PROMPT = (
-    "Please write an engaging 650-850 character Taiwan B2B executive architecture brief using the PAS + Negative Boundary framework.\n\n"
+    "Please write an engaging 650-850 character Taiwan B2B executive marketing brief using a persuasive PAS + Advisory Trade-off structure.\n\n"
     "Primary target context ({lead_count} focused lead):\n{lead_summary}\n\n"
     "Please strictly follow these requirements:\n"
-    "1. Language & Audience: Written in Traditional Chinese (繁體中文) strictly for Taiwan B2B decision-makers, CEOs, and engineering/ops leaders. NEVER include job-seeker advice, interview tips, or resume review CTAs.\n"
+    "1. Language & Audience: Written in natural Traditional Chinese (繁體中文) strictly for Taiwan B2B decision-makers, CEOs, and ops leaders (NOT an engineering spec). NEVER include job-seeker advice, interview tips, or resume review CTAs.\n"
     "2. Single-Sector Depth & Grounding: Focus deeply on the cited company/vertical ONLY (never dilute into generic cross-industry advice). Reference ONLY real pain points and verified figures from the provided data. NEVER fabricate percentages, NEVER mention 'Test Corp', and NEVER mention internal system/classifier terms (Decisions API, A類/B類/C類, confidence percentages).\n"
-    "3. Technical Boundary & Negative Boundary (Mandatory):\n"
-    "   - Catchy Title: Specific headline naming a real operational bottleneck or architectural boundary.\n"
-    "   - Problem & Agitation: Concrete manual handoff / split-brain / silent-failure risk observed in the company's stack.\n"
-    "   - Solution: Concrete engineering mechanisms (e.g., SSOT master-slave split, API middleware, Webhook, idempotency, DLQ/retry, RAG/Schema validation) without replacing core ERP/CRM.\n"
-    "   - Negative Boundary: Explicitly state when NOT to adopt this yet or what maintenance trade-off the team must accept.\n"
-    "   - CTA & Anti-Slop: End with a 20-minute diagnostic CTA. NEVER print '(Problem)', '(Agitation)', '(Solution)', or '(CTA)' labels, and never write '正積極打破孤島', '亟需 AI 整合', '必須兼顧', or '賦能'.\n"
+    "3. Commercial Persuasion & Honest Trade-off:\n"
+    "   - Catchy Title: Specific headline naming a real operational cost, rework risk, or growth bottleneck.\n"
+    "   - Problem & Agitation: Concrete manual handoff, data mismatch, or audit risk observed in the company's workflow.\n"
+    "   - Solution: Plain-English value proposition—keep existing ERP/CRM/on-prem systems intact, add permission-isolated & auditable automation (avoid stuffing backend jargon like DLQ, idempotency, or Schema).\n"
+    "   - Honest Trade-off: Naturally state one practical business condition when NOT to adopt automation yet.\n"
+    "   - CTA & Anti-Slop: End with a 20-minute diagnostic CTA. NEVER print '(Problem)', '(Agitation)', '(Solution)', '(CTA)', '負面邊界條件', or '負向邊界', and never write '正積極打破孤島', '亟需 AI 整合', '必須兼顧', or '賦能'.\n"
     "4. Persona Consistency: Use the single author persona name \"Archon\" consistently throughout the post.\n"
     "5. Output Fields: Return valid JSON with \"title\", \"content\", \"excerpt\", \"key_points\" (3 concrete bullets, each naming [Company/Sector + Specific Bottleneck/Cost + Concrete Fix]), and \"used_references\" (list of referenced company/source names)."
 )

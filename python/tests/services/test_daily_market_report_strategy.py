@@ -72,7 +72,10 @@ async def test_blog_generator_draft_daily_market_report_physical(mock_get_prompt
     # Need to patch BaseRepository.execute_query since it executes the insert
     generator = BlogGenerator(mock_supabase)
 
-    with patch.object(generator, "execute_query", return_value=(True, {"data": []})):
+    with (
+        patch.object(generator, "execute_query", return_value=(True, {"data": []})),
+        patch.object(generator, "_evaluate_eeat_judge", AsyncMock(return_value=None)),
+    ):
         task_data = {"title": "Daily Market Intelligence (Test)", "description": "Raw data goes here"}
         result = await generator.draft_daily_market_report_physical("task-123", task_data)
 
