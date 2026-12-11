@@ -184,6 +184,9 @@ def test_mcp_server_persist_and_register_modules(tmp_path, monkeypatch):
     # Import mcp_server with mocked register_modules to avoid side effects during test
     import src.mcp_server.mcp_server as mcp_srv
 
+    monkeypatch.delenv("MCP_ENABLED_MODULES", raising=False)
+    monkeypatch.delenv("MCP_DISABLED_MODULES", raising=False)
+
     fake_mcp = SimpleNamespace(
         _tool_manager=SimpleNamespace(
             list_tools=lambda: [SimpleNamespace(name="ping", description="pong", inputSchema={})]
