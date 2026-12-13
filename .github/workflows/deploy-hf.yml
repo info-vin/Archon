@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - dev/twins
+  workflow_dispatch:
 
 jobs:
   deploy-to-hf:
