@@ -53,6 +53,14 @@ Article Content:
 {content}
 """
 
+AI_STYLE_AUDITOR_PROMPT = """You are the Brand Voice & Editorial Style Auditor for Archon.
+A manager rejected the blog draft titled "{post_title}" with the following review notes:
+
+{review_notes}
+
+Extract 2-4 concrete, reusable editorial constraints in Traditional Chinese (繁體中文) so future B2B drafts avoid repeating this mistake.
+Format as concise bullet points (each naming what to avoid and what to do instead)."""
+
 SYS_ERROR_PATROL_PROMPT = (
     "Clockwork detected the following errors in the last hour:\n{error_summary}\n\nPlease analyze and fix."
 )
@@ -296,6 +304,7 @@ ALL_PROMPTS = {
     "BLOG_DRAFT": BLOG_DRAFT_SYSTEM_PROMPT,
     "BOB_PROMO_VIDEO_SCRIPT": BOB_PROMO_VIDEO_SCRIPT_PROMPT,
     "REJECT_SUGGESTION": REJECTION_REASON_PROMPT,
+    "AI_STYLE_AUDITOR": AI_STYLE_AUDITOR_PROMPT,
     "USER_STORY_SYSTEM": USER_STORY_SYSTEM_PROMPT,
     "REPORT_CONTEXT_PROMPT": REPORT_CONTEXT_DEFAULT,
     "REPORT_CONTEXT_FALLBACK": REPORT_CONTEXT_FALLBACK,
