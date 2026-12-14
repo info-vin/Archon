@@ -3,6 +3,9 @@ import subprocess
 import requests
 import sys
 
+LINE_MAX_THRESHOLD = 400
+LINE_WARN_THRESHOLD = 360
+
 def print_header(title):
     print(f"\n{'='*20} {title} {'='*20}")
 
@@ -53,7 +56,7 @@ def git_sync_check(offline: bool = False):
         print(f"❌ Git check failed: {e}")
 
 def monolith_check():
-    print_header("Monolith Check (> 400 lines & Warnings > 360 lines)")
+    print_header(f"Monolith Check (> {LINE_MAX_THRESHOLD} lines & Warnings > {LINE_WARN_THRESHOLD} lines)")
     target_dirs = ["python/src", "enduser-ui-fe/src", "archon-ui-main/src"]
     large_files = []
     warning_files = []
@@ -68,9 +71,9 @@ def monolith_check():
                     try:
                         with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
                             lines = sum(1 for _ in f)
-                        if lines > 400:
+                        if lines > LINE_MAX_THRESHOLD:
                             large_files.append((file_path, lines))
-                        elif lines > 360:
+                        elif lines > LINE_WARN_THRESHOLD:
                             warning_files.append((file_path, lines))
                     except Exception:
                         pass
@@ -94,11 +97,11 @@ def monolith_check():
                 print(f"     - {path}: {count} lines")
         return True
                         
-    has_large = print_separated(large_files, "❌", "monoliths (>400 lines)")
+    has_large = print_separated(large_files, "❌", f"monoliths (>{LINE_MAX_THRESHOLD} lines)")
     if not has_large:
-        print("✅ No monolith files (>400 lines) found!")
+        print(f"✅ No monolith files (>{LINE_MAX_THRESHOLD} lines) found!")
         
-    print_separated(warning_files, "⚠️ ", "files nearing monolith status (>360 lines)")
+    print_separated(warning_files, "⚠️ ", f"files nearing monolith status (>{LINE_WARN_THRESHOLD} lines)")
 
 def cloud_audit(offline: bool = False):
     print_header("Step 5: Cloud & Scheduler Audit (Hugging Face)")
@@ -468,7 +471,7 @@ def fragmentation_check():
         if e_cnt or m_cnt or part != "其他 src":
             print(f"| {part} | {e_cnt} | {m_cnt} |")
 
-    for part in ("Services", "其他 server/*", "Agents"):
+    for part in partition_stats:
         micros = sorted(partition_stats[part]["micro_files"])
         if micros:
             print(f"\n⚠️  [{part}] {len(micros)} micro-files (<50 lines) — top candidates:")
@@ -576,7 +579,7 @@ def duplication_and_complexity_audit(
 GIT_LOOKBACK_DAYS = 14
 GIT_FIX_RATIO_WARN = 0.25
 GIT_FIX_RATIO_TARGET = 0.20
-GIT_HOTSPOT_LINES_THRESHOLD = 360
+GIT_HOTSPOT_LINES_THRESHOLD = LINE_WARN_THRESHOLD
 
 
 def git_behavioral_health_audit() -> None:

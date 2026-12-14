@@ -7,7 +7,7 @@ SHELL := /bin/bash
 # Docker compose command - prefer newer 'docker compose' plugin over standalone 'docker-compose'
 COMPOSE ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 
-.PHONY: help dev dev-docker stop test test-fe test-be lint lint-fe lint-be clean install check install-ui db-init db-migrate tech-debt-audit audit-qa deploy-hf test-lean
+.PHONY: help dev dev-docker stop test test-fe test-be test-be-fast test-be-tia clean install check install-ui db-init db-migrate audit-qa audit-qa-e2e deploy-hf phase-audit phase-audit-offline test-lean lint lint-fe lint-be
 
 help:
 	@echo "Archon Development Commands"
@@ -31,7 +31,7 @@ help:
 	@echo "  make install    - Install dependencies"
 	@echo "  make install-ui - Install monorepo UI dependencies"
 	@echo "  make check      - Check environment setup"
-	@echo "  make tech-debt-audit  - Check for stale files and cluttered directories"
+	@echo "  make phase-audit      - Run full Schema, SSOT, Architecture & Git Health audit"
 	@echo "  make audit-qa         - Run unified E2E, semantic & static Quality Gateway suite"
 	@echo "  make audit-qa-e2e     - Run destructive E2E suite (Resets Database)"
 	@echo "  make persona-audit    - Performing Global Persona Physical Audit"
@@ -77,7 +77,7 @@ db-reset:
 
 # --- Automated Quality Gateway (Milestone 5) ---
 phase-audit-offline:
-	@python/.venv/bin/python scripts/phase_audit.py --offline
+	@set -a; [ -f .env ] && . ./.env; set +a; $(UV_RUN_BACKEND) python scripts/phase_audit.py --offline
 
 audit-qa:
 	@echo "🚨 [AuditQA] Starting Unified Quality Gateway Automation Suite..."
@@ -173,12 +173,6 @@ test-fe:
 	@echo "--- Testing Admin UI (archon-ui-main) ---"
 	@cd archon-ui-main && $(PNPM) test
 
-# 在背景執行完整的前端測試，並將結果輸出到日誌檔案
-test-fe-background:
-	@echo "Starting all frontend tests in the background..."
-	@echo "Output will be saved to frontend-test-results.log"
-	@make test-fe > frontend-test-results.log 2>&1 &
-
 # 2. 測試特定前端子專案 (Test a specific frontend subproject)
 #    用法 (Usage): make test-fe-project project=<project_name>
 #    範例 (Example): make test-fe-project project=enduser-ui-fe
@@ -206,7 +200,7 @@ test-be:
 		exit 1; \
 	fi
 	@touch .env.test
-	@cd python && $(UV) sync --group dev --group mcp --group agents --group server && $(UV) run --env-file ../.env.test pytest
+	@cd python && $(UV) sync --frozen $(UV_BACKEND_GROUPS) && $(UV) run --env-file ../.env.test pytest
 
 # Run fast backend unit tests only (skip integration)
 test-be-fast:
@@ -216,12 +210,12 @@ test-be-fast:
 		exit 1; \
 	fi
 	@touch .env.test
-	@cd python && $(UV) sync --group dev --group mcp --group agents --group server && $(UV) run --env-file ../.env.test pytest -m "not integration"
+	@cd python && $(UV) sync --frozen $(UV_BACKEND_GROUPS) && $(UV) run --env-file ../.env.test pytest -m "not integration"
 
 # Run AST-based Test Impact Analysis (TIA) on affected backend tests
 test-be-tia:
 	@echo "Running TIA affected backend tests..."
-	@cd python && .venv/bin/python ../scripts/tia_tests.py --run --strict
+	@cd python && $(UV) run --frozen $(UV_BACKEND_GROUPS) python ../scripts/tia_tests.py --run --strict
 
 # Run all linters
 lint: lint-fe lint-be test-lean
@@ -311,36 +305,6 @@ twin-fix:
 
 .DEFAULT_GOAL := help
 
-# Run Technical Debt Audit (Charlie's Command to DevBot)
-tech-debt-audit:
-	@echo "🧹 Running Technical Debt Audit (DevBot Prep)..."
-	@echo "--- 1. Unarchived PRPs Check ---"
-	@count=$$(ls -1 PRPs/Phase_*.md 2>/dev/null | wc -l | tr -d ' '); \
-	if [ "$$count" -ge 5 ]; then \
-		echo "⚠️  [WARNING] PRPs directory is cluttered ($$count unarchived files). Charlie: Assign DevBot to archive completed phases."; \
-	else \
-		echo "✅ PRPs directory is clean."; \
-	fi
-	@echo "--- 2. Stale Scripts Check ---"
-	@threshold=$$(date -v-14d +%s 2>/dev/null || date -d "14 days ago" +%s 2>/dev/null); \
-	stale_found=0; \
-	for file in scripts/*.py python/scripts/*.py; do \
-		if [ -f "$$file" ]; then \
-			last_commit=$$(git log -1 --format="%ct" -- "$$file" 2>/dev/null); \
-			if [ -n "$$last_commit" ] && [ "$$last_commit" -lt "$$threshold" ]; then \
-				echo "⚠️  [WARNING] Stale script found: $$file (No updates in > 14 days)."; \
-				stale_found=1; \
-			fi \
-		fi \
-	done; \
-	if [ "$$stale_found" -eq 0 ]; then \
-		echo "✅ No stale scripts found."; \
-	fi
-	@echo "--- 3. Action Item ---"
-	@echo "💡 Charlie: If warnings exist, assign a cleanup task to DevBot."
-	@echo "--- 4. Verify Physical Agent Data Parity ---"
-	@cd python && $(UV) run python scripts/verify_agent_seeds.py
-
 # Phase 5.5.8: Deploy backend monolith to Hugging Face Spaces
 deploy-hf:
 	@echo "🚀 Starting Hugging Face Spaces deployment..."
@@ -350,10 +314,11 @@ deploy-hf:
 # uv sync --frozen --group dev --group mcp --group agents --group server
 # requests is already in the dev group. A dev-only sync makes Step 6 report 90, not 85.
 UV_BACKEND_GROUPS := --group dev --group mcp --group agents --group server
+UV_RUN_BACKEND := $(UV) run --project python --frozen $(UV_BACKEND_GROUPS)
 
 # Phase Audit Automation
 phase-audit:
-	@set -a; [ -f .env ] && . ./.env; set +a; $(UV) run --project python --frozen $(UV_BACKEND_GROUPS) python scripts/phase_audit.py
+	@set -a; [ -f .env ] && . ./.env; set +a; $(UV_RUN_BACKEND) python scripts/phase_audit.py
 
 test-lean:
 	@echo "--- Testing Lean 4 Subproject (lean_proofs) ---"
@@ -362,12 +327,3 @@ test-lean:
 	else \
 		echo "⚠️  WARNING: 'lake' command not found. Skipping Lean 4 tests. Please refer to ### 2.5 in CONTRIBUTING_tw.md for setup."; \
 	fi
-
-merge-twins:
-	@echo "🔀 Merging feat/twins into dev/twins and pushing..."
-	@git checkout dev/twins
-	@git pull origin dev/twins || true
-	@git merge feat/twins -m "chore: merge feat/twins into dev/twins"
-	@git push origin dev/twins
-	@git checkout feat/twins
-	@echo "✅ Merge complete and switched back to feat/twins."
