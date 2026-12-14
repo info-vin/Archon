@@ -119,7 +119,7 @@ class BusinessArchiver:
             # Query for style lessons and brand voice rules
             success, res_dict = self.repo.execute_query(
                 self.supabase.table("archon_sources") # 合法
-                .select("title, content_summary")
+                .select("title, summary")
                 .ilike("source_id", "style-lesson-%")
                 .limit(5),
                 error_context="Failed to fetch style constraints"
@@ -128,7 +128,7 @@ class BusinessArchiver:
             rules = []
             if success and res_dict.get("data"):
                 for entry in res_dict["data"]:
-                    rules.append(f"Rule: {entry.get('title')}\nConstraint: {entry.get('content_summary')}")
+                    rules.append(f"Rule: {entry.get('title')}\nConstraint: {entry.get('summary')}")
 
             if not rules:
                 return "No specific brand voice constraints found. Use professional, data-driven tone."
