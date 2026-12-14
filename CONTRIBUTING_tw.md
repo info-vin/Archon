@@ -199,13 +199,13 @@
 | **終極自動化品質門禁** | `make audit-qa` | **時機**: Major Release、PR 合併至主幹前的最終驗收。<br>**說明**: 執行最嚴格的串流驗證，包含 DNS 洩漏掃描、UI 巢狀死鎖檢查、Migration 驗證 (⚠️**宿主機必須啟動 Docker**)、LLM 語意裁判、後端測試與前端 E2E 邊界測試。 |
 | **毀滅性 E2E 測試門禁** | `make audit-qa-e2e` | **時機**: PR 合併至主幹前的 E2E 重點驗收。<br>**說明**: 執行會破壞並重置資料庫的 Playwright 關鍵 spec 測試門禁。 |
 | **終極物理同步與重建** | `make sync-grounding` | **時機**: 代碼基線嚴重混亂或依賴損毀時。<br>**說明**: 強制重新拉取分支，全新 build 全 Docker 容器，清理並初始化資料庫，實施實體映像檔大小監控。 |
-| **自動化技術債巡邏** | `make tech-debt-audit` | **時機**: 定期檢查（排程）或專案整理時。<br>**說明**: 掃描未歸檔的歷史文件 (PRPs) 與過期殭屍腳本，輸出任務供 DevBot 處理。 |
+| **自動化技術債巡邏** | `make phase-audit` | **時機**: 定期檢查或專案整理時。<br>**說明**: 執行 Schema、SSOT、Monolith、MyPy、重複密度與 14 天 Git 健康門禁稽核。 |
 | **Token 效能與用量診斷** | `make test-perf` | **時機**: 發生 LLM Rate Limit (429) 或效能瓶頸時。<br>**說明**: 重現多併發下的 Token blocking 行為進行偵錯。 |
 | **驗證種子資料寫入** | `make verify-data` | **時機**: 初始化資料庫 (`make db-init`) 之後。<br>**說明**: 驗證 Mock 資料是否正確寫入。 |
 
 #### 3.1.3 覆蓋率測量 (Coverage)
 
-覆蓋率只做顯示與基準紀錄。後端 CI **不設** fail-under。數字與型別健康度放在同一個 `scripts/baselines/health_baseline.json`：型別欄位維持原樣，覆蓋率寫在新的 `coverage` 鍵。`scripts/backend_type_health.py` 與週五 `architecture_patrol` 不讀這個鍵。
+覆蓋率只做顯示與基準紀錄。後端 CI **不設** fail-under。數字與型別健康度放在同一個 `scripts/baselines/health_baseline.json`：型別欄位維持原樣，覆蓋率寫在新的 `coverage` 鍵。`scripts/backend_type_health.py` 不讀這個鍵。
 
 六個分區與型別健康度相同，唯一規則是 `scripts/backend_type_health.py` 的 `partition_for`：
 
@@ -687,7 +687,7 @@ Phase 4.4.5 引入了 **Clockwork** 進行系統自動檢測。
 ## 附錄 B：技術債監控 (Technical Debt Monitor)
 
 > **結算日期**: Phase 5.11.3
-> **狀態**: 🟢 **全系統 0 Monolith 巨型檔案 (>400行)**，由 `make phase-audit` 的 `monolith_check` 自動化動態監控；過期腳本與 PRPs 雜亂檔案由 `make tech-debt-audit` 監控。
+> **狀態**: 🟢 **全系統 0 Monolith 巨型檔案 (>400行)**，由 `make phase-audit` 自動化動態監控 Monolith、過期腳本、SSOT 與架構健康度。
 
 ### 第三方依賴已知問題 (Third-Party Known Issues)
 1. **`notebooklm-py` MCP 註冊失敗 (0.8.1 vs FastMCP 2.12.4)**

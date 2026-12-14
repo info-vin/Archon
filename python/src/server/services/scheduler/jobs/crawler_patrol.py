@@ -9,9 +9,12 @@ from typing import Any
 from src.server.config.logfire_config import get_logger
 from src.server.repositories.base_repository import BaseRepository
 from src.server.services.scheduler.utils import log_patrol_event
+from src.server.services.shared_constants import RoleEnum
 from src.server.utils import get_supabase_client
 
 logger = get_logger(__name__)
+
+DEFAULT_WHITELIST_MAX_DEPTH = 2
 
 FREQUENCY_DAYS: dict[str, int] = {
     "daily": 1,
@@ -91,8 +94,8 @@ async def run_whitelist_crawler_patrol() -> int:
             await crawler.orchestrate_crawl(
                 {
                     "url": target_url,
-                    "max_depth": target.get("max_depth") or 2,
-                    "user_role": "system_admin",
+                    "max_depth": target.get("max_depth") or DEFAULT_WHITELIST_MAX_DEPTH,
+                    "user_role": RoleEnum.SYSTEM_ADMIN.value,
                 },
                 wait=True,
             )
