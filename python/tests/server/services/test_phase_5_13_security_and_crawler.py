@@ -128,10 +128,45 @@ class TestWhitelistCrawlerPatrol:
         assert ("whitelist_crawler_patrol", "start", "INFO") in logged_events
         assert ("whitelist_crawler_patrol", "completed", "INFO") in logged_events
         crawled_urls = [call.args[0]["url"] for call in mock_crawler.orchestrate_crawl.call_args_list]
+        assert all(call.kwargs.get("wait") is True for call in mock_crawler.orchestrate_crawl.call_args_list)
         assert crawled_urls == [
             "https://ai.google.dev/gemini-api/docs/deprecations?hl=zh-tw",
             "https://ai.google.dev/gemini-api/docs/troubleshooting?hl=zh-tw",
         ]
+
+    @pytest.mark.asyncio
+    async def test_whitelist_crawler_patrol_does_not_mark_crawled_on_failure(self):
+        now = datetime.now(UTC)
+        targets = [
+            {
+                "id": "google-depr",
+                "target_url": "https://ai.google.dev/gemini-api/docs/deprecations?hl=zh-tw",
+                "max_depth": 2,
+                "is_active": True,
+                "update_frequency": "bi-weekly",
+                "last_crawled_at": (now - timedelta(days=15)).isoformat(),
+            }
+        ]
+        mock_crawler = MagicMock()
+        mock_crawler.orchestrate_crawl = AsyncMock(side_effect=RuntimeError("Browser crawler unavailable"))
+        logged_events: list[tuple[str, str, str]] = []
+
+        def _capture(job_name: str, phase: str, message: str, details=None, level: str = "INFO", supabase=None) -> None:
+            logged_events.append((job_name, phase, level))
+
+        with (
+            patch("src.server.services.scheduler.jobs.crawler_patrol.get_supabase_client", return_value=MagicMock()),
+            patch("src.server.services.scheduler.jobs.crawler_patrol.BaseRepository") as mock_repo_cls,
+            patch("src.server.services.scheduler.jobs.crawler_patrol.log_patrol_event", side_effect=_capture),
+            patch("src.server.services.crawling.crawling_service.CrawlingService", return_value=mock_crawler),
+        ):
+            mock_repo = mock_repo_cls.return_value
+            mock_repo.execute_query.return_value = (True, {"data": targets})
+            count = await run_whitelist_crawler_patrol()
+
+        assert count == 0
+        assert mock_repo.execute_query.call_count == 1
+        assert ("whitelist_crawler_patrol", "completed", "WARNING") in logged_events
 
     def test_scheduler_config_alice_auto_fetch_interval_ssot(self):
         from src.server.schemas.settings import SchedulerConfig

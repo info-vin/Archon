@@ -246,18 +246,38 @@ class CrawlingService(BaseRepository):
         )
 
     # Orchestration methods
-    async def orchestrate_crawl(self, request: CrawlRequestDTO | dict[str, Any]) -> OrchestrateCrawlResponseDTO:
+    async def _ensure_crawler(self) -> Any:
+        """Lazily resolve and attach the global crawler instance to all crawl strategies."""
+        if self.crawler is None:
+            from ..crawler_manager import get_crawler
+
+            self.crawler = await get_crawler()
+        if self.crawler is None:
+            raise RuntimeError("Browser crawler instance is unavailable")
+        self.batch_strategy.crawler = self.crawler
+        self.recursive_strategy.crawler = self.crawler
+        self.single_page_strategy.crawler = self.crawler
+        return self.crawler
+
+    async def orchestrate_crawl(
+        self,
+        request: CrawlRequestDTO | dict[str, Any],
+        *,
+        wait: bool = False,
+    ) -> OrchestrateCrawlResponseDTO:
         """
-        Main orchestration method - non-blocking using asyncio.create_task.
+        Main orchestration method. Runs in background by default, or awaits completion when wait=True.
 
         Args:
             request: The crawl request containing url, knowledge_type, tags, max_depth, etc.
+            wait: When True, await orchestrator.run() directly instead of fire-and-forget.
 
         Returns:
             Dict containing task_id and status
         """
+        await self._ensure_crawler()
         url = str(request.get("url", ""))
-        safe_logfire_info(f"Starting background crawl orchestration | url={url}")
+        safe_logfire_info(f"Starting {'blocking' if wait else 'background'} crawl orchestration | url={url}")
 
         # Create task ID
         task_id = self.progress_id or str(uuid.uuid4())
@@ -265,6 +285,15 @@ class CrawlingService(BaseRepository):
         # Register this orchestration service for cancellation support
         if self.progress_id:
             register_orchestration(self.progress_id, self)
+
+        if wait:
+            await self.orchestrator.run(cast(dict[str, Any], request), task_id)
+            return {
+                "task_id": task_id,
+                "status": "completed",
+                "message": f"Crawl operation completed for {url}",
+                "progress_id": self.progress_id,
+            }
 
         # Start the crawl as an async task in the main event loop
         asyncio.create_task(self.orchestrator.run(cast(dict[str, Any], request), task_id))

@@ -93,7 +93,8 @@ async def run_whitelist_crawler_patrol() -> int:
                     "url": target_url,
                     "max_depth": target.get("max_depth") or 2,
                     "user_role": "system_admin",
-                }
+                },
+                wait=True,
             )
             repo.execute_query(
                 supabase.table("archon_crawler_targets")
