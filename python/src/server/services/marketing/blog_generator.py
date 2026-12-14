@@ -8,10 +8,12 @@ from google.genai import types
 
 from ...config.model_ssot import SYSTEM_MODELS
 from ...repositories.base_repository import BaseRepository
+from ...schemas.blog_quality_settings import BlogQualityConfig
 from ...utils import safe_json_loads
 from ..guardrail_service import GuardrailService
 from ..librarian_service import LibrarianService
 from ..prompt_service import prompt_service
+from ..settings_service import load_settings_model
 from ..token_usage_service import TokenUsageService
 from .content_handler import get_logger
 
@@ -60,15 +62,15 @@ class BlogGenerator(BaseRepository):
                 return False, {"error_code": 422, "message": f"AI Output Blocked: {audit}"}
 
             title_str, content_str = str(result.get("title", "Untitled")), str(result.get("content", ""))
+            ai_score = self.calculate_ai_score(content_str, title=title_str, context_text=context_text)
+            post_status = self._resolve_post_status(ai_score)
             new_post = {
-                "title": title_str, "content": content_str,
-                "excerpt": str(result.get("excerpt", "")), "status": "review",
-                "ai_score": self.calculate_ai_score(content_str, title=title_str, context_text=context_text),
-                "image_url": "https://picsum.photos/seed/market/1024/1024",  # 合法
+                "title": title_str, "content": content_str, "excerpt": str(result.get("excerpt", "")),
+                "status": post_status, "ai_score": ai_score, "image_url": "https://picsum.photos/seed/market/1024/1024",  # 合法
             }
             if not preview_only:
                 self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert new post")  # 合法
-            return True, {"title": new_post["title"], "content": new_post["content"], "excerpt": new_post["excerpt"], "status": "review"}
+            return True, {"title": title_str, "content": content_str, "excerpt": new_post["excerpt"], "status": post_status}
         except Exception as e:
             logger.error(f"BlogGenerator: Blog drafting failed: {e}")
             return False, {"error_code": 500, "message": str(e)}
@@ -317,16 +319,12 @@ class BlogGenerator(BaseRepository):
             raise e
 
     async def submit_blog(self, post_id: str) -> tuple[bool, dict]:
-        from src.server.schemas.blog_quality_settings import BlogQualityConfig
-        from src.server.services.settings_service import load_settings_model
-
         success, res = self.execute_query(self.supabase_client.table("blog_posts").select("*").eq("id", post_id), "Select post") # 合法
         post = res.get("data", [None])[0] if success and res.get("data") else None
         if not post:
             return False, {"error": "Post not found"}
-        cfg = load_settings_model(BlogQualityConfig, self.supabase_client)
         score = self.calculate_ai_score(post.get("content", ""), title=str(post.get("title", "")))
-        status = "changes_requested" if score < cfg.blog_min_send_score else "review"
+        status = self._resolve_post_status(score, low_status="changes_requested")
         self.execute_query(self.supabase_client.table("blog_posts").update({"status": status, "ai_score": score}).eq("id", post_id), "Update post status")  # 合法
         return True, {"status": status, "ai_score": score}
 
@@ -352,9 +350,10 @@ class BlogGenerator(BaseRepository):
             logger.warning(f"BlogGenerator: Failed to retrieve constraints: {e}")
         return context_text
 
-    def calculate_ai_score(self, content: str, *, title: str = "", context_text: str = "") -> int:
-        from src.server.schemas.blog_quality_settings import BlogQualityConfig
-        from src.server.services.settings_service import load_settings_model
+    def _resolve_post_status(self, score: int, *, low_status: str = "draft") -> str:
+        cfg = load_settings_model(BlogQualityConfig, self.supabase_client)
+        return low_status if score < cfg.blog_min_send_score else "review"
 
+    def calculate_ai_score(self, content: str, *, title: str = "", context_text: str = "") -> int:
         score, _ = GuardrailService.score_b2b_article(title, content, context_text=context_text, config=load_settings_model(BlogQualityConfig, self.supabase_client))
         return score

@@ -289,3 +289,5 @@ async def test_submit_blog_uses_ssot_min_send_score() -> None:
     assert ok is True
     assert 50 <= res["ai_score"] < 85
     assert res["status"] == "changes_requested"
+    assert gen._resolve_post_status(84) == "draft"
+    assert gen._resolve_post_status(85) == "review"
