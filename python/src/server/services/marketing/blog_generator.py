@@ -59,10 +59,11 @@ class BlogGenerator(BaseRepository):
             if not is_safe:
                 return False, {"error_code": 422, "message": f"AI Output Blocked: {audit}"}
 
+            title_str, content_str = str(result.get("title", "Untitled")), str(result.get("content", ""))
             new_post = {
-                "title": str(result.get("title", "Untitled")), "content": str(result.get("content", "")),
+                "title": title_str, "content": content_str,
                 "excerpt": str(result.get("excerpt", "")), "status": "review",
-                "ai_score": self.calculate_ai_score(str(result.get("content", ""))),
+                "ai_score": self.calculate_ai_score(content_str, title=title_str, context_text=context_text),
                 "image_url": "https://picsum.photos/seed/market/1024/1024",  # 合法
             }
             if not preview_only:
@@ -302,11 +303,11 @@ class BlogGenerator(BaseRepository):
                 raw_text, result = await self._generate_json_with_prompt(prompt, sys_prompt, "BlogGenerator.draft_from_leads", candidate_keys)
                 if not raw_text:
                     continue
-                content_str = str(result.get("content", ""))
+                title_str, content_str = str(result.get("title", f"Draft for {lead.get('company_name')}")), str(result.get("content", ""))
                 new_posts.append({
-                    "title": str(result.get("title", f"Draft for {lead.get('company_name')}")), "content": content_str,
+                    "title": title_str, "content": content_str,
                     "excerpt": str(result.get("excerpt", "")), "status": "draft",
-                    "ai_score": self.calculate_ai_score(content_str), "lead_id": lead.get("id"),
+                    "ai_score": self.calculate_ai_score(content_str, title=title_str, context_text=prompt), "lead_id": lead.get("id"),
                 })
             if new_posts:
                 self.execute_query(self.supabase_client.table("blog_posts").insert(new_posts), "Insert generated posts") # 合法
@@ -316,12 +317,16 @@ class BlogGenerator(BaseRepository):
             raise e
 
     async def submit_blog(self, post_id: str) -> tuple[bool, dict]:
+        from src.server.schemas.blog_quality_settings import BlogQualityConfig
+        from src.server.services.settings_service import load_settings_model
+
         success, res = self.execute_query(self.supabase_client.table("blog_posts").select("*").eq("id", post_id), "Select post") # 合法
         post = res.get("data", [None])[0] if success and res.get("data") else None
         if not post:
             return False, {"error": "Post not found"}
-        score = self.calculate_ai_score(post.get("content", ""))
-        status = "changes_requested" if score < 50 else "review"
+        cfg = load_settings_model(BlogQualityConfig, self.supabase_client)
+        score = self.calculate_ai_score(post.get("content", ""), title=str(post.get("title", "")))
+        status = "changes_requested" if score < cfg.blog_min_send_score else "review"
         self.execute_query(self.supabase_client.table("blog_posts").update({"status": status, "ai_score": score}).eq("id", post_id), "Update post status")  # 合法
         return True, {"status": status, "ai_score": score}
 

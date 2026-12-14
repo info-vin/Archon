@@ -255,3 +255,37 @@ async def test_draft_daily_market_report_gates_low_score_and_self_heals_on_rewri
         inserted_payload = mock_sb.table.return_value.insert.call_args.args[0]
         assert inserted_payload["status"] == "draft"
         assert inserted_payload["ai_score"] < 85
+
+
+def test_generic_terms_capped_below_100() -> None:
+    """Phase 5.44: generic terms ('專案', '經驗', '來源') must NOT grant full evidence bonus to reach 100."""
+    cfg = BlogQualityConfig()
+    template_body = _pad_body(
+        "我是 Archon。企業在推動跨部門專案時，常因過去經驗與系統整合斷層導致人工覆核負擔增加，"
+        "建議建立權限隔離與稽核軌跡中介層。\n"
+        "然而，若每月例外異常案件極少，現階段則不需急著投入自動化開發。"
+    )
+    score, _ = GuardrailService.score_b2b_article(
+        "告別跨系統人工搬磚", template_body, context_text="來源：專案經驗整理", config=cfg
+    )
+    assert score <= cfg.blog_max_ungrounded_score
+    assert score < 100
+
+
+@pytest.mark.asyncio
+async def test_submit_blog_uses_ssot_min_send_score() -> None:
+    """Phase 5.44: submit_blog must enforce BlogQualityConfig.blog_min_send_score (85) instead of hardcoded < 50."""
+    from src.server.services.marketing.blog_generator import BlogGenerator
+
+    mock_sb = MagicMock()
+    mock_sb.table.return_value.select.return_value.eq.return_value.execute.return_value = MagicMock(
+        data=[{"id": "post-1", "title": "一般產業文章", "content": _pad_body("企業流程需要人工覆核與權限隔離。")}]
+    )
+    mock_sb.table.return_value.update.return_value.eq.return_value.execute.return_value = MagicMock(data=[{}])
+    mock_sb.table.return_value.select.return_value.execute.return_value = MagicMock(data=[])
+
+    gen = BlogGenerator(mock_sb)
+    ok, res = await gen.submit_blog("post-1")
+    assert ok is True
+    assert 50 <= res["ai_score"] < 85
+    assert res["status"] == "changes_requested"

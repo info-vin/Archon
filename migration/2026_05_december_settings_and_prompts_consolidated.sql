@@ -246,7 +246,10 @@ VALUES
     ('BLOG_EEAT_WEIGHT_EXPERIENCE', '0.20', false, 'notification', 'E-E-A-T 權重：企業情境與第一手接地', false),
     ('BLOG_EEAT_WEIGHT_ACTIONABILITY', '0.15', false, 'notification', 'E-E-A-T 權重：ICP 行銷說服與行動性', false),
     ('BLOG_EEAT_WEIGHT_AUTHORITY', '0.10', false, 'notification', 'E-E-A-T 權重：來源佐證度', false),
-    ('CRAWLER_JOB_KEYWORDS', '流程自動化, AI, AI系統整合, AI自動化流程, 大語言模型應用', false, 'crawler', '104 每日商機爬蟲關鍵字（移除高雜訊 Python，改用流程自動化）', false)
+    ('BLOG_EVIDENCE_TERMS', '實測,案例,上線,紀錄,數據', false, 'notification', 'Blog 實證與具體數據詞庫（排除泛用詞避免樣板文灌水滿分）', false),
+    ('CRAWLER_JOB_KEYWORDS', '流程自動化, AI, AI系統整合, AI自動化流程, 大語言模型應用', false, 'crawler', '104 每日商機爬蟲關鍵字（移除高雜訊 Python，改用流程自動化）', false),
+    ('DUAL_TRACK_EXCLUDE_TITLE_KEYWORDS', '實習,工讀,兼職,intern,儲備人才,接案,外包,外部合作', false, 'crawler_config', '雙軌初篩排除職缺標題關鍵字（含接案/外包/外部合作）', false),
+    ('DUAL_TRACK_EXCLUDE_SALARY_KEYWORDS', '時薪,論件計酬', false, 'crawler_config', '雙軌初篩排除薪資關鍵字（含時薪與論件計酬）', false)
 ON CONFLICT (key) DO UPDATE SET
     value = EXCLUDED.value,
     updated_at = NOW();

@@ -187,8 +187,8 @@ class CrawlerJobConfig(BaseModel):
     alice_allowed_regions: str = Field(default="台北市,臺北市,新北市", alias="ALICE_ALLOWED_REGIONS")
     alice_excluded_regions: str = Field(default="", alias="ALICE_EXCLUDED_REGIONS")
     dual_track_remote_keywords: str = Field(default="遠端,remote,wfh,居家辦公,在家工作", alias="DUAL_TRACK_REMOTE_KEYWORDS")
-    dual_track_exclude_title_keywords: str = Field(default="實習,工讀,兼職,intern,儲備人才", alias="DUAL_TRACK_EXCLUDE_TITLE_KEYWORDS")
-    dual_track_exclude_salary_keywords: str = Field(default="時薪", alias="DUAL_TRACK_EXCLUDE_SALARY_KEYWORDS")
+    dual_track_exclude_title_keywords: str = Field(default="實習,工讀,兼職,intern,儲備人才,接案,外包,外部合作", alias="DUAL_TRACK_EXCLUDE_TITLE_KEYWORDS")
+    dual_track_exclude_salary_keywords: str = Field(default="時薪,論件計酬", alias="DUAL_TRACK_EXCLUDE_SALARY_KEYWORDS")
     dual_track_exclude_industry_keywords: str = Field(
         default="教育,補教,補習,學校,大學,學院,中學,小學,文教,人力仲介,派遣,獵頭",
         alias="DUAL_TRACK_EXCLUDE_INDUSTRY_KEYWORDS",

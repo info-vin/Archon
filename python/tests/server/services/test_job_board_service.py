@@ -674,6 +674,30 @@ async def test_identify_leads_and_save_defers_infer_need_to_qualified_only():
     assert inserted[0]["identified_need"] == "Strong AI B2B fit"
 
 
+@pytest.mark.asyncio
+async def test_layer15_filters_freelance_and_piece_rate_jobs() -> None:
+    """Phase 5.44: Layer 1.5 excludes 接案/外包/外部合作 titles and 論件計酬 salaries via CrawlerJobConfig."""
+    from src.server.schemas.settings import CrawlerJobConfig
+    from src.server.services.crawling.helpers.lead_triage import check_pre_llm_hard_filters
+
+    cfg = CrawlerJobConfig()
+    bad_jobs = [
+        JobData(title="外部合作-AI工程師", company="聲活數位", url="http://test/1", location="台北市信義區", salary="論件計酬"),
+        JobData(title="接案開發顧問", company="接案公司", url="http://test/2", location="台北市大安區", salary="面議"),
+        JobData(title="外包系統維運", company="外包公司", url="http://test/3", location="新北市板橋區", salary="月薪 50000"),
+        JobData(title="資料分析師", company="論件公司", url="http://test/4", location="台北市中山區", salary="論件計酬 3000"),
+    ]
+    for job in bad_jobs:
+        ok, reason = check_pre_llm_hard_filters(job, cfg)
+        assert ok is False
+        assert reason != ""
+
+    good_job = JobData(title="流程自動化工程師", company="正職企業", url="http://test/5", location="台北市內湖區", salary="月薪 70000")
+    ok, reason = check_pre_llm_hard_filters(good_job, cfg)
+    assert ok is True
+    assert reason == ""
+
+
 
 
 

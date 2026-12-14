@@ -50,7 +50,7 @@ class BlogQualityConfig(BaseModel):
         alias="BLOG_NEGATIVE_BOUNDARY_TERMS",
     )
     blog_evidence_terms: str = Field(
-        default="實測,案例,專案,經驗,上線,紀錄,來源,數據",
+        default="實測,案例,上線,紀錄,數據",
         alias="BLOG_EVIDENCE_TERMS",
     )
 
@@ -93,8 +93,9 @@ class BlogQualityConfig(BaseModel):
 EEAT_JUDGE_SYSTEM_PROMPT = (
     "You are a strict Taiwan B2B Marketing & E-E-A-T Editor. Score 1-5 (5=best, NO verbosity bias) on: "
     "expertise (real business bottleneck depth), trust (honest adoption trade-offs, no hard sell), "
-    "experience (grounded in target company context), actionability (plain executive ROI, NO backend jargon), "
-    "authority (faithful to context without fabricating stats). "
+    "experience (grounded in target company context; max 3 if lacking concrete metrics or real case evidence), "
+    "actionability (plain executive ROI, NO backend jargon), "
+    "authority (faithful to context without fabricating stats; max 3 if no verifiable proof/numbers in context). "
     'Return JSON only: {"expertise":1-5,"trust":1-5,"experience":1-5,"actionability":1-5,"authority":1-5,"weaknesses":["..."]}'
 )
 
