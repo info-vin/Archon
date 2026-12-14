@@ -22,16 +22,12 @@ from tenacity import retry, stop_after_attempt, wait_chain, wait_fixed
 from src.server.config.logfire_config import get_logger
 from src.server.services.report_service import report_service
 from src.server.services.scheduler.jobs import (
-    agent_rules_compaction,
-    architecture_patrol,
     cleanup_patrol,
     crawler_patrol,
     leads_patrol,
     patrol,
-    patrol_infra,
     sentinel_patrol,
     task_dispatcher,
-    tech_debt_patrol,
 )
 from src.server.services.scheduler.utils import (
     acquire_job_lease_flow,
@@ -201,27 +197,10 @@ class SchedulerService:
         await self._schedule_stateful_job(self._run_weekly_executive_summary, "weekly_executive_summary", 38, self._should_run_scheduled_job, CronTrigger(day_of_week=config.weekly_executive_summary_days, hour=weekly_h, minute=weekly_m, timezone=tz))
         await self._schedule_stateful_job(self._run_monthly_executive_summary, "monthly_executive_summary", 42, self._should_run_scheduled_job, CronTrigger(day=config.monthly_summary_day, hour=config.monthly_summary_hour, minute=config.monthly_summary_minute, timezone=tz))
 
-        # --- Category 4: Optional Engineering Audit Jobs (Disabled by default; handled by CI / make phase-audit) ---
-        if config.enable_engineering_audit_jobs:
-            self._schedule_stateless(self._run_meta_twin_audit, "meta_twin_audit", 4, config.meta_twin_audit_interval_mins)
-            health_h, health_m = self._parse_dynamic_hf_time(config, offset_hours=3)
-            await self._schedule_stateful_job(self._run_architecture_health_audit, "architecture_health_audit", 40, self._should_run_scheduled_job, CronTrigger(day_of_week=config.architecture_health_audit_days, hour=health_h, minute=health_m, timezone=tz))
-            retro_h, retro_m = self._parse_dynamic_hf_time(config, offset_hours=4)
-            await self._schedule_stateful_job(self._run_engineering_retrospective, "weekly_engineering_retro", 41, self._should_run_scheduled_job, CronTrigger(day_of_week=config.weekly_engineering_retro_days, hour=retro_h, minute=retro_m, timezone=tz))
-            await self._schedule_stateful_job(self._run_monthly_agent_rules_compaction, "monthly_agent_rules_compaction", 43, self._should_run_scheduled_job, CronTrigger(day=config.monthly_agent_rules_compaction_day, hour=config.monthly_agent_rules_compaction_hour, minute=config.monthly_agent_rules_compaction_minute, timezone=tz))
-            await self._schedule_stateful_job(self._run_infrastructure_audit, "infrastructure_audit", 48, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=config.maintenance_audit_minute, timezone=tz))
-            await self._schedule_stateful_job(self._run_api_deprecation_scan, "api_deprecation_scan", 50, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=(config.maintenance_audit_minute + 15) % 60, timezone=tz))
-            await self._schedule_stateful_job(self._run_tech_debt_audit, "tech_debt_audit", 45, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=(config.maintenance_audit_minute + 30) % 60, timezone=tz))
-            await self._schedule_stateful_job(self._run_ssot_audit, "ssot_audit", 47, self._should_run_scheduled_job, CronTrigger(day_of_week=config.maintenance_audit_days, hour=config.maintenance_audit_hour, minute=(config.maintenance_audit_minute + 45) % 60, timezone=tz))
-
     # Delegation Methods
     async def _run_system_probe(self) -> None: await patrol.run_system_probe()
     async def _run_log_patrol(self) -> None: await patrol.run_log_patrol()
     async def _cleanup_system_probes(self) -> bool: return await cleanup_patrol.cleanup_system_probes()
-    async def _run_tech_debt_audit(self) -> None: await tech_debt_patrol.run_tech_debt_audit()
-    async def _run_ssot_audit(self) -> None: await tech_debt_patrol.run_ssot_audit()
-    async def _run_monthly_agent_rules_compaction(self) -> None: await agent_rules_compaction.run_monthly_agent_rules_compaction()
-    async def _run_infrastructure_audit(self) -> None: await patrol_infra.run_infrastructure_audit()
     async def _run_prune_stale_leads(self) -> bool: return await leads_patrol.run_prune_stale_leads()
     async def _run_whitelist_crawler_patrol(self) -> int: return await crawler_patrol.run_whitelist_crawler_patrol()
     async def _analyze_token_usage(self) -> bool: return await sentinel_patrol.analyze_token_usage()
@@ -238,19 +217,7 @@ class SchedulerService:
     @API_RETRY_POLICY
     async def _run_monthly_executive_summary(self) -> None:
         await report_service.generate_monthly_executive_summary()
-    async def _run_api_deprecation_scan(self) -> None: await sentinel_patrol.run_api_deprecation_scan()
     async def _run_task_dispatcher(self) -> None: await task_dispatcher.run_task_dispatcher()
-    async def _run_architecture_health_audit(self) -> None:
-        verdict = await architecture_patrol.run_architecture_health_audit()
-        logger.info(
-            "architecture_health_audit status=%s errors=%s baseline_errors=%s",
-            verdict.get("status"),
-            verdict.get("errors"),
-            verdict.get("baseline_errors"),
-        )
-
-    @API_RETRY_POLICY
-    async def _run_engineering_retrospective(self) -> None: await tech_debt_patrol.run_engineering_retrospective()
 
     @API_RETRY_POLICY
     async def _run_auto_fetch_leads(self) -> bool:
@@ -262,10 +229,6 @@ class SchedulerService:
     @API_RETRY_POLICY
     async def _run_market_report(self) -> bool:
         return await leads_patrol.run_market_report()
-
-    async def _run_meta_twin_audit(self) -> None:
-        from .system.meta_twin_service import meta_twin_service
-        await meta_twin_service.run_telemetry_audit()
 
     @staticmethod
     def build_manual_job_map(svc: Any) -> dict[str, Callable[..., Any]]:
@@ -284,10 +247,6 @@ class SchedulerService:
             "daily_executive_summary": svc._run_daily_executive_summary,
             "weekly_executive_summary": svc._run_weekly_executive_summary,
             "monthly_executive_summary": svc._run_monthly_executive_summary,
-            "tech_debt_audit": svc._run_tech_debt_audit,
-            "api_deprecation_scan": svc._run_api_deprecation_scan,
-            "meta_twin_audit": svc._run_meta_twin_audit,
-            "monthly_agent_rules_compaction": svc._run_monthly_agent_rules_compaction,
         }
 
     def get_manual_job_map(self) -> dict[str, Callable[..., Any]]:

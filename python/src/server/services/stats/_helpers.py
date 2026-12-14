@@ -23,7 +23,6 @@ AI_SCORE_RULES: dict[str, int] = {
 }
 
 STATELESS_PATROL_JOBS: frozenset[str] = frozenset({"system_probe", "log_patrol", "task_dispatcher"})  # 合法
-BIWEEKLY_JOBS: frozenset[str] = frozenset({"tech_debt_audit", "api_deprecation_scan"})  # 合法
 
 WORK_START_HOUR = 9
 WORK_END_HOUR = 18

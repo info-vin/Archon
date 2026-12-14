@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ...repositories.base_repository import BaseRepository
-from ._helpers import BIWEEKLY_JOBS, DEFAULT_ERROR_THRESHOLD, STATELESS_PATROL_JOBS
+from ._helpers import DEFAULT_ERROR_THRESHOLD, STATELESS_PATROL_JOBS
 from .domains.agent_metrics import CommanderTrendDTO, ForceReadinessDTO
 from .metrics import MetricsManager
 from .performance import AgentXPStatDTO, PerformanceManager
@@ -158,8 +158,6 @@ class StatsService(BaseRepository):
                         job_type = "stateful_daily"
                         if display_id in STATELESS_PATROL_JOBS:
                             job_type = "stateless_patrol"
-                        elif display_id in BIWEEKLY_JOBS:
-                            job_type = "stateful_biweekly"
 
                         # Deduplicate (preferring the active loop over the initial delay if both exist)
                         existing_job = next((j for j in clockwork_jobs if j["id"] == display_id), None)
@@ -194,7 +192,7 @@ class StatsService(BaseRepository):
                         clockwork_jobs.append({
                             "id": job_id,
                             "name": job_id.replace("_", " ").title(),
-                            "type": "stateful_daily" if job_id not in BIWEEKLY_JOBS else "stateful_biweekly",
+                            "type": "stateful_daily",
                             "last_run": row["value"],
                             "next_run": None,
                             "status": "completed"
