@@ -200,7 +200,7 @@ def _render_editorial_body(payload: BriefingDeckPayload, p: _ThemePalette, font:
   .story-p {{ font-size: 14.5px; line-height: 1.7; color: #44403C; }}
   .sidebar {{ border-left: 1px solid {p['soft_rule']}; padding-left: 32px; display: flex; flex-direction: column; justify-content: space-between; }}
   .stat-row {{ display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid #E7E5E4; }}
-  .stat-num {{ font-size: 30px; font-weight: 700; color: {p['accent']}; line-height: 1.15; }}
+  .stat-num {{ font-size: 22px; font-weight: 700; color: {p['accent']}; line-height: 1.25; word-break: keep-all; }}
   .stat-label {{ margin-top: 4px; font-size: 12px; color: {p['muted']}; line-height: 1.45; }}
   .sources-title {{ font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: #78716C; text-transform: uppercase; margin-bottom: 8px; }}
   .callout-group {{ display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }}

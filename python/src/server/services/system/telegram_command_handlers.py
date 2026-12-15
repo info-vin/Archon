@@ -225,7 +225,20 @@ async def send_task_completion_notification(
     formatted_body = _format_completion_body(content)
     red_flags = GuardrailService.find_red_flags(formatted_body, config.blog_forbidden_terms)
     flag_banner = f"\n🚩 紅旗檢出：{', '.join(red_flags)}" if red_flags else ""
-    markdown_msg = f"{icon} **工單 `{task_id[:8]}` {status_label}**\n主題：{clean_title[:100]}{flag_banner}\n\n{formatted_body}"
+    score_banner = ""
+    if success:
+        from src.server.schemas.blog_quality_settings import BlogQualityConfig
+        from src.server.services.settings_service import load_settings_model
+
+        try:
+            blog_cfg = load_settings_model(BlogQualityConfig, get_supabase_client())
+        except Exception:
+            blog_cfg = BlogQualityConfig()
+        score, score_reasons = GuardrailService.score_b2b_article(clean_title, formatted_body, config=blog_cfg)
+        if score < blog_cfg.blog_min_send_score:
+            reason_preview = "；".join(score_reasons[:2]) if score_reasons else "未達品質標準"
+            score_banner = f"\n⚠️ 品質評分 {score}/100（未達 {blog_cfg.blog_min_send_score} 分門檻，建議補強後再對外使用）：{reason_preview}"
+    markdown_msg = f"{icon} **工單 `{task_id[:8]}` {status_label}**\n主題：{clean_title[:100]}{flag_banner}{score_banner}\n\n{formatted_body}"
     html_chunks = telegram_service.split_message_chunks(markdown_report_to_telegram_html(markdown_msg))
     overall_ok = True
     for chunk in html_chunks:

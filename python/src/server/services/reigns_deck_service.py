@@ -275,7 +275,7 @@ class ReignsDeckService(BaseRepository):
         resolved_company = (company_name or "").strip() or email.split("@")[-1].split(".")[0].upper()
         ending_info = ENDINGS_CATALOG.get(ending_key, ENDINGS_CATALOG["victory"])
         blind_spots = diagnostic["blind_spots"] or ["本次決策過程未暴露顯著高危盲點，建議聚焦規模化標準交付。"]
-        agendas = diagnostic["agenda_topics"] or ["盤點最高重複性人工流程，設計 14 天低風險試點。"]
+        agendas = diagnostic["agenda_topics"] or ["盤點最高重複性人工流程，設計低風險單一場景試點。"]
 
         columns: list[BriefingColumn] = [
             {

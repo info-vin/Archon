@@ -205,7 +205,8 @@ async def _handle_deep_research_action(
     else:
         instruction = (
             f"針對「{company}（{lead.get('industry') or '企業'}）- {job_title}」執行深度公司背調、痛點與解法分析，"
-            "並務必產出「分階段導入時程與里程碑」（含 Day 1 20 分鐘架構對焦、Week 1-2 PoC 驗證、Week 3-4 MVP 上線與驗收指標）。"
+            "並務必產出「分階段導入時程與里程碑」（含 Day 1 20 分鐘架構對焦、Stage 1 單一高頻場景 PoC 與前置資料/API 條件、"
+            "Stage 2 生產級整合之合理預估週期與可量化驗收指標；依公司規模與系統複雜度估算，禁止套用固定 14/30 天模板）。"
         )
         target_uuid = AgentUUIDs.MARKET_BOT
     assignee_id, assignee_name = normalize_agent_identity(target_uuid)

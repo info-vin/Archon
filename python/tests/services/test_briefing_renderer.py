@@ -104,20 +104,26 @@ def test_payload_builders_do_not_fabricate_default_metrics() -> None:
     assert ed["metrics"][1]["metric_value"] == f"{NotificationConfig().b2b_meeting_minutes} 分鐘"
 
     cfg = NotificationConfig()
-    sw = build_swiss_deck_payload(company="測試公司", job_title="工程師", config=cfg)
+    sw = build_swiss_deck_payload(company="測試_公司", job_title="工程師", config=cfg)
     assert [c["metric_value"] for c in sw["columns"]] == [
         "ZERO",
-        f"{cfg.poc_days_label}–{cfg.mvp_days_label}",
+        "分階段",
         f"{cfg.b2b_meeting_minutes} MIN",
     ]
+    assert "_" not in sw["headline"]
+    assert sw["scqa_complication"] != sw["columns"][0]["body"]
+    assert "14 天" not in sw["headline"] and "30 天" not in sw["headline"]
+    assert "14 天" not in ed["sidebar_callouts"][1]["body"] and "30 天" not in ed["sidebar_callouts"][1]["body"]
     assert sw.get("scqa_situation") and sw.get("scqa_complication")
 
     from src.server.services.system.briefing_payloads import build_bmc_deck_payload
 
-    bmc = build_bmc_deck_payload(target_title="測試潛客", references=["衛利生物科技"], config=cfg)
+    bmc = build_bmc_deck_payload(target_title="測試潛客", references=["衛利生物科技"], industry="生醫", config=cfg)
     assert set((bmc.get("bmc_blocks") or {}).keys()) == {"kp", "ka", "kr", "vp", "cr", "ch", "cs", "cost", "rev"}
     bmc_html = render_briefing_html(bmc, BriefingTheme.BMC, config=cfg)
     assert "衛利生物科技" in bmc_html and "INTERNAL BMC" in bmc_html
+    assert "14 天" not in bmc_html and "30 天" not in bmc_html
+    assert "醫療/製造合規" not in bmc_html
 
 
 @pytest.mark.asyncio
@@ -280,13 +286,57 @@ def test_briefing_payloads_strips_markdown_emoji_and_filters_red_flag_blog_ref()
     assert "API 中介層" in a2
     assert "1. 目前 RAG" in a3 and "2. 預計何時" in a3
 
-    # Regression: Phase 5.40 aligned SALES_PITCH format maps cleanly into Swiss SCQA columns
+    # Regression: Phase 6.6 grounded SALES_PITCH format maps cleanly into Swiss SCQA columns
     scqa_pitch = (
-        "- 現況 (As-Is) 與不作為代價：醫療數據庫直連 LLM 缺乏稽核層，試錯成本擴大。\n"
-        "- 目標 (To-Be) 與時程：不換核心系統，Day 1 20 分鐘對焦 → 14 天 PoC → 30 天 MVP。\n"
+        "- 現況 (As-Is) 與不作為代價：醫療數據庫直連 LLM 缺乏稽核層。試錯成本持續擴大。\n"
+        "- 目標 (To-Be) 與時程：不換核心系統，20 分鐘對焦 → 單一場景 PoC（需提供唯讀 API 與測試資料）→ 生產級落地。\n"
         "- 探索提問 (Discovery)：1. 目前幻覺檢核點為何？ 2. 哪段資料交換最拖慢交付？"
     )
     scqa_deck = build_swiss_deck_payload(company="衛利生物科技", job_title="全端工程師", pitch_content=scqa_pitch)
-    assert "試錯成本擴大" in scqa_deck["columns"][0]["body"]
-    assert "14 天 PoC" in scqa_deck["columns"][1]["body"]
+    assert "試錯成本持續擴大" in scqa_deck["columns"][0]["body"]
+    assert "單一場景 PoC" in scqa_deck["columns"][1]["body"]
+    assert scqa_deck["columns"][1]["metric_value"] == "分階段"
+    assert scqa_deck["scqa_complication"] == "試錯成本持續擴大"
     assert "1. 目前幻覺檢核點為何" in scqa_deck["columns"][2]["body"]
+
+
+@pytest.mark.asyncio
+async def test_sales_pitch_enables_search_grounding_and_eeat_gate() -> None:
+    from types import SimpleNamespace
+
+    from src.server.services.marketing.sales_pitch import SalesPitchGenerator
+
+    draft_resp = SimpleNamespace(
+        text="- 現況 (As-Is)：整合斷點。\n- 目標 (To-Be) 與時程：單一場景 PoC。\n- 探索提問 (Discovery)：1. 瓶頸為何？",
+        usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=20),
+    )
+    low_judge = SimpleNamespace(
+        text='{"expertise": 2, "trust": 2, "experience": 2, "actionability": 2, "authority": 2, "weaknesses": ["缺少前置條件"]}',
+        usage_metadata=None,
+    )
+    rewrite_resp = SimpleNamespace(
+        text="- 現況 (As-Is) 與不作為代價：跨系統人工轉檔。\n- 目標 (To-Be) 與時程：需先取得唯讀 API 與樣本資料再啟動 PoC。\n- 探索提問 (Discovery)：1. 權限控管節點為何？",
+        usage_metadata=SimpleNamespace(prompt_token_count=12, candidates_token_count=25),
+    )
+    high_judge = SimpleNamespace(
+        text='{"expertise": 5, "trust": 5, "experience": 4, "actionability": 5, "authority": 4, "weaknesses": []}',
+        usage_metadata=None,
+    )
+    with (
+        patch("src.server.services.marketing.sales_pitch.get_gemini_api_keys", new_callable=AsyncMock, return_value=["k1"]),
+        patch("src.server.services.credential_service.credential_service.get_credentials_by_category", new_callable=AsyncMock, return_value={}),
+        patch("src.server.services.settings_service.load_settings_model", side_effect=lambda cls, _sb: cls()),
+        patch("src.server.services.marketing.sales_pitch._fetch_rag_case_evidence", new_callable=AsyncMock, return_value=""),
+        patch("src.server.services.marketing.sales_pitch._fetch_company_website_snippet", new_callable=AsyncMock, return_value=""),
+        patch(
+            "src.server.services.marketing.sales_pitch.generate_content_with_fallback",
+            new_callable=AsyncMock,
+            side_effect=[draft_resp, low_judge, rewrite_resp, high_judge],
+        ) as mock_gen,
+    ):
+        res = await SalesPitchGenerator(MagicMock()).generate_pitch("士盟集團", "AI應用專案工程師")
+
+    assert "唯讀 API" in res["content"]
+    assert res["ai_score"] >= 85
+    gen_cfg = mock_gen.await_args_list[0].kwargs["config"]
+    assert gen_cfg.tools and any(getattr(t, "google_search", None) is not None for t in gen_cfg.tools)

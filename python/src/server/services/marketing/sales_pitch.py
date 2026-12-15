@@ -215,36 +215,65 @@ class SalesPitchGenerator:
                 content_lines.append(f"Company Website Snapshot:\n{site_snippet}")
             user_contents = "\n".join(content_lines)
 
+            pitch_tools: types.ToolListUnion | None = (
+                [types.Tool(google_search=types.GoogleSearch())]
+                if notif_cfg.pitch_enable_search_grounding
+                else None
+            )
+            gen_cfg = types.GenerateContentConfig(system_instruction=sys_prompt, tools=pitch_tools)
+
             response = await generate_content_with_fallback(
                 model=marketing_model,
                 contents=user_contents,
-                config=types.GenerateContentConfig(system_instruction=sys_prompt),
+                config=gen_cfg,
                 candidate_keys=candidate_keys,
                 max_retries=2,
                 client_cls=genai.Client,
                 context_label="SalesPitchGenerator",
             )
             pitch_text = response.text or "AI Error"
-            issues = GuardrailService.find_b2b_quality_issues(
-                pitch_text,
-                context_text=user_contents,
-                max_chars=notif_cfg.pitch_max_chars,
+            from ...schemas.blog_quality_settings import BlogQualityConfig
+            from ...utils import safe_json_loads
+            from .blog_research_audit import evaluate_eeat_judge
+
+            blog_cfg = load_settings_model(BlogQualityConfig, self.supabase_client)
+            max_chars = notif_cfg.pitch_max_chars if notif_cfg.pitch_max_chars > 0 else None
+
+            async def _judge_gen(c: str, sp: str, lbl: str) -> tuple[str, dict[str, Any]]:
+                jr = await generate_content_with_fallback(
+                    model=marketing_model, contents=c,
+                    config=types.GenerateContentConfig(system_instruction=sp, response_mime_type="application/json"),
+                    candidate_keys=candidate_keys, max_retries=1, client_cls=genai.Client, context_label=lbl,
+                )
+                txt = jr.text or ""
+                return txt, safe_json_loads(txt) if txt else {}
+
+            issues = GuardrailService.find_b2b_quality_issues(pitch_text, context_text=user_contents, max_chars=max_chars)
+            l2 = (
+                await evaluate_eeat_judge(_judge_gen, f"{company} - {job_title}", pitch_text, user_contents, blog_cfg)
+                if pitch_text != "AI Error" and not issues
+                else None
             )
-            if issues and pitch_text != "AI Error":
+            ai_score: int | None = l2[0] if l2 is not None else None
+            feedback = list(issues) + (l2[1] if l2 is not None and l2[0] < blog_cfg.blog_min_send_score else [])
+            if feedback and pitch_text != "AI Error":
                 rewrite_prompt = (
                     f"{user_contents}\n\n[Draft]\n{pitch_text}\n\n"
-                    f"[Quality Gate Feedback — Rewrite once to fix]: {'; '.join(issues)}"
+                    f"[Quality Gate Feedback (Target >= {blog_cfg.blog_min_send_score}) — Rewrite once to fix]: {'; '.join(feedback)}"
                 )
                 response = await generate_content_with_fallback(
                     model=marketing_model,
                     contents=rewrite_prompt,
-                    config=types.GenerateContentConfig(system_instruction=sys_prompt),
+                    config=gen_cfg,
                     candidate_keys=candidate_keys,
                     max_retries=2,
                     client_cls=genai.Client,
                     context_label="SalesPitchGenerator.rewrite",
                 )
                 pitch_text = response.text or pitch_text
+                l2_final = await evaluate_eeat_judge(_judge_gen, f"{company} - {job_title}", pitch_text, user_contents, blog_cfg)
+                if l2_final is not None:
+                    ai_score = l2_final[0]
 
             # Token Logging
             try:
@@ -263,6 +292,7 @@ class SalesPitchGenerator:
 
             return {
                 "content": pitch_text,
+                "ai_score": ai_score,
                 "references": [],
                 "track": track,
                 "linkedin_xray_url": build_linkedin_xray_url(company, roles=crawler_cfg.linkedin_xray_roles),

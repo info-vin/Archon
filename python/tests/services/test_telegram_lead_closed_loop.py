@@ -302,6 +302,7 @@ async def test_sales_pitch_injects_rag_case_evidence() -> None:
             "src.server.services.search.rag_service.RAGService.perform_rag_query",
             new=AsyncMock(return_value=(True, {"results": [{"title": "製造業 AI 案例", "content": "導入自動化稽核省下 40% 人力"}]})),
         ),
+        patch("src.server.services.marketing.blog_research_audit.evaluate_eeat_judge", new=AsyncMock(return_value=None)),
         patch("src.server.services.marketing.sales_pitch.generate_content_with_fallback", side_effect=_fake_generate),
     ):
         res = await SalesPitchGenerator(MagicMock()).generate_pitch(
@@ -371,6 +372,7 @@ async def test_sales_pitch_rewrites_once_on_ungrounded_percentage() -> None:
         patch("src.server.services.marketing.sales_pitch.prompt_service.get_prompt", return_value="sys"),
         patch("src.server.services.marketing.sales_pitch._fetch_rag_case_evidence", new=AsyncMock(return_value="")),
         patch("src.server.services.marketing.sales_pitch._fetch_company_website_snippet", new=AsyncMock(return_value="專注證券交易系統")),
+        patch("src.server.services.marketing.blog_research_audit.evaluate_eeat_judge", new=AsyncMock(return_value=None)),
         patch("src.server.services.marketing.sales_pitch.generate_content_with_fallback", new=AsyncMock(side_effect=[first_resp, second_resp])) as mock_gen,
         patch("src.server.services.marketing.sales_pitch.TokenUsageService.log_usage", new=AsyncMock()),
     ):
