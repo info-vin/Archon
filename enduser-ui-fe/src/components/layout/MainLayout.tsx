@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { MenuIcon, UserIcon, SettingsIcon, LogOutIcon, ShieldCheckIcon, LayoutGridIcon, PaletteIcon, CheckCircleIcon } from '../../components/Icons.tsx';
+import { MenuIcon, UserIcon, SettingsIcon, LogOutIcon, LayoutGridIcon, CheckCircleIcon } from '../../components/Icons.tsx';
 import LiveClock from '../../components/LiveClock.tsx';
 import UserAvatar from '../../components/UserAvatar.tsx';
 import { BrandLogo } from '../../components/BrandLogo.tsx';
@@ -18,8 +18,6 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [sidebarWidth, setSidebarWidth] = useState(256); // Default w-64
     const [isResizing, setIsResizing] = useState(false);
     const isCollapsed = sidebarWidth < 120;
-
-    const [cartCount, setCartCount] = useState(0);
 
     useEffect(() => {
         const handleMouseMove = (e: MouseEvent) => {
@@ -46,32 +44,6 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         };
     }, [isResizing]);
 
-    useEffect(() => {
-        // Simple poll for cart count (shortlisted leads)
-        const fetchCart = async () => {
-            try {
-               // We might need a lightweight API for this, but reusing getLeads for now
-               // TODO: Optimize with specific endpoint
-               // Using direct fetch to avoid circular deps if api.ts imports layout? Unlikely.
-               // Assuming api is available via imports.
-               // Actually we need to import api at top level.
-               const { api } = await import('../../services/api.ts');
-               const leads = await api.getLeads();
-               const count = leads.filter((l: any) => l.status === 'shortlisted').length;
-               setCartCount(count);
-            } catch (e) {
-                console.error("Failed to fetch cart count", e);
-            }
-        };
-        
-        if (hasPermission('leads:view:all')) {
-            fetchCart();
-            // Poll every 10s to keep in sync
-            const interval = setInterval(fetchCart, 10000);
-            return () => clearInterval(interval);
-        }
-    }, [hasPermission]);
-
     return (
         <div className="flex flex-col md:flex-row h-[100dvh] md:h-screen bg-background text-foreground overflow-hidden">
             <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-4 focus:bg-background focus:text-foreground focus:ring-2 focus:ring-primary focus:outline-none">
@@ -88,7 +60,7 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 />
 
                 <div className={`p-6 border-b border-border flex ${isCollapsed ? 'justify-center' : 'justify-between'} items-center bg-card/50 backdrop-blur`}>
-                    <Link to={user?.role?.toLowerCase() === 'marketing' ? "/brand" : "/dashboard"} className="flex items-center transition-transform hover:scale-105 active:scale-95">
+                    <Link to="/dashboard" className="flex items-center transition-transform hover:scale-105 active:scale-95">
                         <BrandLogo className="w-10 h-10" />
                     </Link>
                 </div>
@@ -105,22 +77,6 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                             <Link to="/stats" title={isCollapsed ? "HR Dashboard" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith('/stats') ? 'bg-secondary' : ''} transition-all`}>
                                 <SettingsIcon className={`w-5 h-5 text-cyan-500 dark:text-cyan-400 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
                                 <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>HR Dashboard</span>
-                            </Link>
-                        </li>
-                    )}
-                    {hasPermission('leads:view:all') && (
-                        <li className="mb-2 w-full">
-                            <Link to="/marketing" title={isCollapsed ? "Sales Intel" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith('/marketing') ? 'bg-secondary' : ''} transition-all`}>
-                                <ShieldCheckIcon className={`w-5 h-5 text-blue-500 dark:text-blue-400 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
-                                <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>Sales Intel</span>
-                            </Link>
-                        </li>
-                    )}
-                    {hasPermission('brand:manage') && (
-                        <li className="mb-2 w-full">
-                            <Link to="/brand" title={isCollapsed ? "Brand Hub" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith('/brand') ? 'bg-secondary' : ''} transition-all`}>
-                                <PaletteIcon className={`w-5 h-5 text-purple-500 dark:text-purple-400 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
-                                <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>Brand Hub</span>
                             </Link>
                         </li>
                     )}
@@ -184,7 +140,7 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 </div>
             </nav>
             {isSidebarOpen && <div className="fixed inset-0 bg-black/50 z-40 md:hidden" onClick={() => setIsSidebarOpen(false)}></div>}
-            <main id="main-content" className={`flex-1 flex flex-col ${location.pathname === '/brand' ? 'h-screen overflow-hidden' : 'overflow-y-auto overscroll-contain'} bg-background pb-16 md:pb-0`}>
+            <main id="main-content" className="flex-1 flex flex-col overflow-y-auto overscroll-contain bg-background pb-16 md:pb-0">
                 {/* Mobile Header */}
                 <header className="md:hidden flex items-center justify-between p-6 border-b border-border bg-background/80 backdrop-blur z-30 sticky top-0">
                     <LiveClock />
@@ -203,7 +159,7 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                     </div>
                 </header>
                 
-                <div className={`flex-1 ${location.pathname === '/brand' || location.pathname === '/approvals' ? 'p-0 overflow-hidden' : 'p-4 md:p-8'}`}>
+                <div className={`flex-1 ${location.pathname === '/approvals' ? 'p-0 overflow-hidden' : 'p-4 md:p-8'}`}>
                     {children}
                 </div>
             </main>
@@ -214,24 +170,6 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                     <LayoutGridIcon className="w-6 h-6" />
                     <span className="text-[10px] mt-1">Home</span>
                 </Link>
-                
-                {hasPermission('leads:view:all') && (
-                    <Link to="/marketing" className={`flex flex-col items-center justify-center p-2 rounded-lg ${location.pathname.startsWith('/marketing') ? 'text-primary' : 'text-muted-foreground'}`}>
-                        <ShieldCheckIcon className="w-6 h-6 text-blue-500 dark:text-blue-400" />
-                        <span className="text-[10px] mt-1">Leads</span>
-                    </Link>
-                )}
-
-                {hasPermission('leads:view:all') && (
-                    <Link to="/sales-cart" className={`flex flex-col items-center justify-center p-2 rounded-lg ${location.pathname.startsWith('/sales-cart') ? 'text-primary' : 'text-muted-foreground'}`}>
-                         {/* TODO: Add ShoppingCartIcon */}
-                        <div className="relative">
-                            <MenuIcon className="w-6 h-6 rotate-90 text-blue-500 dark:text-blue-400" /> {/* Temporary Icon */}
-                            {cartCount > 0 && <span className="absolute -top-1 -right-1 bg-primary text-primary-foreground text-[9px] w-3 h-3 flex items-center justify-center rounded-full animate-bounce">{cartCount}</span>}
-                        </div>
-                        <span className="text-[10px] mt-1">Cart</span>
-                    </Link>
-                )}
 
                 <button type="button"
                     onClick={() => setIsSidebarOpen(true)}

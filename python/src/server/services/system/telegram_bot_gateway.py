@@ -17,7 +17,7 @@ import httpx
 from src.agents.approval_manager import AgentApprovalManager
 from src.agents.workflow import WorkflowEngine
 from src.server.config.logfire_config import get_logger
-from src.server.schemas.settings import NetworkConfig, NotificationConfig
+from src.server.schemas.settings import NotificationConfig
 from src.server.services.guardrail_service import GuardrailService
 
 from .telegram_blog_handlers import (
@@ -162,7 +162,6 @@ class TelegramBotGateway:
         preview_url = (
             await create_telegraph_preview(title, content, cfg) if (content and not red_flags) else None
         )
-        edit_url = f"{NetworkConfig().frontend_url.rstrip('/')}/brand"
         payload = build_blog_card_payload(
             post_id,
             title,
@@ -174,7 +173,7 @@ class TelegramBotGateway:
             used_references=used_references,
             red_flags=red_flags,
             preview_url=preview_url,
-            edit_url=edit_url,
+            edit_url=None,
             config=cfg,
         )
         from .telegram_blog_handlers import send_editorial_approval_photo

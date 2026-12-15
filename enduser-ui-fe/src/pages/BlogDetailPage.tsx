@@ -4,7 +4,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../services/api';
 import { BlogPost } from '../types.ts';
-import { RAGCitation } from '../features/marketing/components/RAGCitation';
+import { RAGCitation } from '../components/common/RAGCitation';
 import { MermaidRenderer } from '../components/MermaidRenderer';
 import { DEFAULT_BLOG_COVER_IMAGE, handleBlogCoverError } from '../utils/blogFallback';
 

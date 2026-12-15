@@ -11,15 +11,12 @@ import BlogPage from './pages/BlogPage.tsx';
 import BlogDetailPage from './pages/BlogDetailPage.tsx';
 import SettingsPage from './pages/SettingsPage.tsx';
 import StatsPage from './pages/StatsPage.tsx';
-import MarketingPage from './pages/MarketingPage.tsx';
 import TeamManagementPage from './pages/TeamManagementPage.tsx';
-import BrandPage from './pages/BrandPage.tsx';
 import { ManagerNexus } from './pages/ManagerNexus.tsx';
 import ApprovalsPage from './pages/ApprovalsPage.tsx';
 import PublicLayout from './components/layout/PublicLayout.tsx';
 import MainLayout from './components/layout/MainLayout.tsx';
-import SolutionsPage from './features/marketing/SolutionsPage.tsx';
-import SalesCartPage from './pages/SalesCartPage.tsx';
+import SolutionsPage from './features/solutions/SolutionsPage.tsx';
 import GamePage from './pages/GamePage.tsx';
 import { ROUTES } from '@/lib/routes';
 
@@ -86,36 +83,6 @@ export const AppRoutes: React.FC = () => {
         }
       />
       <Route
-        path="/marketing"
-        element={
-          <ProtectedRoute>
-            <MainLayout>
-              <MarketingPage />
-            </MainLayout>
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/brand"
-        element={
-          <ProtectedRoute>
-            <MainLayout>
-              <BrandPage />
-            </MainLayout>
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/sales-cart"
-        element={
-          <ProtectedRoute>
-            <MainLayout>
-              <SalesCartPage />
-            </MainLayout>
-          </ProtectedRoute>
-        }
-      />
-      <Route
         path="/team"
         element={
           <ProtectedRoute>
@@ -144,11 +111,6 @@ export const AppRoutes: React.FC = () => {
             </MainLayout>
           </AdminRoute>
         }
-      />
-      {/* Legacy route redirects to unified AI Asset Hub */}
-      <Route
-        path="/brand/editor/:id"
-        element={<Navigate to="/brand" replace />}
       />
       <Route
         path="/manager"
