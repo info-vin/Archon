@@ -134,8 +134,22 @@ class TestLeadsPatrol:
         ):
             ok = await leads_patrol.run_market_report()
         assert ok is True
-        assert task_svc_mock.create_task.await_count == 2
+        assert task_svc_mock.create_task.await_count == 1
         agent_svc_mock.run_agent_task.assert_not_awaited()
+
+        from src.server.services.scheduler.jobs import sales_radar_patrol
+
+        monkeypatch.setattr(sales_radar_patrol, "log_patrol_event", lambda *a, **kw: events.append((a, kw)))
+        monkeypatch.setattr(sales_radar_patrol, "get_supabase_client", lambda: MagicMock())
+        monkeypatch.setattr(sales_radar_patrol, "run_lead_followup_reminders", AsyncMock(return_value=0))
+        monkeypatch.setattr(sales_radar_patrol, "get_default_project_id", lambda *_a, **_kw: "proj-1")
+        with patch(
+            "src.server.repositories.base_repository.BaseRepository.execute_query",
+            return_value=(True, {"data": lead_rows}),
+        ):
+            ok_radar = await sales_radar_patrol.run_alice_sales_radar()
+        assert ok_radar is True
+        assert task_svc_mock.create_task.await_count == 2
         tg_svc_mock.send_message.assert_awaited_once()
         tg_gw_mock.send_lead_action_card.assert_awaited_once()
 
@@ -160,7 +174,7 @@ class TestLeadsPatrol:
         monkeypatch.setattr("src.server.services.settings_service.SettingsService", lambda: settings_inst)
 
         sched = MagicMock()
-        sched._get_last_run = AsyncMock(side_effect=[today_dt, None])
+        sched._get_last_run = AsyncMock(side_effect=[today_dt, today_dt, None])
         await leads_patrol.check_and_resume_dag(sched)
         sched._trigger_stateful_daily_event.assert_called_once()
 

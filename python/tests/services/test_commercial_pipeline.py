@@ -5,7 +5,7 @@ import pytest
 from src.server.services.crawling.clients.job104_client import JobData
 from src.server.services.crawling.lead_evaluator import LeadJudgeResult
 from src.server.services.job_board_service import JobBoardService
-from src.server.services.scheduler.jobs import leads_patrol, sentinel_patrol
+from src.server.services.scheduler.jobs import sentinel_patrol
 
 
 @pytest.mark.asyncio
@@ -83,10 +83,11 @@ async def test_sentinel_patrol_limits_top3_and_auto_publishes_blog(mock_sb_clien
 
 
 @pytest.mark.asyncio
-@patch("src.server.services.scheduler.jobs.leads_patrol.get_supabase_client")
+@patch("src.server.services.scheduler.jobs.sales_radar_patrol.get_supabase_client")
 @patch("src.server.services.system.telegram_service.TelegramService.send_message", new_callable=AsyncMock)
 async def test_leads_patrol_pushes_qualified_battlecard(mock_tg_send, mock_sb_client):
-    """Verifies Bob market report only filters for qualified leads and dispatches to Telegram."""
+    """Verifies Alice sales radar filters for qualified leads and dispatches to Telegram."""
+    from src.server.services.scheduler.jobs import sales_radar_patrol
     mock_sb = MagicMock()
     mock_sb_client.return_value = mock_sb
 
@@ -112,7 +113,7 @@ async def test_leads_patrol_pushes_qualified_battlecard(mock_tg_send, mock_sb_cl
         mock_task.return_value = (True, {"task": {"id": "task_mkt_1"}})
         mock_tg_send.return_value = True
 
-        await leads_patrol.run_market_report()
+        await sales_radar_patrol.run_alice_sales_radar()
 
         # Must send Telegram concise radar overview
         assert mock_tg_send.called

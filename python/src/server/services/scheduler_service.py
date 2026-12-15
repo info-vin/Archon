@@ -26,6 +26,7 @@ from src.server.services.scheduler.jobs import (
     crawler_patrol,
     leads_patrol,
     patrol,
+    sales_radar_patrol,
     sentinel_patrol,
     task_dispatcher,
 )
@@ -223,8 +224,13 @@ class SchedulerService:
     async def _run_auto_fetch_leads(self) -> bool:
         ok = await leads_patrol.run_auto_fetch_leads()
         if ok:
+            self._trigger_stateful_daily_event(self._run_alice_sales_radar, "alice_sales_radar")
             self._trigger_stateful_daily_event(self._run_market_report, "bob_market_report")
         return ok
+
+    @API_RETRY_POLICY
+    async def _run_alice_sales_radar(self) -> bool:
+        return await sales_radar_patrol.run_alice_sales_radar()
 
     @API_RETRY_POLICY
     async def _run_market_report(self) -> bool:
@@ -239,6 +245,7 @@ class SchedulerService:
             "task_dispatcher": svc._run_task_dispatcher,
             "system_probe_cleanup": svc._cleanup_system_probes,
             "alice_auto_fetch": svc._run_auto_fetch_leads,
+            "alice_sales_radar": svc._run_alice_sales_radar,
             "bob_market_report": svc._run_market_report,
             "prune_stale_leads": svc._run_prune_stale_leads,
             "whitelist_crawler_patrol": svc._run_whitelist_crawler_patrol,

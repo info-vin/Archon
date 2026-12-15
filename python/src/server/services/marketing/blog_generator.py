@@ -11,10 +11,15 @@ from ...repositories.base_repository import BaseRepository
 from ...schemas.blog_quality_settings import BlogQualityConfig
 from ...utils import safe_json_loads
 from ..guardrail_service import GuardrailService
-from ..librarian_service import LibrarianService
 from ..prompt_service import prompt_service
 from ..settings_service import load_settings_model
 from ..token_usage_service import TokenUsageService
+from .blog_research_audit import (
+    build_daily_research_context,
+    evaluate_eeat_judge,
+    fetch_expert_style_context,
+    score_and_rewrite_draft,
+)
 from .content_handler import get_logger
 
 logger = get_logger(__name__)
@@ -172,55 +177,21 @@ class BlogGenerator(BaseRepository):
     async def _evaluate_eeat_judge(
         self, title: str, content: str, context_text: str, blog_config: Any
     ) -> tuple[int, list[str]] | None:
-        """Layer 2 E-E-A-T + B2B marketing voice judge (1-5 weighted to 0-100); returns None on offline/fallback."""
-        if not getattr(blog_config, "blog_enable_eeat_judge", True):
-            return None
-        from src.server.schemas.blog_quality_settings import EEAT_JUDGE_SYSTEM_PROMPT
-
-        judge_input = f"Target Context:\n{context_text[:900]}\n\nTitle: {title}\nContent:\n{content[:1800]}"
-        try:
-            raw_judge, parsed = await self._generate_json_with_prompt(
-                judge_input, EEAT_JUDGE_SYSTEM_PROMPT, "BlogGenerator.eeat_judge"
-            )
-            if not raw_judge or not isinstance(parsed, dict) or not any(k in parsed for k in ("expertise", "trust")):
-                return None
-            score = blog_config.compute_eeat_score(parsed)
-            return score, [str(w).strip() for w in (parsed.get("weaknesses") or []) if str(w).strip()]
-        except Exception as judge_err:
-            logger.warning("BlogGenerator: Layer 2 E-E-A-T judge skipped (%s); using Layer 1 score.", judge_err)
-            return None
+        """Layer 2 E-E-A-T + B2B marketing voice judge (delegated to blog_research_audit)."""
+        return await evaluate_eeat_judge(
+            self._generate_json_with_prompt, title, content, context_text, blog_config
+        )
 
     async def _score_and_rewrite_draft(
         self, result: dict[str, Any], raw_text: str, full_context: str,
         sys_prompt: str, default_title: str, blog_config: Any,
     ) -> tuple[dict[str, Any], str, str, int, list[str]]:
         """Two-layer cascade: Layer 1 deterministic floor -> Layer 2 E-E-A-T judge, with 1 guided rewrite."""
-        t0, c0 = str(result.get("title", default_title)), str(result.get("content", ""))
-        s0, reasons0 = GuardrailService.score_b2b_article(t0, c0, context_text=full_context, config=blog_config)
-        feedback = list(reasons0) if s0 < blog_config.blog_min_send_score else []
-        if not feedback:
-            l2 = await self._evaluate_eeat_judge(t0, c0, full_context, blog_config)
-            if l2 is not None:
-                s0, feedback = l2[0], (l2[1] if l2[0] < blog_config.blog_min_send_score else [])
-
-        if feedback and blog_config.blog_max_rewrite_attempts > 0:
-            rewrite_prompt = (
-                f"Instruction:\n{full_context}\n\nPrevious JSON:\n{raw_text}\n\n"
-                f"[Quality Gate Feedback (Score {s0}/{blog_config.blog_min_send_score}) — "
-                f"Rewrite JSON once to fix all gaps]: {'; '.join(feedback)}"
-            )
-            _, rewritten = await self._generate_json_with_prompt(
-                rewrite_prompt, sys_prompt, "BlogGenerator.draft_daily_market_report.rewrite"
-            )
-            if rewritten:
-                result = rewritten
-        ft, fc = str(result.get("title", default_title)), str(result.get("content", ""))
-        fs, freasons = GuardrailService.score_b2b_article(ft, fc, context_text=full_context, config=blog_config)
-        if fs >= blog_config.blog_min_send_score and feedback:
-            l2_final = await self._evaluate_eeat_judge(ft, fc, full_context, blog_config)
-            if l2_final is not None:
-                fs, freasons = l2_final
-        return result, ft, fc, fs, freasons
+        return await score_and_rewrite_draft(
+            result, raw_text, full_context, sys_prompt, default_title, blog_config,
+            generate_json_fn=self._generate_json_with_prompt,
+            evaluate_judge_fn=self._evaluate_eeat_judge,
+        )
 
     async def _notify_approval_card(self, post_id: str, new_post: dict[str, Any], result: dict[str, Any]) -> None:
         """Send Telegram approval card for a quality-passing daily market report."""
@@ -245,17 +216,12 @@ class BlogGenerator(BaseRepository):
                 logger.info("BlogGenerator: Daily market report already exists (%s); skipping.", existing_post_id)
                 return f"Skipped duplicate daily market report (existing post: {existing_post_id})."
 
-            from src.server.schemas.blog_quality_settings import BlogQualityConfig, extract_lead_rag_query_and_website
-            from src.server.services.marketing.sales_pitch import _fetch_company_website_snippet
+            from src.server.schemas.blog_quality_settings import BlogQualityConfig
             from src.server.services.settings_service import load_settings_model
 
             blog_config = load_settings_model(BlogQualityConfig, self.supabase_client)
             sys_prompt, task_desc = prompt_service.get_prompt("BLOG_DRAFT"), task_data.get("description", "")
-            rag_query, website_url = extract_lead_rag_query_and_website(task_desc)
-            rag_context = await self._get_expert_style_context(rag_query)
-            site_snippet = await _fetch_company_website_snippet(website_url) if website_url else ""
-            site_block = f"\n[官網實證摘要]: {site_snippet}" if site_snippet else ""
-            full_context = f"{task_desc}\n{rag_context}{site_block}".strip()
+            full_context = await build_daily_research_context(task_desc, self._get_expert_style_context)
 
             raw_text, result = await self._generate_json_with_prompt(
                 f"Generate the daily market report based on this instruction:\n\n{full_context}",
@@ -339,16 +305,7 @@ class BlogGenerator(BaseRepository):
         return {"source_id": source_id, "source_type": source_type, "rag_refs": res.get("results", []) if success else [], "context_summary": context_text}
 
     async def _get_expert_style_context(self, query: str) -> str:
-        from ..search.rag_service import RAGService
-        success, rag = await RAGService().perform_rag_query(query=query, match_count=5, min_score=0.15)
-        context_text = "".join(f"\n[RAG]: {r['content']}\n" for r in rag.get("results", [])) if success else ""
-        try:
-            constraints = await LibrarianService().get_style_constraints(category="marketing")
-            if constraints:
-                context_text += f"\n[BRAND VOICE CONSTRAINTS]:\n{constraints}\n"
-        except Exception as e:
-            logger.warning(f"BlogGenerator: Failed to retrieve constraints: {e}")
-        return context_text
+        return await fetch_expert_style_context(query)
 
     def _resolve_post_status(self, score: int, *, low_status: str = "draft") -> str:
         cfg = load_settings_model(BlogQualityConfig, self.supabase_client)

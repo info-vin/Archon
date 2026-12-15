@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.server.services.scheduler.jobs.leads_patrol import build_lead_outreach_draft, run_market_report
+from src.server.services.scheduler.jobs.sales_radar_patrol import run_alice_sales_radar
 
 
 @pytest.mark.asyncio
@@ -77,15 +78,12 @@ async def test_run_market_report_creates_outreach_and_followup_task(
 
     mock_exec_query.side_effect = mock_query_fn
 
-    mock_create_task.side_effect = [
-        (True, {"task": {"id": "market-task-1"}}),
-        (True, {"task": {"id": "followup-task-2"}}),
-    ]
+    mock_create_task.return_value = (True, {"task": {"id": "followup-task-2"}})
 
-    await run_market_report()
+    await run_alice_sales_radar()
 
-    # Verify Market task created
-    assert mock_create_task.call_count == 2
+    # Verify Sales follow-up task created
+    assert mock_create_task.call_count == 1
 
     # Verify Telegram concise radar overview includes company name
     mock_tg_send.assert_awaited_once()
@@ -94,10 +92,13 @@ async def test_run_market_report_creates_outreach_and_followup_task(
     assert "聯發創想股份有限公司" in tg_content
 
     # Verify Sales follow-up task
-    followup_call = mock_create_task.call_args_list[1]
+    followup_call = mock_create_task.call_args_list[0]
     assert "[Sales Follow-up]" in followup_call[1]["title"]
     assert "聯發創想股份有限公司" in followup_call[1]["description"]
     assert followup_call[1]["assignee_id"] == "a11ce000-0000-0000-0000-000000000000"
+
+    mock_create_task.return_value = (True, {"task": {"id": "market-task-1"}})
+    assert await run_market_report() is True
 
 
 @pytest.mark.asyncio
@@ -138,13 +139,10 @@ async def test_run_market_report_handles_followup_creation_failure(
 
     mock_exec_query.side_effect = mock_query_fn
 
-    # First task succeeds, followup task returns False
-    mock_create_task.side_effect = [
-        (True, {"task": {"id": "market-task-1"}}),
-        (False, {"error": "Simulated task creation failure"}),
-    ]
+    # Followup task returns False
+    mock_create_task.return_value = (False, {"error": "Simulated task creation failure"})
 
     # Must complete without unhandled exception
-    await run_market_report()
-    assert mock_create_task.call_count == 2
+    await run_alice_sales_radar()
+    assert mock_create_task.call_count == 1
 
