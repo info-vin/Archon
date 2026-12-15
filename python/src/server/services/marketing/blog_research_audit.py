@@ -1,6 +1,7 @@
 """Research (RAG/Librarian/Website) & Quality Audit (Guardrail/E-E-A-T) helpers for BlogGenerator."""
 
 from collections.abc import Awaitable, Callable
+from html import escape
 from typing import Any
 
 from src.server.config.logfire_config import get_logger
@@ -106,3 +107,34 @@ async def score_and_rewrite_draft(
         if l2_final is not None:
             fs, freasons = l2_final
     return result, ft, fc, fs, freasons
+
+
+def resolve_daily_candidates(task_data: dict[str, Any], default_title: str) -> list[tuple[str, str]]:
+    """Return [(company_label, description)] from task metadata.candidate_leads or single fallback."""
+    meta = task_data.get("metadata") if isinstance(task_data.get("metadata"), dict) else {}
+    raw_cands = meta.get("candidate_leads") if isinstance(meta, dict) else None
+    if isinstance(raw_cands, list):
+        resolved = [
+            (str(c.get("company_name") or default_title), str(c.get("description") or ""))
+            for c in raw_cands
+            if isinstance(c, dict) and str(c.get("description") or "").strip()
+        ]
+        if resolved:
+            return resolved
+    return [(default_title, str(task_data.get("description", "")))]
+
+
+def build_daily_failure_telegram_html(attempts: list[tuple[str, int, list[str]]], min_score: int) -> str:
+    """Build a concise Telegram HTML closed-loop escalation summary when all candidates fail the gate."""
+    lines = [
+        f"<b>Bob 每日文章未達送審門檻</b> · 門檻 <code>{min_score}分</code>",
+        f"今日共嘗試 <code>{len(attempts)}</code> 家候選潛客，均已留存為 <code>draft</code>：",
+        "",
+    ]
+    for idx, (company, score, reasons) in enumerate(attempts, 1):
+        reason_str = "；".join(reasons[:2]) if reasons else "未達品質標準"
+        lines.append(
+            f"{idx}. <b>{escape(company, quote=False)}</b> — <code>{score}分</code>\n"
+            f"<blockquote>{escape(reason_str[:160], quote=False)}</blockquote>"
+        )
+    return "\n".join(lines)

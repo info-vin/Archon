@@ -15,9 +15,11 @@ from ..prompt_service import prompt_service
 from ..settings_service import load_settings_model
 from ..token_usage_service import TokenUsageService
 from .blog_research_audit import (
+    build_daily_failure_telegram_html,
     build_daily_research_context,
     evaluate_eeat_judge,
     fetch_expert_style_context,
+    resolve_daily_candidates,
     score_and_rewrite_draft,
 )
 from .content_handler import get_logger
@@ -168,10 +170,13 @@ class BlogGenerator(BaseRepository):
         return response, raw_text, safe_json_loads(raw_text) if raw_text else {}
 
     async def _generate_json_with_prompt(
-        self, contents: str, sys_prompt: str, context_label: str, candidate_keys: list[str] | None = None
+        self, contents: str, sys_prompt: str, context_label: str,
+        candidate_keys: list[str] | None = None, *, tools: list[types.Tool] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Invoke Gemini with JSON output mode and parse the response payload safely."""
-        _, raw_text, parsed = await self._invoke_gemini_json(contents, sys_prompt, context_label, candidate_keys)
+        _, raw_text, parsed = await self._invoke_gemini_json(
+            contents, sys_prompt, context_label, candidate_keys, tools=tools
+        )
         return raw_text, parsed
 
     async def _evaluate_eeat_judge(
@@ -209,7 +214,7 @@ class BlogGenerator(BaseRepository):
             logger.warning(f"BlogGenerator: Failed to send Telegram blog approval card: {tg_err}")
 
     async def draft_daily_market_report_physical(self, task_id: str, task_data: dict) -> str:
-        """Physical execution of the daily market report blog drafting."""
+        """Physical execution of daily market report drafting with bounded candidate fallback & closed-loop alert."""
         try:
             existing_post_id = self._find_existing_daily_blog_post_id()
             if existing_post_id:
@@ -220,36 +225,57 @@ class BlogGenerator(BaseRepository):
             from src.server.services.settings_service import load_settings_model
 
             blog_config = load_settings_model(BlogQualityConfig, self.supabase_client)
-            sys_prompt, task_desc = prompt_service.get_prompt("BLOG_DRAFT"), task_data.get("description", "")
-            full_context = await build_daily_research_context(task_desc, self._get_expert_style_context)
-
-            raw_text, result = await self._generate_json_with_prompt(
-                f"Generate the daily market report based on this instruction:\n\n{full_context}",
-                sys_prompt, "BlogGenerator.draft_daily_market_report",
-            )
-            if not raw_text:
-                return "Failed to generate market report."
-
+            sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
             default_title = str(task_data.get("title", "Daily Market Intelligence"))
-            result, final_title, final_content, final_score, final_reasons = await self._score_and_rewrite_draft(
-                result, raw_text, full_context, sys_prompt, default_title, blog_config
-            )
-            passes_gate = final_score >= blog_config.blog_min_send_score
-            new_post = {
-                "title": final_title, "content": final_content, "excerpt": str(result.get("excerpt", "")),
-                "status": "review" if passes_gate else "draft", "ai_score": final_score,
-            }
-            ok, insert_res = self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert daily market report")  # 合法
-            if not ok:
-                logger.error(f"BlogGenerator: Failed to insert daily market report: {insert_res}")
-                return "Failed to insert Daily Market Intelligence blog post."
-            inserted_rows = insert_res.get("data", []) if isinstance(insert_res, dict) else []
-            post_id = str(inserted_rows[0].get("id") or "") if isinstance(inserted_rows, list) and inserted_rows else ""
-            if post_id and passes_gate:
-                await self._notify_approval_card(post_id, new_post, result)
-            elif not passes_gate:
-                logger.warning("BlogGenerator: Draft %s scored %s (< %s); held as 'draft'. Reasons: %s", post_id, final_score, blog_config.blog_min_send_score, "; ".join(final_reasons))
-            return "Successfully generated Daily Market Intelligence blog post."
+            candidates = resolve_daily_candidates(task_data, default_title)[: max(1, blog_config.blog_candidate_fallback_limit)]
+            search_tools = [types.Tool(google_search=types.GoogleSearch())] if blog_config.blog_enable_search_grounding else None
+
+            async def _gen_grounded(c: str, sp: str, lbl: str) -> tuple[str, dict[str, Any]]:
+                return await self._generate_json_with_prompt(c, sp, lbl, tools=search_tools)
+
+            failed_attempts: list[tuple[str, int, list[str]]] = []
+            for company_label, cand_desc in candidates:
+                full_context = await build_daily_research_context(cand_desc, self._get_expert_style_context)
+                raw_text, result = await _gen_grounded(
+                    f"Generate the daily market report based on this instruction:\n\n{full_context}",
+                    sys_prompt, "BlogGenerator.draft_daily_market_report",
+                )
+                if not raw_text:
+                    failed_attempts.append((company_label, 0, ["AI 回傳空白內容"]))
+                    continue
+                result, final_title, final_content, final_score, final_reasons = await score_and_rewrite_draft(
+                    result, raw_text, full_context, sys_prompt, default_title, blog_config,
+                    generate_json_fn=_gen_grounded, evaluate_judge_fn=self._evaluate_eeat_judge,
+                )
+                passes_gate = final_score >= blog_config.blog_min_send_score
+                new_post = {
+                    "title": final_title, "content": final_content, "excerpt": str(result.get("excerpt", "")),
+                    "status": "review" if passes_gate else "draft", "ai_score": final_score,
+                }
+                ok, insert_res = self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert daily market report")  # 合法
+                if not ok:
+                    logger.error(f"BlogGenerator: Failed to insert daily market report: {insert_res}")
+                    return "Failed to insert Daily Market Intelligence blog post."
+                inserted_rows = insert_res.get("data", []) if isinstance(insert_res, dict) else []
+                post_id = str(inserted_rows[0].get("id") or "") if isinstance(inserted_rows, list) and inserted_rows else ""
+                if passes_gate:
+                    if post_id:
+                        await self._notify_approval_card(post_id, new_post, result)
+                    return "Successfully generated Daily Market Intelligence blog post."
+                failed_attempts.append((company_label, final_score, final_reasons))
+                logger.warning("BlogGenerator: Draft %s (%s) scored %s (< %s); held as 'draft'.", post_id, company_label, final_score, blog_config.blog_min_send_score)
+
+            if failed_attempts:
+                try:
+                    from ..system.telegram_service import telegram_service
+
+                    await telegram_service.send_message(
+                        build_daily_failure_telegram_html(failed_attempts, blog_config.blog_min_send_score), parse_mode="HTML"
+                    )
+                except Exception as tg_err:
+                    logger.warning(f"BlogGenerator: Failed to send closed-loop summary: {tg_err}")
+                return f"Daily Market Intelligence held {len(failed_attempts)} draft(s) below quality gate."
+            return "Failed to generate market report."
         except Exception as e:
             logger.error(f"Error drafting daily market report physical: {e}", exc_info=True)
             return f"Failed to draft daily market report: {e}"

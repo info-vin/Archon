@@ -12,6 +12,8 @@ class BlogQualityConfig(BaseModel):
     blog_min_length: int = Field(default=550, alias="BLOG_MIN_LENGTH")
     blog_max_rewrite_attempts: int = Field(default=1, alias="BLOG_MAX_REWRITE_ATTEMPTS")
     blog_focus_lead_limit: int = Field(default=1, alias="BLOG_FOCUS_LEAD_LIMIT")
+    blog_candidate_fallback_limit: int = Field(default=3, alias="BLOG_CANDIDATE_FALLBACK_LIMIT")
+    blog_enable_search_grounding: bool = Field(default=True, alias="BLOG_ENABLE_SEARCH_GROUNDING")
     blog_min_arch_hits: int = Field(default=2, alias="BLOG_MIN_ARCH_HITS")
     blog_min_negative_hits: int = Field(default=1, alias="BLOG_MIN_NEGATIVE_HITS")
     blog_min_evidence_hits: int = Field(default=2, alias="BLOG_MIN_EVIDENCE_HITS")

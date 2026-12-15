@@ -159,6 +159,40 @@ def _format_completion_body(raw_content: str) -> str:
     return raw_content
 
 
+def _claim_completion_notification_slot(dedup_key: str, task_id: str, success: bool) -> bool:
+    """Cross-instance dedup via Supabase archon_logs; fail-open on DB unavailability."""
+    try:
+        from src.server.repositories.base_repository import BaseRepository
+
+        sb = get_supabase_client()
+        repo = BaseRepository(sb)
+        ok, res = repo.execute_query(
+            sb.table("archon_logs")
+            .select("id")
+            .eq("source", "telegram-completion-dedup")
+            .filter("details->>dedup_key", "eq", dedup_key)
+            .limit(1),
+            "Check cross-instance completion notification dedup",
+        )
+        rows = res.get("data", []) if ok and isinstance(res, dict) else []
+        if isinstance(rows, list) and rows:
+            return False
+        repo.execute_query(
+            sb.table("archon_logs").insert(
+                {
+                    "source": "telegram-completion-dedup",
+                    "level": "INFO",
+                    "message": f"Notified completion for {task_id[:8]}",
+                    "details": {"dedup_key": dedup_key, "task_id": task_id, "success": success},
+                }
+            ),
+            "Record cross-instance completion notification",
+        )
+    except Exception as exc:
+        logger.warning(f"TelegramCommandHandlers: Cross-instance dedup check failed (continuing): {exc}")
+    return True
+
+
 async def send_task_completion_notification(
     task_id: str,
     task_title: str,
@@ -176,6 +210,9 @@ async def send_task_completion_notification(
         logger.debug(f"TelegramCommandHandlers: Skipping duplicate completion notification for {task_id}")
         return True
     _NOTIFIED_COMPLETION_KEYS.append(dedup_key)
+    if not await asyncio.to_thread(_claim_completion_notification_slot, dedup_key, task_id, success):
+        logger.info(f"TelegramCommandHandlers: Skipping cross-instance duplicate notification for {task_id}")
+        return True
 
     from src.server.services.guardrail_service import GuardrailService
 

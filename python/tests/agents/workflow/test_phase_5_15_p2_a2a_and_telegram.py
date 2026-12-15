@@ -411,3 +411,26 @@ async def test_blog_expand_sends_formatted_html() -> None:
     assert "<b>問題</b>" in send_calls[0]["text"]
     assert "###" not in send_calls[0]["text"]
     assert "___" not in send_calls[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_completion_notification_cross_instance_dedup() -> None:
+    from src.server.services.system import telegram_command_handlers as tch
+
+    cfg = NotificationConfig.model_validate({"TELEGRAM_TOKEN": "123:t", "TELEGRAM_TO": "10001"})
+    post_api = AsyncMock(return_value={"ok": True})
+    tid = "0624823c-cross-instance"
+    tch._NOTIFIED_COMPLETION_KEYS.clear()
+
+    with (
+        patch("src.server.services.system.telegram_command_handlers.get_supabase_client", return_value=MagicMock()),
+        patch(
+            "src.server.repositories.base_repository.BaseRepository.execute_query",
+            return_value=(True, {"data": [{"id": "log-existing-1"}]}),
+        ),
+    ):
+        ok = await tch.send_task_completion_notification(
+            tid, "[Telegram] 背調", "### 結論\n已完成", success=True, config=cfg, post_api_fn=post_api
+        )
+    assert ok is True
+    assert post_api.await_count == 0

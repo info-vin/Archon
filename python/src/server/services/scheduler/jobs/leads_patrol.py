@@ -145,19 +145,19 @@ async def run_market_report() -> bool:
         last_run_dt = await scheduler_service._get_last_run("bob_market_report", supabase=supabase)
         last_run_time = last_run_dt.isoformat() if last_run_dt else (datetime.now(UTC) - fallback_td).isoformat()
 
-        leads = fetch_qualified_leads_since(supabase, last_run_time, limit=5)
+        blog_config = load_settings_model(BlogQualityConfig, supabase)
+        candidate_limit = max(1, blog_config.blog_candidate_fallback_limit)
+        leads = fetch_qualified_leads_since(supabase, last_run_time, limit=max(5, candidate_limit))
         if not leads:
             logger.info("✍️ Clockwork: No new qualified leads to report on. (Cycle logged)")
             return False
 
-        blog_config = load_settings_model(BlogQualityConfig, supabase)
         focused_leads = leads[: max(1, blog_config.blog_focus_lead_limit)]
         cst = ZoneInfo(scheduler_config.system_timezone)
         lead_summary = format_lead_summary(focused_leads)
+        prompt_tpl = prompt_service.get_prompt("LEADS_PATROL_PROMPT")
         task_title = f"Daily Market Intelligence ({datetime.now(cst).strftime('%Y-%m-%d')})"
-        task_desc = prompt_service.get_prompt("LEADS_PATROL_PROMPT").format(
-            lead_count=len(focused_leads), lead_summary=lead_summary
-        )
+        task_desc = prompt_tpl.format(lead_count=len(focused_leads), lead_summary=lead_summary)
 
         project_id = get_default_project_id(supabase, "Failed to find project for marketing task")
         if not project_id:
@@ -171,7 +171,25 @@ async def run_market_report() -> bool:
             assignee_id=AgentUUIDs.MARKET_BOT,
         )
         if success:
-            logger.info(f"✍️ Clockwork: Created Market Report task {tr['task']['id']} (auto-enqueued).")
+            task_id = tr["task"]["id"]
+            if len(leads) > 1 and candidate_limit > 1:
+                try:
+                    from src.server.repositories.base_repository import BaseRepository
+
+                    candidates = [
+                        {
+                            "company_name": str(lead.get("company_name") or "目標企業"),
+                            "description": prompt_tpl.format(lead_count=1, lead_summary=format_lead_summary([lead])),
+                        }
+                        for lead in leads[:candidate_limit]
+                    ]
+                    BaseRepository(supabase).execute_query(
+                        supabase.table("archon_tasks").update({"metadata": {"candidate_leads": candidates}}).eq("id", task_id),
+                        "Attach candidate_leads metadata to market report task",
+                    )
+                except Exception as meta_err:
+                    logger.debug(f"Clockwork: Could not attach candidate_leads metadata: {meta_err}")
+            logger.info(f"✍️ Clockwork: Created Market Report task {task_id} (auto-enqueued).")
             return True
         logger.warning(f"Clockwork: Failed to create market report task: {tr.get('error') if isinstance(tr, dict) else tr}")
         return False

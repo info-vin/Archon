@@ -91,22 +91,25 @@ async def run_l1_dry_run(cfg: NotificationConfig) -> tuple[list[str], str, bytes
         if len(chunk) > cfg.telegram_max_message_chars:
             errors.append(f"Chunk exceeds {cfg.telegram_max_message_chars} chars ({len(chunk)})")
 
-    ok1 = await send_task_completion_notification(
-        task_id="preflight-task-0001",
-        task_title="[Telegram] Preflight 預演工單",
-        content='{"summary": "## 結論\\n**已完成**系統邊界盤點\\n___\\n1. 建議 20 分鐘對焦"}',
-        success=True,
-        config=cfg.model_copy(update={"telegram_chat_id": "staging-check"}),
-        post_api_fn=_capture_api,
-    )
-    ok2 = await send_task_completion_notification(
-        task_id="preflight-task-0001",
-        task_title="[Telegram] Preflight 預演工單",
-        content="duplicate",
-        success=True,
-        config=cfg.model_copy(update={"telegram_chat_id": "staging-check"}),
-        post_api_fn=_capture_api,
-    )
+    from unittest.mock import patch
+
+    with patch("src.server.services.system.telegram_command_handlers._claim_completion_notification_slot", return_value=True):
+        ok1 = await send_task_completion_notification(
+            task_id="preflight-task-0001",
+            task_title="[Telegram] Preflight 預演工單",
+            content='{"summary": "## 結論\\n**已完成**系統邊界盤點\\n___\\n1. 建議 20 分鐘對焦"}',
+            success=True,
+            config=cfg.model_copy(update={"telegram_chat_id": "staging-check"}),
+            post_api_fn=_capture_api,
+        )
+        ok2 = await send_task_completion_notification(
+            task_id="preflight-task-0001",
+            task_title="[Telegram] Preflight 預演工單",
+            content="duplicate",
+            success=True,
+            config=cfg.model_copy(update={"telegram_chat_id": "staging-check"}),
+            post_api_fn=_capture_api,
+        )
     if not (ok1 and ok2) or len(sent_messages) != 1:
         errors.append(f"Completion dedup failed (sent={len(sent_messages)}, expected=1)")
     for msg in sent_messages:

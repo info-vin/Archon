@@ -291,3 +291,99 @@ async def test_submit_blog_uses_ssot_min_send_score() -> None:
     assert res["status"] == "changes_requested"
     assert gen._resolve_post_status(84) == "draft"
     assert gen._resolve_post_status(85) == "review"
+
+
+@pytest.mark.asyncio
+async def test_daily_market_report_candidate_fallback_and_short_circuit() -> None:
+    """Phase 6.5: if candidate #1 scores < 85, fall back to candidate #2 and short-circuit on pass."""
+    mock_sb = MagicMock()
+    mock_sb.table.return_value.select.return_value.execute.return_value = MagicMock(data=[])
+    gen = BlogGenerator(mock_sb)
+    gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
+    gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]
+    gen._evaluate_eeat_judge = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    gen.execute_query = MagicMock(return_value=(True, {"data": [{"id": "post-fallback-2"}]}))  # type: ignore[method-assign]
+
+    low_json = json.dumps(
+        {"title": "一般觀察", "content": _pad_body("企業面臨斷層，建議整合流程。"), "excerpt": "摘要"},
+        ensure_ascii=False,
+    )
+    high_json = json.dumps(
+        {
+            "title": "士盟集團國際通運跨系統整合架構邊界",
+            "content": _pad_body(
+                "士盟集團面對多系統雙寫衝突，應以 SSOT 主從劃分搭配 Webhook、冪等鍵（idempotency）與 DLQ 死信佇列，"
+                "實測案例上線紀錄顯示異常攔截與人工覆核數據顯著改善。"
+                "若團隊尚未釐清主檔寫入權限，則不建議急著導入自動化。"
+            ),
+            "excerpt": "架構摘要",
+        },
+        ensure_ascii=False,
+    )
+    task_data = {
+        "title": "Daily Market Intelligence",
+        "description": "窩客商務中心",
+        "metadata": {
+            "candidate_leads": [
+                {"company_name": "窩客商務中心", "description": "窩客商務中心"},
+                {"company_name": "士盟集團", "description": "士盟集團"},
+                {"company_name": "第三家", "description": "第三家"},
+            ]
+        },
+    }
+    mock_tg_card = AsyncMock()
+    with (
+        patch(
+            "src.server.services.llm.gemini_client.generate_content_with_fallback",
+            AsyncMock(side_effect=[MagicMock(text=low_json), MagicMock(text=low_json), MagicMock(text=high_json)]),
+        ),
+        patch("src.server.services.system.telegram_bot_gateway.telegram_bot_gateway.send_blog_approval_card", mock_tg_card),
+    ):
+        msg = await gen.draft_daily_market_report_physical("task-fb", task_data)
+    assert "Successfully" in msg
+    mock_tg_card.assert_awaited_once()
+    assert mock_sb.table.return_value.insert.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_daily_market_report_all_candidates_fail_sends_telegram_summary() -> None:
+    """Phase 6.5: if all candidates fail < 85, send a closed-loop Telegram HTML escalation summary."""
+    mock_sb = MagicMock()
+    mock_sb.table.return_value.select.return_value.execute.return_value = MagicMock(data=[])
+    gen = BlogGenerator(mock_sb)
+    gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
+    gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]
+    gen._evaluate_eeat_judge = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    gen.execute_query = MagicMock(return_value=(True, {"data": [{"id": "post-draft"}]}))  # type: ignore[method-assign]
+
+    low_json = json.dumps(
+        {"title": "一般觀察", "content": _pad_body("企業面臨斷層，建議整合流程。"), "excerpt": "摘要"},
+        ensure_ascii=False,
+    )
+    task_data = {
+        "title": "Daily Market Intelligence",
+        "description": "窩客商務中心",
+        "metadata": {
+            "candidate_leads": [
+                {"company_name": "窩客商務中心", "description": "窩客商務中心"},
+                {"company_name": "士盟集團", "description": "士盟集團"},
+            ]
+        },
+    }
+    mock_tg_card = AsyncMock()
+    mock_tg_msg = AsyncMock(return_value=True)
+    with (
+        patch(
+            "src.server.services.llm.gemini_client.generate_content_with_fallback",
+            AsyncMock(side_effect=[MagicMock(text=low_json), MagicMock(text=low_json), MagicMock(text=low_json), MagicMock(text=low_json)]),
+        ),
+        patch("src.server.services.system.telegram_bot_gateway.telegram_bot_gateway.send_blog_approval_card", mock_tg_card),
+        patch("src.server.services.system.telegram_service.telegram_service.send_message", mock_tg_msg),
+    ):
+        msg = await gen.draft_daily_market_report_physical("task-all-fail", task_data)
+    assert "held 2 draft(s)" in msg
+    mock_tg_card.assert_not_awaited()
+    mock_tg_msg.assert_awaited_once()
+    sent_html = mock_tg_msg.await_args.args[0]
+    assert "窩客商務中心" in sent_html and "士盟集團" in sent_html
+    assert mock_tg_msg.await_args.kwargs["parse_mode"] == "HTML"
