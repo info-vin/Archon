@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-12-11，已完成 `tia_tests.py` AST TIA 與測試弱化門禁（SSOT 常數化、`Makefile` `test-be-tia --strict`、`phase_audit.py` 乾淨工作區回退檢查 `HEAD~1..HEAD`）、抽離 `SchedulerConfig` 至 `scheduler_settings.py`（`settings.py` 降至 274L），並完成週期報告門禁與常駐品質驗證（`ruff`、`mypy` 316 檔、`phase_audit.py --offline` 重複密度 3.46%、14 天 fix ratio 18.9%）。
-*   **今日目標 (Today's Goal)**: 確認工作區變更並提交推送至 `origin/dev/twins`，持續維持週期報告與排程門禁穩定運作。
+*   **當前狀態 (Current Context)**: 2026-12-15，已完成 Phase 6.1–6.4（`a8bed1bc`、`39a1f301`、`f7d2c238`、`0f2bffdf`）並整併回 `dev/twins`：移除 `/marketing`、`/brand`、`/sales-cart` 與 10 支前端／5 支後端孤島 API（保留 `/solutions`、`/blog`、`Approvals`）；拆出 `sales_radar_patrol.py`（`alice_sales_radar`）與 `blog_research_audit.py`；Telegram 潛客卡、文章卡與商業雷達升級為 HTML 排版、隱藏空欄位、保留官網與 David 亮點按鈕並清除過時按鈕。
+*   **今日目標 (Today's Goal)**: 觀察線上 Telegram 單一閉環運作，後續視需求持續壓低 14 天 fix ratio 與熱點行數。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -114,6 +114,13 @@
 ---
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
+
+### 2026-12-15：Phase 6.1–6.4 移除 Marketing UI、分拆 Bob 職責、Telegram HTML 升級與孤島 API 清理
+1.  **Phase 6.1（`a8bed1bc`）**：移除 `/marketing`、`/brand`、`/sales-cart` 與 Telegram `/brand` 死連結；搬移保留 `/solutions`（`features/solutions/`）與 `RAGCitation`（`components/common/`）；清理 6 支過時 YAML 與 `twin_scout.py` 對應檢查。
+2.  **Phase 6.2（`39a1f301`）**：自 `leads_patrol.py` 拆出 `sales_radar_patrol.py`（`alice_sales_radar`），於 `scheduler_service.py` 並行觸發；自 `blog_generator.py`（`359L → 316L`）抽離 `blog_research_audit.py`；保留 Facade 相容既有測試。
+3.  **Phase 6.3（`f7d2c238`）**：`telegram_lead_handlers.py`、`telegram_blog_handlers.py`、`sales_radar_patrol.py` 升級 `HTML` 排版、`<blockquote>` 與空值隱藏；保留 `🌐 公司官網` 與 `📄 David 求職亮點`；`telegram_formatting.py` 補入 `editMessageReplyMarkup` 清除過時按鈕。
+4.  **Phase 6.4（`0f2bffdf`）**：移除 10 支無 UI 呼叫前端 API（`ops.ts` / `stats.ts` / `index.ts`）與 5 支後端純 UI 端點（`marketing_api.py`）。
+5.  **門禁實測**：`tsc --noEmit` 0 錯、`vitest` 33 檔 100 過、`ruff`/`mypy` 313 檔 0 錯、`preflight_cross_container` 與 `preflight_telegram --dry-run` 通過、`docker compose config -q` 通過、`make phase-audit` Exit 0（`chiawei6/myrmidon` RUNNING、重複密度 `3.52%`、14 天 fix ratio `18.6%`）。
 
 ### 2026-12-11：AST TIA 門禁、`SchedulerConfig` 抽離與 SSOT/DRY 收斂
 1.  **TIA 與測試弱化門禁（`scripts/tia_tests.py` / `scripts/phase_audit.py` / `Makefile`）**：
