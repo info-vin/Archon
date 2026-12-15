@@ -111,7 +111,9 @@ def test_build_lead_card_payload_tracks_and_64byte_limit() -> None:
     )
     alice_row0 = [btn["callback_data"] for btn in alice_payload["reply_markup"]["inline_keyboard"][0]]
     assert alice_row0 == [f"ld_a:{lead_id}", f"ld_r:{lead_id}"]
-    assert "產業：生技醫療 | 規模：80人" in alice_payload["text"]
+    assert alice_payload["parse_mode"] == "HTML"
+    assert "生技醫療 · 80人" in alice_payload["text"]
+    assert "未提供" not in alice_payload["text"]
     alice_urls = [btn["url"] for btn in alice_payload["reply_markup"]["inline_keyboard"][1]]
     assert "https://example.com" in alice_urls
 

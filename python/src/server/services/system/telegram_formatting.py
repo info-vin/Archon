@@ -13,6 +13,10 @@ from typing import Any
 
 import httpx
 
+from src.server.config.logfire_config import get_logger
+
+logger = get_logger(__name__)
+
 
 def sanitize_markdown_snippet(text: str, max_length: int = 150) -> str:
     """Sanitizes text for safe Markdown parsing and truncates to a snippet."""
@@ -178,10 +182,21 @@ async def reply_callback_and_message(
     *,
     reply_markup: dict[str, Any] | None = None,
     disable_preview: bool = False,
+    message_id: int | str | None = None,
+    clear_markup: bool = False,
 ) -> None:
-    """Shared DRY helper to acknowledge a Telegram callback query and send a follow-up message."""
+    """Shared DRY helper to acknowledge a Telegram callback query, optionally clear stale buttons, and reply."""
     if callback_id:
         await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": callback_text}, config)
+    if clear_markup and message_id is not None:
+        try:
+            await post_api_fn(
+                "editMessageReplyMarkup",
+                {"chat_id": str(chat_id), "message_id": message_id, "reply_markup": {"inline_keyboard": []}},
+                config,
+            )
+        except Exception as exc:
+            logger.debug("TelegramFormatting: Failed to clear stale inline markup: %s", exc)
     payload: dict[str, Any] = {"chat_id": str(chat_id), "text": message_text}
     if disable_preview:
         payload["disable_web_page_preview"] = True

@@ -1,6 +1,7 @@
 """Alice Sales Radar & Follow-up Patrol Job (decomposed from leads_patrol in Phase 6.2)."""
 
 from datetime import UTC, datetime
+from html import escape
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -163,18 +164,18 @@ async def run_alice_sales_radar() -> bool:
 
         try:
             top_lines = "\n".join(
-                f"• {lead['company_name']}（{lead.get('enrichment_score', 0)} 分｜{lead.get('location') or '雙北'}）"
-                for lead in leads[:3]
+                f"{idx}. <b>{escape(str(lead['company_name']), quote=False)}</b> — "
+                f"<code>{lead.get('enrichment_score', 0)}分</code> · {escape(str(lead.get('location') or '雙北'), quote=False)}"
+                for idx, lead in enumerate(leads[:3], 1)
             )
             roi_line = build_daily_roi_summary(supabase, last_run_time, len(leads))
             telegram_report = (
-                f"🎯 【商業雷達總覽】{datetime.now(cst).strftime('%Y-%m-%d %H:%M')}\n"
-                f"📊 本期篩選出 {len(leads)} 家高意向潛客：\n"
-                f"{top_lines}\n"
-                f"👇 詳細背景與一鍵提案請見下方互動卡片（完整草稿已寫入 Sales Follow-up 工單）。"
-                f"{roi_line}"
+                f"<b>商業雷達總覽</b> · <code>{datetime.now(cst).strftime('%m/%d %H:%M')}</code>\n"
+                f"本期篩選 <code>{len(leads)}</code> 家高意向潛客：\n\n"
+                f"{top_lines}"
+                f"{escape(roi_line, quote=False)}"
             )
-            await telegram_service.send_message(telegram_report, parse_mode="")
+            await telegram_service.send_message(telegram_report, parse_mode="HTML")
             for lead in leads[:3]:
                 lead_id = lead.get("id")
                 if not lead_id:

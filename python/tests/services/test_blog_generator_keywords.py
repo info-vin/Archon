@@ -199,11 +199,12 @@ async def test_telegram_blog_approval_callbacks() -> None:
         preview_url="https://telegra.ph/test-12-02",
         edit_url="https://example.test/brand",
     )
-    assert payload["disable_web_page_preview"] is False
-    assert "紅旗警示" in payload["text"]
-    assert "重點一" in payload["text"]
+    assert payload["parse_mode"] == "HTML"
+    assert payload["disable_web_page_preview"] is True
+    assert "紅旗檢查" in payload["text"]
+    assert "<blockquote>" in payload["text"] and "重點一" in payload["text"]
     kb = payload["reply_markup"]["inline_keyboard"]
-    assert kb[0][0]["callback_data"] == "bg_exp:post-123"
+    assert kb[0][0]["url"] == "https://telegra.ph/test-12-02"
     assert kb[0][1]["url"] == "https://example.test/brand"
     assert kb[1][0]["callback_data"] == "bg_ok:post-123"
 

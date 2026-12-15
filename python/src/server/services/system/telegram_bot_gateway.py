@@ -208,6 +208,7 @@ class TelegramBotGateway:
 
         data = str(callback.get("data") or "").strip()
         callback_id = str(callback.get("id") or "")
+        message_id = callback.get("message", {}).get("message_id")
         if ":" not in data:
             return {"status": "ignored", "reason": "invalid_callback_data"}
 
@@ -220,6 +221,7 @@ class TelegramBotGateway:
                 callback_id=callback_id,
                 config=config,
                 post_api_fn=self._post_telegram_api,
+                message_id=message_id,
             )
         if is_executive_decision_callback(data):
             return await handle_executive_decision_callback(
@@ -238,6 +240,7 @@ class TelegramBotGateway:
                 callback_id=callback_id,
                 config=config,
                 post_api_fn=self._post_telegram_api,
+                message_id=message_id,
             )
 
         try:

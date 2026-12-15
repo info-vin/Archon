@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from html import escape
 from typing import Any
 
 from src.server.config.logfire_config import get_logger
@@ -54,41 +55,52 @@ def _build_status_buttons(lead_id: str) -> list[dict[str, str]]:
     ]
 
 
+def _clean_opt(val: Any) -> str:
+    """Return stripped value or empty string when missing/placeholder."""
+    s = str(val or "").strip()
+    return "" if not s or s == "未提供" else s
+
+
 def build_lead_card_payload(
     lead: dict[str, Any], chat_id: str, config: NotificationConfig | None = None
 ) -> dict[str, Any]:
-    """Build a concise dual-track Telegram card with 64-byte-safe inline buttons."""
+    """Build a scannable HTML dual-track Telegram card with 64-byte-safe inline buttons."""
     lead_id = str(lead.get("id") or "")
     company = str(lead.get("company_name") or "未知公司")
     job_title = str(lead.get("job_title") or "未知職缺")
     track = str(lead.get("track") or LeadTrackEnum.BOTH.value).lower()
-    location = str(lead.get("location") or "未提供")
-    salary = str(lead.get("salary") or "未提供")
-    contact_name = str(lead.get("contact_name") or "未提供")
+    location = _clean_opt(lead.get("location"))
+    salary = _clean_opt(lead.get("salary"))
+    contact_name = _clean_opt(lead.get("contact_name"))
     job_url = str(lead.get("source_job_url") or "")
     website = str(lead.get("company_website") or "").strip()
-    industry = str(lead.get("industry") or "").strip()
-    employees = str(lead.get("company_employees") or "").strip()
+    industry = _clean_opt(lead.get("industry"))
+    employees = _clean_opt(lead.get("company_employees"))
     xray_url = build_linkedin_xray_url(company)
     score = lead.get("enrichment_score")
     snippet_limit = (config or NotificationConfig()).telegram_snippet_length
     raw_need = " ".join(str(lead.get("identified_need") or "").split())
     need_snippet = (raw_need[:snippet_limit] + "...") if len(raw_need) > snippet_limit else raw_need
 
-    meta_parts = [f"軌道：{track}", f"地點：{location}"]
+    meta_parts: list[str] = []
     if score is not None:
-        meta_parts.append(f"評分：{score}")
-    lines = [f"🎯 {company} | {job_title}", " | ".join(meta_parts)]
-    if industry or employees:
-        lines.append(f"產業：{industry or '未提供'} | 規模：{employees or '未提供'}")
-    lines.append(f"薪資：{salary} | 窗口：{contact_name}")
+        meta_parts.append(f"<code>{escape(str(score), quote=False)}分</code>")
+    if location:
+        meta_parts.append(escape(location, quote=False))
+    meta_parts.append(f"<code>{escape(track, quote=False)}</code>")
+
+    lines = [f"<b>{escape(company, quote=False)}</b> — {escape(job_title, quote=False)}", " · ".join(meta_parts)]
+    extra_parts = [p for p in (industry, employees, salary, contact_name) if p]
+    if extra_parts:
+        lines.append(" · ".join(escape(p, quote=False) for p in extra_parts))
+
     from src.server.services.crawling.lead_evaluator import detect_title_inflation_warning
 
     inflation_warn = detect_title_inflation_warning(job_title, employees, salary)
     if inflation_warn:
-        lines.append(inflation_warn)
+        lines.append(escape(inflation_warn, quote=False))
     if need_snippet:
-        lines.append(f"切入點：{need_snippet}")
+        lines.append(f"\n<b>切入點</b>\n{escape(need_snippet, quote=False)}")
 
     row_links: list[dict[str, str]] = []
     if job_url:
@@ -110,6 +122,7 @@ def build_lead_card_payload(
     return {
         "chat_id": str(chat_id),
         "text": "\n".join(lines),
+        "parse_mode": "HTML",
         "disable_web_page_preview": True,
         "reply_markup": {"inline_keyboard": [row_generate, row_links, _build_status_buttons(lead_id)]},
     }
@@ -276,6 +289,7 @@ async def _handle_pitch_generation_action(
 async def _handle_mark_contacted_action(
     sb: Any, lead: dict[str, Any], lead_id: str, chat_id: str | int,
     callback_id: str, config: NotificationConfig, post_api_fn: PostApiFn,
+    message_id: int | str | None = None,
 ) -> dict[str, Any]:
     """Transition lead to contacted with SSOT follow-up date and send Swiss PDF briefing."""
     company, job_title = str(lead.get("company_name") or "目標公司"), str(lead.get("job_title") or "職缺")
@@ -288,9 +302,10 @@ async def _handle_mark_contacted_action(
         "Mark lead contacted from Telegram",
     )
     reply = f"✅ 已標記聯絡：{company}（{job_title}）\n將於 {followup_days} 天後（{next_followup.strftime('%Y-%m-%d')}）提醒跟進。"
-    if callback_id:
-        await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": f"✅ 已更新為 {LeadStatusEnum.CONTACTED.value}"}, config)
-    await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply}, config)
+    await reply_callback_and_message(
+        post_api_fn, config, chat_id, callback_id, f"✅ 已更新為 {LeadStatusEnum.CONTACTED.value}", reply,
+        message_id=message_id, clear_markup=True,
+    )
     try:
         from .telegram_service import telegram_service
 
@@ -306,6 +321,7 @@ async def _handle_mark_contacted_action(
 async def _handle_skip_archive_action(
     sb: Any, lead: dict[str, Any], lead_id: str, chat_id: str | int,
     callback_id: str, config: NotificationConfig, post_api_fn: PostApiFn,
+    message_id: int | str | None = None,
 ) -> dict[str, Any]:
     """Archive a skipped lead from Telegram callback."""
     company, job_title = str(lead.get("company_name") or "目標公司"), str(lead.get("job_title") or "職缺")
@@ -313,13 +329,17 @@ async def _handle_skip_archive_action(
         _update_lead_fields, sb, lead_id,
         {"status": LeadStatusEnum.ARCHIVED.value, "auto_archived_reason": "telegram_skipped"}, "Archive lead skipped from Telegram",
     )
-    await reply_callback_and_message(post_api_fn, config, chat_id, callback_id, "🗑️ 已封存", f"🗑️ 已封存略過：{company}（{job_title}）")
+    await reply_callback_and_message(
+        post_api_fn, config, chat_id, callback_id, "🗑️ 已封存", f"🗑️ 已封存略過：{company}（{job_title}）",
+        message_id=message_id, clear_markup=True,
+    )
     return {"status": "processed", "action": TelegramLeadAction.SKIP_ARCHIVE.value, "lead_id": lead_id}
 
 
 async def handle_lead_callback_query(
     action_raw: str, lead_id: str, chat_id: str | int, callback_id: str,
     config: NotificationConfig, post_api_fn: PostApiFn, supabase_client: Any = None,
+    message_id: int | str | None = None,
 ) -> dict[str, Any]:
     """Execute lead pitch generation, contacted state transition, or archive skip."""
     action = TelegramLeadAction(action_raw)
@@ -339,5 +359,5 @@ async def handle_lead_callback_query(
     if action in (TelegramLeadAction.DAVID_PITCH, TelegramLeadAction.ALICE_PITCH):
         return await _handle_pitch_generation_action(sb, lead, action, lead_id, chat_id, callback_id, config, post_api_fn)
     if action == TelegramLeadAction.MARK_CONTACTED:
-        return await _handle_mark_contacted_action(sb, lead, lead_id, chat_id, callback_id, config, post_api_fn)
-    return await _handle_skip_archive_action(sb, lead, lead_id, chat_id, callback_id, config, post_api_fn)
+        return await _handle_mark_contacted_action(sb, lead, lead_id, chat_id, callback_id, config, post_api_fn, message_id=message_id)
+    return await _handle_skip_archive_action(sb, lead, lead_id, chat_id, callback_id, config, post_api_fn, message_id=message_id)

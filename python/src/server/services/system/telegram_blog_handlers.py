@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
+from html import escape
 from typing import Any
 
 import httpx
@@ -83,35 +84,32 @@ def build_blog_card_payload(
     edit_url: str | None = None,
     config: NotificationConfig | None = None,
 ) -> dict[str, Any]:
-    """Build an A+B hybrid Telegram approval card with key points, red-flag audit, and Instant View."""
-    meta_parts = ["受眾：B2B 決策者"]
-    if ai_score is not None:
-        meta_parts.append(f"AI 評分：{ai_score}")
-    if word_count is not None:
-        meta_parts.append(f"字數：{word_count}")
-
-    lines = ["📝 【Bob 每日文章待審核】", f"標題：{title}", " ｜ ".join(meta_parts)]
-    if red_flags:
-        lines.append(f"🚩 紅旗警示：偵測到異常詞（{', '.join(red_flags)}），建議退回重寫")
-    else:
-        lines.append("✅ 紅旗檢查通過（0 項內部詞／受眾偏移）")
-
+    """Build a scannable HTML Telegram blog approval card with blockquote summary & Instant View button."""
+    score_badge = f" · <code>{ai_score}分</code>" if ai_score is not None else ""
+    words_badge = f" · <code>{word_count}字</code>" if word_count is not None else ""
+    lines = [
+        f"<b>每日文章待審核</b>{score_badge}{words_badge}",
+        f"<b>{escape(title, quote=False)}</b>",
+    ]
     snippet_limit = (config or NotificationConfig()).telegram_snippet_length
     cleaned_points = [str(p).strip() for p in (key_points or []) if str(p).strip()][:3]
     if cleaned_points:
-        lines.append("📌 核心論點：")
-        lines.extend(f" • {pt[:snippet_limit]}" for pt in cleaned_points)
+        quoted = "\n".join(f"• {escape(pt[:snippet_limit], quote=False)}" for pt in cleaned_points)
+        lines.append(f"\n<blockquote>{quoted}</blockquote>")
     elif (excerpt or "").strip():
-        lines.append(f"摘要：{excerpt.strip()[:snippet_limit]}")
+        lines.append(f"\n<blockquote>{escape(excerpt.strip()[:snippet_limit], quote=False)}</blockquote>")
 
     refs = [str(r).strip() for r in (used_references or []) if str(r).strip()][:5]
+    flag_txt = f"🚩 異常詞（{escape(', '.join(red_flags), quote=False)}）" if red_flags else "通過"
+    meta_tail = [f"紅旗檢查：{flag_txt}"]
     if refs:
-        lines.append(f"引用來源：{'、'.join(refs)}")
-    if preview_url:
-        lines.append(f"⚡ Instant View 全文預覽：{preview_url}")
+        meta_tail.insert(0, f"來源：{escape('、'.join(refs), quote=False)}")
+    lines.append(" ｜ ".join(meta_tail))
 
     row_read: list[dict[str, str]] = [
-        {"text": "📄 展開全文 (TG內)", "callback_data": f"{TelegramBlogAction.EXPAND.value}:{post_id}"}
+        {"text": "📖 閱讀全文", "url": preview_url}
+        if preview_url
+        else {"text": "📄 展開全文", "callback_data": f"{TelegramBlogAction.EXPAND.value}:{post_id}"}
     ]
     if edit_url:
         row_read.append({"text": "📖 後台編輯 ↗", "url": edit_url})
@@ -122,7 +120,8 @@ def build_blog_card_payload(
     return {
         "chat_id": str(chat_id),
         "text": "\n".join(lines),
-        "disable_web_page_preview": not bool(preview_url),
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
         "reply_markup": {"inline_keyboard": [row_read, row_actions]},
     }
 
@@ -249,6 +248,7 @@ async def handle_blog_callback_query(
     callback_id: str,
     config: NotificationConfig,
     post_api_fn: Callable[[str, dict[str, Any], NotificationConfig], Awaitable[dict[str, Any]]],
+    message_id: int | str | None = None,
 ) -> dict[str, Any]:
     """Handle Bob blog approval/rejection/expand callbacks via shared ApprovalManager & chunking SSOT."""
     action = TelegramBlogAction(action_raw)
@@ -306,7 +306,9 @@ async def handle_blog_callback_query(
         if ok
         else f"⚠️ 找不到或無法更新文章（{post_id[:8]}）"
     )
-    await reply_callback_and_message(post_api_fn, config, chat_id, callback_id, reply, reply)
+    await reply_callback_and_message(
+        post_api_fn, config, chat_id, callback_id, reply, reply, message_id=message_id, clear_markup=ok
+    )
     if ok and approved:
         promo_markup = (
             {
