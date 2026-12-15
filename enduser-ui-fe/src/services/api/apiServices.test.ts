@@ -160,9 +160,7 @@ describe("api/stats", () => {
     await statsApi.getEthicsAuditQueue();
     await statsApi.getKnowledgeRoi();
     await statsApi.getBusinessRisks();
-    await statsApi.getMarketingTrends();
     await statsApi.getMarketStats();
-    await statsApi.getMarketingIntelligence();
     await statsApi.getConsolidatedNexusState();
     await statsApi.processApproval("blog", "b1", "approve", "LGTM");
     await statsApi.generateRejectReason("lead", "l1");

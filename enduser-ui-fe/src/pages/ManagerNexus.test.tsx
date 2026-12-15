@@ -54,9 +54,7 @@ vi.mock('../services/api.ts', () => ({
     getBlogPost: vi.fn().mockResolvedValue({ id: '1', title: 'Test' }),
     getContentSources: vi.fn().mockResolvedValue([]),
     getContentContext: vi.fn().mockResolvedValue({ rag_refs: [] }),
-    draftBlogPost: vi.fn().mockResolvedValue({ title: 'Draft' }),
     nanaBananaProxy: vi.fn().mockResolvedValue({ image_url: 'url' }),
-    getMarketingTrends: vi.fn().mockResolvedValue({ keyword_growth: [], sankey_flow: {} })
   },
   supabase: {
     auth: {

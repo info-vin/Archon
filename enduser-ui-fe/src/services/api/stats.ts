@@ -88,17 +88,8 @@ export const statsApi = {
     });
   },
 
-  async getMarketingTrends(): Promise<any[]> {
-    return await callAPI<any[]>('/api/marketing/trends');
-  },
-
   async getMarketStats(): Promise<any> {
     return await callAPI<any>('/api/marketing/stats');
-  },
-
-  async getMarketingIntelligence(days?: number): Promise<any> {
-    const query = days ? `?days=${encodeURIComponent(String(days))}` : '';
-    return await callAPI<any>(`/api/marketing/intelligence${query}`);
   },
 
   async getConsolidatedNexusState(): Promise<any> {

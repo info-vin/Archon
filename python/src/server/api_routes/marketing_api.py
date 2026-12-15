@@ -17,8 +17,6 @@ from src.server.schemas.marketing import (
     ContentContextResponse,
     DraftBlogRequest,
     DraftBlogResponse,
-    DraftFromLeadsRequest,
-    DraftFromLeadsResponse,
     JobResponse,
     KnowledgeSeedResponse,
     LeadActionResponse,
@@ -28,20 +26,14 @@ from src.server.schemas.marketing import (
     LogoRequest,
     LogoResponse,
     ManagerAlertResponse,
-    MarketingIntelligenceResponse,
     MarketingStatsResponse,
-    MarketingTrendsResponse,
     PendingApprovalsResponse,
     PitchRequest,
     PitchResponse,
-    PromoteLeadRequest,
-    PromoteLeadResponse,
     RejectSuggestionRequest,
     RejectSuggestionResponse,
-    ResetLeadsResponse,
     SentinelRunResponse,
     SubmitBlogResponse,
-    VendorResponse,
 )
 from src.server.services.marketing_service import MarketingService
 from src.server.services.shared_constants import RoleEnum
@@ -97,15 +89,6 @@ async def create_lead(req: LeadCreateRequest, current_user: UserProfileDTO = Dep
     return LeadActionResponse(lead=LeadResponse.model_validate(lead_dict))
 
 
-@router.post("/leads/reset", response_model=ResetLeadsResponse)
-async def reset_leads(
-    current_user: dict = Depends(requires_permission(CONTENT_PUBLISH)),
-) -> ResetLeadsResponse:
-    service = MarketingService()
-    success = await service.reset_leads()
-    return ResetLeadsResponse(success=success)
-
-
 @router.patch("/leads/{lead_id}", response_model=LeadActionResponse)
 async def update_lead(lead_id: str, req: LeadUpdateRequest, current_user: UserProfileDTO = Depends(get_current_user)) -> LeadActionResponse:
     service = MarketingService()
@@ -114,18 +97,6 @@ async def update_lead(lead_id: str, req: LeadUpdateRequest, current_user: UserPr
         _err(str(res), 400)
     lead_dict = cast(dict[str, Any], res)["lead"]
     return LeadActionResponse(lead=LeadResponse.model_validate(lead_dict))
-
-
-@router.post("/leads/{lead_id}/promote", response_model=PromoteLeadResponse)
-async def promote_lead(
-    lead_id: str, req: PromoteLeadRequest, current_user: UserProfileDTO = Depends(get_current_user)
-) -> PromoteLeadResponse:
-    service = MarketingService()
-    success, res = await service.promote_to_vendor(lead_id, **req.model_dump(), owner_id=str(current_user.id))
-    if not success or "vendor" not in res:
-        _err(str(res), 400)
-    vendor_dict = cast(dict[str, Any], res)["vendor"]
-    return PromoteLeadResponse(vendor=VendorResponse.model_validate(vendor_dict))
 
 
 @router.post("/generate-pitch", response_model=PitchResponse)
@@ -159,19 +130,6 @@ async def draft_blog_post(
         err_code = res_dict.get("error_code", 500)
         _err(str(res_dict.get("message", "AI Draft failed")), int(err_code) if isinstance(err_code, (int, str)) else 500)
     return DraftBlogResponse.model_validate(res)
-
-
-@router.post("/draft-from-leads", response_model=DraftFromLeadsResponse)
-async def draft_from_leads(
-    req: DraftFromLeadsRequest, current_user: dict = Depends(requires_permission(AGENT_TRIGGER_MKT))
-) -> DraftFromLeadsResponse:
-    service = MarketingService()
-    success, res = await service.draft_from_leads(req.lead_ids)
-    if not success:
-        res_dict = cast(dict[str, Any], res)
-        err_code = res_dict.get("error_code", 500)
-        _err(str(res_dict.get("message", "AI Draft from leads failed")), int(err_code) if isinstance(err_code, (int, str)) else 500)
-    return DraftFromLeadsResponse(**res)
 
 
 @router.post("/blog/{post_id}/submit", response_model=SubmitBlogResponse)
@@ -233,27 +191,6 @@ async def get_marketing_stats(current_user: UserProfileDTO = Depends(get_current
     service = MarketingService()
     res = await service.get_marketing_stats()
     return MarketingStatsResponse.model_validate(res)
-
-
-@router.get("/trends", response_model=MarketingTrendsResponse)
-async def get_marketing_trends(
-    current_user: UserProfileDTO = Depends(get_current_user),
-) -> MarketingTrendsResponse:
-    service = MarketingService()
-    res = await service.get_marketing_trends()
-    return MarketingTrendsResponse.model_validate(res)
-
-
-@router.get("/intelligence", response_model=MarketingIntelligenceResponse)
-async def get_marketing_intelligence(
-    days: int | None = Query(default=None, ge=1, le=365, description="Optional lookback window in days"),
-    current_user: UserProfileDTO = Depends(get_current_user),
-) -> MarketingIntelligenceResponse:
-    from ..services.stats.metrics import MetricsManager
-
-    metrics = MetricsManager()
-    res = await metrics.get_marketing_intelligence(user_id=str(current_user.id), days=days)
-    return MarketingIntelligenceResponse.model_validate(res)
 
 
 @router.post("/knowledge/seed", response_model=KnowledgeSeedResponse)

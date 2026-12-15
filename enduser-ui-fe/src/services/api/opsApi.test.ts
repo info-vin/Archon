@@ -17,10 +17,6 @@ describe("api/ops", () => {
 
   it("handles marketing, jobs, leads, and blogs endpoints", async () => {
     callAPI.mockResolvedValue([]);
-    await opsApi.searchJobs("react dev");
-    expect(callAPI).toHaveBeenCalledWith("/api/marketing/jobs?keyword=react%20dev");
-
-    await opsApi.generatePitch("Eng", "Acme", "Build");
     await opsApi.getManagerAlerts();
     await opsApi.getAlerts();
     await opsApi.dispatchAlertTask("a1", "u1");
@@ -30,8 +26,6 @@ describe("api/ops", () => {
     await opsApi.getLeads();
     await opsApi.createLead({ company: "Acme" });
     await opsApi.updateLead("l1", { status: "qualified" });
-    await opsApi.promoteLead("l1", { notes: "ok" });
-    await opsApi.resetLeads();
 
     callAPI.mockResolvedValueOnce({ blogs: [{ id: "b1" }] });
     expect(await opsApi.getBlogPosts()).toEqual([{ id: "b1" }]);
@@ -43,14 +37,9 @@ describe("api/ops", () => {
     await opsApi.createBlogPost({ title: "T", content: "C" } as any);
     await opsApi.updateBlogPost("b1", { title: "T2" });
     await opsApi.deleteBlogPost("b1");
-    await opsApi.draftBlogPost({ topic: "AI" });
-    await opsApi.draftFromLeads(["l1"]);
-    await opsApi.submitBlogPost("b1");
-    expect(callAPI).toHaveBeenCalledWith("/api/marketing/blog/b1/submit", { method: "POST" });
     await opsApi.updateBlogPostStatus("b1", "published");
     await opsApi.getContentSources();
     await opsApi.getContentContext("s1", "blog");
-    await opsApi.generateLogo("Tech");
   });
 
   it("handles system, extraction, attendance, knowledge, and admin endpoints", async () => {

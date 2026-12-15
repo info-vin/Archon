@@ -1,18 +1,8 @@
-import { JobData, AiHealthStatus, AlertItem, BlogPost, CrawlerTarget, DocumentVersion } from '../../types.ts';
+import { AiHealthStatus, AlertItem, BlogPost, CrawlerTarget, DocumentVersion } from '../../types.ts';
 import { NewBlogPostData } from './types';
 import { callAPI } from './apiClient';
 
 export const opsApi = {
-  async searchJobs(keyword: string): Promise<JobData[]> {
-    return await callAPI<JobData[]>(`/api/marketing/jobs?keyword=${encodeURIComponent(keyword)}`);
-  },
-
-  async generatePitch(jobTitle: string, company: string, description: string): Promise<{ content: string; references: string[] }> {
-    return await callAPI<{ content: string; references: string[] }>('/api/marketing/generate-pitch', {
-        method: 'POST',
-        body: JSON.stringify({ job_title: jobTitle, company, description })
-    });
-  },
 
   async getSystemPrompts(): Promise<any[]> {
     return await callAPI<any[]>('/api/system/prompts');
@@ -158,19 +148,6 @@ export const opsApi = {
     });
   },
 
-  async promoteLead(id: string, data: any): Promise<any> {
-    return await callAPI(`/api/marketing/leads/${id}/promote`, {
-        method: 'POST',
-        body: JSON.stringify(data)
-    });
-  },
-
-  async resetLeads(): Promise<void> {
-    await callAPI('/api/marketing/leads/reset', {
-        method: 'POST'
-    });
-  },
-
   async getBlogPosts(): Promise<BlogPost[]> {
     const data = await callAPI<any>('/api/blogs');
     return Array.isArray(data) ? data : (data.blogs || data.posts || []);
@@ -197,26 +174,6 @@ export const opsApi = {
   async deleteBlogPost(id: string): Promise<void> {
     await callAPI(`/api/blogs/${id}`, {
         method: 'DELETE'
-    });
-  },
-
-  async draftBlogPost(data: any): Promise<any> {
-    return await callAPI('/api/marketing/draft-blog', {
-        method: 'POST',
-        body: JSON.stringify(data)
-    });
-  },
-
-  async draftFromLeads(leadIds: string[]): Promise<any> {
-    return await callAPI('/api/marketing/draft-from-leads', {
-        method: 'POST',
-        body: JSON.stringify({ lead_ids: leadIds })
-    });
-  },
-
-  async submitBlogPost(id: string): Promise<any> {
-    return await callAPI(`/api/marketing/blog/${id}/submit`, {
-        method: 'POST'
     });
   },
 
@@ -285,13 +242,6 @@ export const opsApi = {
 
   async getContentContext(id: string, type: string): Promise<any> {
     return await callAPI<any>(`/api/marketing/context/${id}?source_type=${type}`);
-  },
-
-  async generateLogo(brandName: string): Promise<any> {
-    return await callAPI('/api/marketing/generate-logo', {
-        method: 'POST',
-        body: JSON.stringify({ style: brandName })
-    });
   },
 
   async diagnoseFile(filePath: string): Promise<any> {

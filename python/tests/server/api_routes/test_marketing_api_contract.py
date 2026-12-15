@@ -87,49 +87,6 @@ def test_get_manager_alerts_contract(client):
         assert data[0]["level"] == "ALERT"
 
 
-def test_get_marketing_trends_contract(client):
-    mock_trends = {
-        "keyword_growth": [{"month": "2026-10", "AI Agent": 42, "RAG": 35}],
-        "sankey_flow": {
-            "nodes": [{"name": "104 爬蟲"}, {"name": "合格潛客"}],
-            "links": [{"source": 0, "target": 1, "value": 12}],
-        },
-    }
-
-    with patch("src.server.api_routes.marketing_api.MarketingService") as mock_service_cls:
-        instance = mock_service_cls.return_value
-        instance.get_marketing_trends = AsyncMock(return_value=mock_trends)
-
-        response = client.get("/api/marketing/trends")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["keyword_growth"] == [{"month": "2026-10", "AI Agent": 42, "RAG": 35}]
-        assert data["sankey_flow"]["nodes"][0]["name"] == "104 爬蟲"
-
-
-def test_get_marketing_intelligence_contract(client):
-    mock_intel = {
-        "total_leads": 100,
-        "funnel": {"new": 50, "qualified": 30, "converted": 20},
-        "distribution": {"AI/ML": 40, "Other": 60},
-        "metrics": {"avg_conversion_hours": 12.5},
-        "timestamp": "2025-01-01T00:00:00Z",
-    }
-
-    with patch("src.server.services.stats.metrics.MetricsManager") as mock_metrics_cls:
-        instance = mock_metrics_cls.return_value
-        instance.get_marketing_intelligence = AsyncMock(return_value=mock_intel)
-
-        response = client.get("/api/marketing/intelligence")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["total_leads"] == 100
-        assert data["funnel"]["new"] == 50
-        assert data["metrics"]["avg_conversion_hours"] == 12.5
-
-
 def test_seed_knowledge_base_contract(client):
     mock_res = {
         "status": "completed",
