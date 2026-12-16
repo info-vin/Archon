@@ -49,3 +49,19 @@ async def test_get_health_history(health_service, mock_supabase):
     assert len(result["trend"]) == 2
     assert result["trend"][0]["score"] == 95.0
     assert result["trend"][1]["score"] == 90.0
+
+
+@pytest.mark.asyncio
+async def test_check_rag_integrity_uses_zero_external_embedding_calls(health_service):
+    health_service.check_db_health = AsyncMock(return_value=True)
+    health_service.execute_query_async = AsyncMock(
+        side_effect=[
+            (True, {"count": 2}),
+            (True, {"data": [{"source_id": "s1"}, {"source_id": "s2"}]}),
+            (True, {"data": [{"id": "row-1"}]}),
+        ]
+    )
+    res = await health_service.check_rag_integrity()
+    assert res["status"] == "healthy"
+    assert res["score"] == 100.0
+    assert res["details"]["search_active"] is True

@@ -241,6 +241,32 @@ async def test_acquire_job_lease_prevents_concurrent_duplicate_run():
 
 
 @pytest.mark.asyncio
+async def test_schedule_stateless_guards_patrols_with_lease_and_exempts_task_dispatcher():
+    from unittest.mock import AsyncMock, MagicMock
+
+    added: dict[str, tuple[object, bool]] = {}
+    fake_sched = MagicMock()
+
+    def _capture(fn, **_kw):
+        added[_kw["id"]] = (fn, True)
+
+    fake_sched.add_job.side_effect = _capture
+    with patch.object(scheduler_service, "_scheduler", fake_sched):
+        patrol_fn = AsyncMock(return_value="ok")
+        disp_fn = AsyncMock(return_value="disp")
+        scheduler_service._schedule_stateless(patrol_fn, "system_probe", 1, 60)
+        scheduler_service._schedule_stateless(disp_fn, "task_dispatcher", 3, 15, use_lease=False)
+
+    with patch.object(scheduler_service, "_acquire_job_lease", new=AsyncMock(return_value=False)):
+        res_patrol = await added["system_probe"][0]()  # type: ignore[operator]
+        res_disp = await added["task_dispatcher"][0]()  # type: ignore[operator]
+    assert res_patrol is None
+    patrol_fn.assert_not_awaited()
+    assert res_disp == "disp"
+    disp_fn.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_task_dispatcher_clears_reclaimed_retry_before_dispatch():
     from unittest.mock import AsyncMock, MagicMock
 

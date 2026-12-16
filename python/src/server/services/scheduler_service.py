@@ -101,12 +101,21 @@ class SchedulerService:
     async def _should_run_scheduled_job(self, job_id: str, trigger: BaseTrigger | None = None) -> tuple[bool, str]:
         return await should_run_scheduled_job_flow(job_id, trigger, self._get_last_run, now_fn=datetime.now)
 
-    def _schedule_stateless(self, job_func: Callable[..., Any], job_id: str, delay_mins: int, interval_mins: int) -> None:
+    def _schedule_stateless(
+        self, job_func: Callable[..., Any], job_id: str, delay_mins: int, interval_mins: int, *, use_lease: bool = True
+    ) -> None:
         if not self._scheduler:
             return
+
+        async def _guarded_job() -> Any:
+            if use_lease and not await self._acquire_job_lease(job_id, cooldown_secs=max(60, interval_mins * 50)):
+                logger.info(f"⏭️ Stateless: Skipped '{job_id}' (Active cross-instance lease)")
+                return None
+            return await job_func()
+
         next_run = datetime.now(UTC) + timedelta(minutes=delay_mins)
         self._scheduler.add_job(
-            job_func,
+            _guarded_job,
             trigger=IntervalTrigger(minutes=interval_mins),
             id=job_id,
             replace_existing=True,
@@ -182,7 +191,7 @@ class SchedulerService:
         # --- Category 1: Stateless Patrols ---
         self._schedule_stateless(self._run_system_probe, "system_probe", 1, config.system_probe_interval_mins)
         self._schedule_stateless(self._run_log_patrol, "log_patrol", 2, config.log_patrol_interval_mins)
-        self._schedule_stateless(self._run_task_dispatcher, "task_dispatcher", 3, config.task_dispatcher_interval_mins)
+        self._schedule_stateless(self._run_task_dispatcher, "task_dispatcher", 3, config.task_dispatcher_interval_mins, use_lease=False)
 
         # --- Category 2: Stateful Daily Jobs ---
         await self._schedule_stateful_job(self._cleanup_system_probes, "system_probe_cleanup", 5, self._should_run_daily, CronTrigger(hour=config.system_probe_cleanup_hour, minute=config.system_probe_cleanup_minute, timezone=tz))

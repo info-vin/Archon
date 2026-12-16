@@ -10,7 +10,6 @@ from src.server.repositories.base_repository import BaseRepository
 
 from ..config.logfire_config import get_logger
 from ..utils import get_supabase_client
-from .search.rag_service import RAGService
 
 
 class HealthScoreDetails(TypedDict):
@@ -115,12 +114,20 @@ class HealthService(BaseRepository):
         else:
             alignment_score = 70.0  # Default full if system is fresh/empty
 
-        # 3. Search Responsiveness Check (15% weight)
-        rag = RAGService()
+        # 3. Search Readiness Check (15% weight, zero external embedding API calls)
         search_ok = False
         try:
-            test_search = await rag.search_documents(query="Archon", match_count=1)
-            search_ok = len(test_search) > 0 if isinstance(test_search, list) else False
+            probe_q = (
+                self.supabase_client.table("archon_crawled_pages")  # 合法
+                .select("id")
+                .not_.is_("embedding", "null")
+                .limit(1)
+            )
+            probe_ok, probe_res = await self.execute_query_async(
+                probe_q, "Probe indexed vector readiness", require_data=False
+            )
+            probe_rows = probe_res.get("data", []) if probe_ok and isinstance(probe_res, dict) else []
+            search_ok = bool(probe_ok and (len(probe_rows) > 0 or total_count == 0))
         except Exception as e:
             logger.error(f"Probe Search Check failed: {e}")
             search_ok = False

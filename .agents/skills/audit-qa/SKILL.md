@@ -24,6 +24,7 @@ description: 整合型專案品質門禁公證技能。在功能開發完成、�
   4. `check_scroll_lockup`：前端 viewport 佈局滾動檢查。
   5. `verify_migrations`：資料庫遷徙檔對帳。
   6. `make test-be-fast`：後端 Pytest 快速單元測試（使用隔離的 `.env.test` 資料庫）。
+  7. `make phase-audit` Step 14：驗證健康探測不直呼外部限額 API、Stateless 排程納鎖與 Gemini 429 降階鏈。
 
 ### Step 2: 獨立子門禁調研 (Granular Sub-Gates)
 若一鍵公證在某個環節失敗，可單獨執行子指令進行快速迭代：

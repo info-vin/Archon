@@ -271,3 +271,23 @@ async def _get_optimal_ollama_instance(instance_type: str | None = None, use_emb
             return url
         return f"{url}/v1"
     return f"{ollama_default}/v1" if not ollama_default.endswith("/v1") else ollama_default
+
+
+async def resolve_open_fallback_target(tier: str) -> tuple[str, str, str]:
+    """Resolve (model_name, base_url, api_key) for shared Tier-2 HF or Tier-3 Ollama fallback."""
+    from ...config.model_ssot import get_model_path
+    from ..credential_service import credential_service
+
+    if tier == "hf":
+        hf_token = await credential_service.get_credential("HF_TOKEN")
+        if not hf_token:
+            raise ValueError("HF_TOKEN not configured for Tier 2 fallback")
+        hf_model = (await credential_service.get_credential("HF_FALLBACK_MODEL")) or get_model_path("HF_FALLBACK_MODEL")
+        hf_base_url = (await credential_service.get_credential("HF_BASE_URL")) or NetworkConfig().hf_base_url
+        return hf_model, hf_base_url, hf_token
+
+    ollama_url = await _get_optimal_ollama_instance("chat", False, None)
+    ollama_model = (await credential_service.get_credential("OLLAMA_FALLBACK_MODEL")) or get_model_path(
+        "OLLAMA_FALLBACK_MODEL"
+    )
+    return ollama_model, ollama_url, "ollama"
