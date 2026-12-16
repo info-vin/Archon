@@ -132,3 +132,70 @@ async def backup_promo_video_to_storage(
     except Exception as exc:
         logger.warning(f"YouTubeUploadService: Storage backup failed for {post_id}: {exc}")
         return None
+
+
+async def execute_promo_video_callback(
+    *,
+    sb: Any,
+    post_id: str,
+    post_title: str,
+    post_content: str,
+    chat_id: int | str,
+    config: NotificationConfig,
+    post_api_fn: Any,
+) -> dict[str, Any]:
+    """Generate B2B promo video, send Telegram preview, back up to Storage, and optionally upload to YouTube."""
+    from .promo_video_service import generate_promo_video
+    from .telegram_service import telegram_service
+
+    try:
+        video_res = await generate_promo_video(
+            post_title, post_content, config=config, include_youtube_hd=config.youtube_upload_enabled
+        )
+        size_mb = video_res["video_size_bytes"] / (1024 * 1024)
+        caption = (
+            f"🎬 B2B 行銷短片（9:16）｜{post_title}\n"
+            f"大小：{size_mb:.2f} MB｜Tokens：{video_res['llm_input_tokens']}+{video_res['llm_output_tokens']}"
+        )
+        sent = await telegram_service.send_video(
+            video_res["video_bytes"], caption=caption, filename=f"bob_promo_{post_id[:8]}.mp4", parse_mode=""
+        )
+        hd_bytes = video_res.get("hd_video_bytes") or video_res["video_bytes"]
+        backup_path = await backup_promo_video_to_storage(sb, post_id, hd_bytes, config=config)
+        yt_res: YouTubeUploadResult | None = None
+        if config.youtube_upload_enabled:
+            uploaded = await upload_youtube_short(
+                video_bytes=hd_bytes,
+                title=video_res.get("yt_title") or post_title,
+                description=video_res.get("yt_description") or video_res["voiceover"],
+                tags=video_res.get("yt_tags"),
+                config=config,
+            )
+            yt_res = uploaded
+            await post_api_fn(
+                "sendMessage",
+                {
+                    "chat_id": str(chat_id),
+                    "text": (
+                        f"📺 YouTube Shorts 已上傳（{uploaded['privacy_status']}）\n"
+                        f"• 觀看：{uploaded['watch_url']}\n• Studio：{uploaded['studio_url']}"
+                        + (f"\n• Storage 備份：{backup_path}" if backup_path else "")
+                    ),
+                },
+                config,
+            )
+        return {
+            "status": "processed" if sent else "failed",
+            "action": "bg_vid",
+            "post_id": post_id,
+            "youtube": yt_res,
+            "backup_path": backup_path,
+        }
+    except Exception as exc:
+        logger.error(f"YouTubeUploadService: Promo video failed for {post_id}: {exc}", exc_info=True)
+        await post_api_fn(
+            "sendMessage",
+            {"chat_id": str(chat_id), "text": f"⚠️ 行銷短片產出／上傳失敗（{post_id[:8]}）：{exc}"},
+            config,
+        )
+        return {"status": "failed", "action": "bg_vid", "post_id": post_id, "error": str(exc)}

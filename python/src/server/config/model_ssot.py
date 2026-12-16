@@ -8,6 +8,8 @@ Models optimized for Free Tier compatibility.
 SYSTEM_MODELS = {
     # Gemini 3.5 Flash-Lite: Fast Free Tier text & reasoning model (verified 0.68s)
     "DEFAULT_TEXT": "models/gemini-3.5-flash-lite",
+    # Gemini 2.5 Flash-Lite: Verified Free Tier model supporting GoogleSearch() grounding
+    "GROUNDING_TEXT": "models/gemini-2.5-flash-lite",
     # Gemini 3.5 Flash-Lite: Reasoning & Pro Tasks
     "DEFAULT_PRO": "models/gemini-3.5-flash-lite",
     # Gemini 3.6 Flash: Executive Supervisor Decision Brain (5 RPM / 20 RPD)

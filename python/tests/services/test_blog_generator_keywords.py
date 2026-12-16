@@ -42,6 +42,10 @@ async def test_draft_blog_passes_industry_and_keywords_to_gemini() -> None:
     assert result["title"] == "AI Audit Guide"
     mock_exec.assert_called_once()
     mock_gen.assert_awaited_once()
+    from src.server.config.model_ssot import SYSTEM_MODELS
+
+    assert mock_gen.call_args.kwargs["model"] == SYSTEM_MODELS["GROUNDING_TEXT"]
+    assert mock_gen.call_args.kwargs["config"].response_mime_type is None
     contents_arg = mock_gen.call_args.kwargs["contents"]
     assert "Topic: AI Audit" in contents_arg
     assert "Target Industry: Manufacturing, Semiconductor" in contents_arg

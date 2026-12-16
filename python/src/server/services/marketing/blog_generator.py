@@ -156,12 +156,17 @@ class BlogGenerator(BaseRepository):
         """Invoke Gemini with JSON output mode and return (response, raw_text, parsed_dict)."""
         from ..llm.gemini_client import generate_content_with_fallback
 
-        cfg_kw: dict[str, Any] = {"system_instruction": sys_prompt, "response_mime_type": "application/json"}
+        cfg_kw: dict[str, Any] = {"system_instruction": sys_prompt}
         if tools:
             cfg_kw["tools"] = tools
+        else:
+            cfg_kw["response_mime_type"] = "application/json"
         kw: dict[str, Any] = {
-            "model": SYSTEM_MODELS["DEFAULT_TEXT"], "contents": contents, "config": types.GenerateContentConfig(**cfg_kw),
-            "client_cls": genai.Client, "context_label": context_label,
+            "model": SYSTEM_MODELS["GROUNDING_TEXT"] if tools else SYSTEM_MODELS["DEFAULT_TEXT"],
+            "contents": contents,
+            "config": types.GenerateContentConfig(**cfg_kw),
+            "client_cls": genai.Client,
+            "context_label": context_label,
         }
         if candidate_keys is not None:
             kw["candidate_keys"] = candidate_keys

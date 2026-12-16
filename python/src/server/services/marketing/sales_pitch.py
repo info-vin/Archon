@@ -221,9 +221,10 @@ class SalesPitchGenerator:
                 else None
             )
             gen_cfg = types.GenerateContentConfig(system_instruction=sys_prompt, tools=pitch_tools)
+            pitch_model = SYSTEM_MODELS["GROUNDING_TEXT"] if pitch_tools else marketing_model
 
             response = await generate_content_with_fallback(
-                model=marketing_model,
+                model=pitch_model,
                 contents=user_contents,
                 config=gen_cfg,
                 candidate_keys=candidate_keys,
@@ -262,7 +263,7 @@ class SalesPitchGenerator:
                     f"[Quality Gate Feedback (Target >= {blog_cfg.blog_min_send_score}) — Rewrite once to fix]: {'; '.join(feedback)}"
                 )
                 response = await generate_content_with_fallback(
-                    model=marketing_model,
+                    model=pitch_model,
                     contents=rewrite_prompt,
                     config=gen_cfg,
                     candidate_keys=candidate_keys,
