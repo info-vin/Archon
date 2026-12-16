@@ -207,27 +207,20 @@ async def test_get_llm_client_propagates_context_type_to_usage_logging(
 
 @pytest.mark.asyncio
 @patch("openai.AsyncOpenAI")
-async def test_gemini_client_falls_back_to_hf_on_429_exhaustion(mock_openai):
-    """Verify generate_content_with_fallback falls back to HF_FALLBACK_MODEL when all Gemini keys hit 429."""
+async def test_gemini_client_surfaces_429_after_key_exhaustion(mock_openai):
+    """Verify generate_content_with_fallback tries both Gemini keys and raises 429 cleanly without unverified HF/Ollama calls."""
     from src.server.services.llm.gemini_client import generate_content_with_fallback
+
+    used_keys: list[str] = []
 
     class _QuotaClient:
         def __init__(self, api_key: str):
+            used_keys.append(api_key)
             self.aio = MagicMock()
             self.aio.models.generate_content = AsyncMock(side_effect=RuntimeError("429 RESOURCE_EXHAUSTED"))
 
-    hf_client = MagicMock()
-    hf_client.close = AsyncMock()
-    hf_client.chat.completions.create = AsyncMock(
-        return_value=MagicMock(
-            choices=[MagicMock(message=MagicMock(content="HF 429 Fallback Output"))],
-            usage=MagicMock(prompt_tokens=15, completion_tokens=9),
-        )
-    )
-    mock_openai.return_value = hf_client
-
-    with patch.object(credential_service, "get_credential", AsyncMock(side_effect=lambda k, default=None: "hf-tok" if k == "HF_TOKEN" else "")):
-        res = await generate_content_with_fallback(
+    with pytest.raises(RuntimeError, match="429 RESOURCE_EXHAUSTED"):
+        await generate_content_with_fallback(
             model="models/gemini-3.5-flash-lite",
             contents="分析士盟集團",
             candidate_keys=["k1", "k2"],
@@ -235,5 +228,5 @@ async def test_gemini_client_falls_back_to_hf_on_429_exhaustion(mock_openai):
             client_cls=_QuotaClient,
         )
 
-    assert res.text == "HF 429 Fallback Output"
-    assert res.usage_metadata.prompt_token_count == 15
+    assert used_keys == ["k1", "k2"]
+    mock_openai.assert_not_called()

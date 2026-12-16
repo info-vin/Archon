@@ -233,14 +233,8 @@ def resilience_and_lock_audit() -> None:
                 if "_acquire_job_lease" not in _ast_calls(node):
                     issues.append(f"{sched_path}:{node.name} missing _acquire_job_lease AST call")
 
-    gem_path = Path("python/src/server/services/llm/gemini_client.py")
-    if gem_path.exists():
-        calls = _ast_calls(ast.parse(gem_path.read_text(encoding="utf-8")))
-        if "resolve_open_fallback_target" not in calls or "_fallback_to_open_model_on_429" not in calls:
-            issues.append(f"{gem_path} missing shared resolve_open_fallback_target 429 fallback")
-
     if issues:
         for item in issues:
             print(f"❌ {item}")
         sys.exit(1)
-    print("✅ Resilience & Lock audit passed (0 probe API leaks, AST-verified lease guards, shared 429 fallback).")
+    print("✅ Resilience & Lock audit passed (0 probe API leaks, AST-verified lease guards).")
