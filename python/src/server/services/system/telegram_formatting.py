@@ -5,8 +5,10 @@ Pure formatting, chunking, response parsing, and media payload builders for Tele
 from __future__ import annotations
 
 import base64
+import io
 import json
 import re
+import wave
 from collections.abc import Awaitable, Callable
 from html import escape
 from typing import Any
@@ -76,6 +78,18 @@ def split_message_chunks(text: str, max_chunk_size: int = 3800) -> list[str]:
     return chunks
 
 
+def extract_wav_duration_seconds(audio_bytes: bytes) -> int | None:
+    """Return integer duration in seconds from a WAV header when valid, else None."""
+    if not audio_bytes or len(audio_bytes) < 44:
+        return None
+    try:
+        with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+            rate = wf.getframerate()
+            return max(1, round(wf.getnframes() / rate)) if rate > 0 else None
+    except Exception:
+        return None
+
+
 def build_media_proxy_payload(
     *,
     bot_token: str,
@@ -86,6 +100,7 @@ def build_media_proxy_payload(
     caption: str | None,
     parse_mode: str,
     reply_markup: dict[str, Any] | None,
+    extra_fields: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Builds JSON payload for Vercel Telegram proxy media uploads."""
     payload: dict[str, Any] = {
@@ -100,6 +115,10 @@ def build_media_proxy_payload(
         payload["parse_mode"] = parse_mode
     if reply_markup:
         payload["reply_markup"] = reply_markup
+    if extra_fields:
+        for k, v in extra_fields.items():
+            if v is not None:
+                payload[k] = v
     return payload
 
 
@@ -109,6 +128,7 @@ def build_media_direct_form(
     caption: str | None,
     parse_mode: str,
     reply_markup: dict[str, Any] | None,
+    extra_fields: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Builds multipart form fields for direct Telegram Bot API media uploads."""
     form: dict[str, str] = {"chat_id": str(chat_id)}
@@ -118,6 +138,10 @@ def build_media_direct_form(
             form["parse_mode"] = parse_mode
     if reply_markup:
         form["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+    if extra_fields:
+        for k, v in extra_fields.items():
+            if v is not None:
+                form[k] = str(v)
     return form
 
 
@@ -172,6 +196,45 @@ def markdown_report_to_telegram_html(text: str) -> str:
     return collapsed.strip()
 
 
+async def react_to_message(
+    post_api_fn: Callable[[str, dict[str, Any], Any], Awaitable[dict[str, Any]]],
+    config: Any,
+    chat_id: int | str,
+    message_id: int | str | None,
+    emoji: str = "👀",
+) -> None:
+    """Fail-open Telegram setMessageReaction helper for zero-noise command acknowledgement."""
+    if message_id is None:
+        return
+    try:
+        await post_api_fn(
+            "setMessageReaction",
+            {"chat_id": str(chat_id), "message_id": message_id, "reaction": [{"type": "emoji", "emoji": emoji}]},
+            config,
+        )
+    except Exception as exc:
+        logger.debug("TelegramFormatting: setMessageReaction skipped: %s", exc)
+
+
+async def send_photo_with_overflow_text(
+    telegram_svc: Any,
+    png_bytes: bytes,
+    *,
+    caption: str,
+    filename: str,
+    parse_mode: str = "",
+    reply_markup: dict[str, Any] | None = None,
+    config: Any = None,
+) -> bool:
+    """Send a PNG card and follow up with full text only when caption exceeds Telegram's 1024-char limit."""
+    sent = await telegram_svc.send_photo(
+        png_bytes, caption=caption, filename=filename, parse_mode=parse_mode, reply_markup=reply_markup, config=config
+    )
+    if sent and len(caption) > 1024:
+        await telegram_svc.send_message(caption, parse_mode=parse_mode)
+    return bool(sent)
+
+
 async def reply_callback_and_message(
     post_api_fn: Callable[[str, dict[str, Any], Any], Awaitable[dict[str, Any]]],
     config: Any,
@@ -184,8 +247,9 @@ async def reply_callback_and_message(
     disable_preview: bool = False,
     message_id: int | str | None = None,
     clear_markup: bool = False,
+    edit_in_place: bool = False,
 ) -> None:
-    """Shared DRY helper to acknowledge a Telegram callback query, optionally clear stale buttons, and reply."""
+    """Acknowledge a Telegram callback query, clear stale buttons, and stamp in-place or send a reply."""
     if callback_id:
         await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": callback_text}, config)
     if clear_markup and message_id is not None:
@@ -197,6 +261,16 @@ async def reply_callback_and_message(
             )
         except Exception as exc:
             logger.debug("TelegramFormatting: Failed to clear stale inline markup: %s", exc)
+    if edit_in_place and message_id is not None:
+        for method, field in (("editMessageText", "text"), ("editMessageCaption", "caption")):
+            try:
+                edit_res = await post_api_fn(
+                    method, {"chat_id": str(chat_id), "message_id": message_id, field: message_text}, config
+                )
+                if isinstance(edit_res, dict) and edit_res.get("ok"):
+                    return
+            except Exception as exc:
+                logger.debug("TelegramFormatting: %s skipped: %s", method, exc)
     payload: dict[str, Any] = {"chat_id": str(chat_id), "text": message_text}
     if disable_preview:
         payload["disable_web_page_preview"] = True

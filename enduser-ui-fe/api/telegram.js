@@ -6,7 +6,15 @@ export const config = {
   },
 };
 
-const ALLOWED_METHODS = new Set(['sendMessage', 'answerCallbackQuery', 'getUpdates']);
+const ALLOWED_METHODS = new Set([
+  'sendMessage',
+  'answerCallbackQuery',
+  'getUpdates',
+  'editMessageText',
+  'editMessageCaption',
+  'editMessageReplyMarkup',
+  'setMessageReaction',
+]);
 
 export default async function handler(req, res) {
   // Add CORS headers just in case
@@ -41,6 +49,11 @@ export default async function handler(req, res) {
       video_base64,
       caption,
       filename,
+      duration,
+      title,
+      performer,
+      message_id,
+      reaction,
       callback_query_id,
       show_alert,
       offset,
@@ -80,6 +93,15 @@ export default async function handler(req, res) {
       if (reply_markup) {
         formData.append('reply_markup', typeof reply_markup === 'string' ? reply_markup : JSON.stringify(reply_markup));
       }
+      if (duration !== undefined && duration !== null) {
+        formData.append('duration', String(duration));
+      }
+      if (title) {
+        formData.append('title', String(title));
+      }
+      if (performer) {
+        formData.append('performer', String(performer));
+      }
       const blob = new Blob([mediaBuffer], { type: mediaSpec.mime });
       formData.append(mediaSpec.field, blob, filename || mediaSpec.defName);
 
@@ -116,6 +138,20 @@ export default async function handler(req, res) {
       if (typeof offset === 'number') forwardPayload.offset = offset;
       if (typeof timeout === 'number') forwardPayload.timeout = timeout;
       if (typeof limit === 'number') forwardPayload.limit = limit;
+    } else if (targetMethod === 'editMessageText' || targetMethod === 'editMessageCaption' || targetMethod === 'editMessageReplyMarkup') {
+      if (!chat_id || message_id === undefined) {
+        return res.status(400).json({ error: 'Missing chat_id or message_id' });
+      }
+      forwardPayload = { chat_id, message_id };
+      if (targetMethod === 'editMessageText' && text) forwardPayload.text = text;
+      if (targetMethod === 'editMessageCaption' && caption) forwardPayload.caption = caption;
+      if (parse_mode) forwardPayload.parse_mode = parse_mode;
+      if (reply_markup) forwardPayload.reply_markup = reply_markup;
+    } else if (targetMethod === 'setMessageReaction') {
+      if (!chat_id || message_id === undefined) {
+        return res.status(400).json({ error: 'Missing chat_id or message_id' });
+      }
+      forwardPayload = { chat_id, message_id, reaction: reaction || [] };
     }
 
     const url = `https://api.telegram.org/bot${bot_token}/${targetMethod}`;

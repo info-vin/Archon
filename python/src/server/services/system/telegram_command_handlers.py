@@ -20,6 +20,8 @@ from src.server.services.scheduler.utils import get_default_project_id
 from src.server.services.shared_constants import AI_AGENT_ROLES, AgentNames, AgentUUIDs
 from src.server.utils import get_supabase_client
 
+from .telegram_formatting import react_to_message
+
 logger = get_logger(__name__)
 
 TELEGRAM_TASK_PREFIX = "[Telegram]"
@@ -115,6 +117,7 @@ async def handle_inbound_message(
     if not task_body:
         return {"status": "ignored", "reason": "not_a_command"}
 
+    await react_to_message(post_api_fn, config, chat_id, message.get("message_id"), "👀")
     task_id = await create_task_fn(task_body, assignee_id, assignee_name)
     dispatch_task_fn(task_id, assignee_id)
     reply = f"📥 已建立並啟動工單 `{task_id[:8]}` 指派給 {assignee_name}：\n{task_body[:200]}"

@@ -16,7 +16,7 @@ from src.server.repositories.base_repository import BaseRepository
 from src.server.schemas.settings import NotificationConfig
 from src.server.utils import get_supabase_client
 
-from .telegram_formatting import reply_callback_and_message
+from .telegram_formatting import reply_callback_and_message, send_photo_with_overflow_text
 
 logger = get_logger(__name__)
 
@@ -167,17 +167,13 @@ async def send_editorial_approval_photo(
             config=config,
         )
         png_bytes, _ = await render_briefing_assets(deck, BriefingTheme.BMC, config=config)
-        full_text = str(payload.get("text") or "")
-        sent = await telegram_service.send_photo(
+        return await send_photo_with_overflow_text(
+            telegram_service,
             png_bytes,
-            caption=full_text,
+            caption=str(payload.get("text") or ""),
             filename=f"bob_bmc_{post_id[:8]}.png",
-            parse_mode="",
             reply_markup=payload.get("reply_markup"),
         )
-        if sent and len(full_text) > 1024:
-            await telegram_service.send_message(full_text, parse_mode="")
-        return sent
     except Exception as e:
         logger.debug(f"TelegramBlogHandlers: Internal BMC PNG preview fallback to text: {e}")
         return False
@@ -307,15 +303,11 @@ async def handle_blog_callback_query(
         else f"⚠️ 找不到或無法更新文章（{post_id[:8]}）"
     )
     await reply_callback_and_message(
-        post_api_fn, config, chat_id, callback_id, reply, reply, message_id=message_id, clear_markup=ok
+        post_api_fn, config, chat_id, callback_id, reply, reply, message_id=message_id, clear_markup=ok, edit_in_place=ok
     )
     if ok and approved:
         promo_markup = (
-            {
-                "inline_keyboard": [
-                    [{"text": "🎬 產出 15s 行銷短片", "callback_data": f"{TelegramBlogAction.PROMO_VIDEO.value}:{post_id}"}]
-                ]
-            }
+            {"inline_keyboard": [[{"text": "🎬 產出 15s 行銷短片", "callback_data": f"{TelegramBlogAction.PROMO_VIDEO.value}:{post_id}"}]]}
             if config.promo_video_enabled
             else None
         )

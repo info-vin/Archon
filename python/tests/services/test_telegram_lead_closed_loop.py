@@ -467,5 +467,29 @@ async def test_official_website_resolution_and_snippet_cleaning() -> None:
     assert snip == "耐特 特種塑膠"
 
 
+@pytest.mark.asyncio
+async def test_edit_in_place_stamp_and_reaction_ack() -> None:
+    from typing import Any
+
+    from src.server.services.system.telegram_formatting import react_to_message, reply_callback_and_message
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def _fake_post(method: str, payload: dict[str, Any], _cfg: Any) -> dict[str, Any]:
+        calls.append((method, payload))
+        return {"ok": True}
+
+    await reply_callback_and_message(
+        _fake_post, _tg_config(), 10001, "cb-edit", "已封存", "🗑️ 已封存",
+        message_id=777, clear_markup=True, edit_in_place=True,
+    )
+    assert [m for m, _ in calls] == ["answerCallbackQuery", "editMessageReplyMarkup", "editMessageText"]
+
+    calls.clear()
+    await react_to_message(_fake_post, _tg_config(), 10001, 888, "👀")
+    assert calls[0][0] == "setMessageReaction"
+    assert calls[0][1]["reaction"] == [{"type": "emoji", "emoji": "👀"}]
+
+
 
 

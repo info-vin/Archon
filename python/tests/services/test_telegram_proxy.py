@@ -154,3 +154,19 @@ async def test_telegram_send_voice_proxy_http_status_error_falls_back_to_direct(
     assert mock_post.call_args_list[0].args[0] == "https://archon-enduser.vercel.app/api/telegram"
     assert mock_post.call_args_list[1].args[0] == "https://api.telegram.org/botfake_token/sendVoice"
 
+
+def test_extract_wav_duration_seconds_computes_real_duration():
+    import io
+    import wave
+
+    from src.server.services.system.telegram_formatting import extract_wav_duration_seconds
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(8000)
+        wf.writeframes(b"\x00\x00" * 24000)  # 3 seconds
+    assert extract_wav_duration_seconds(buf.getvalue()) == 3
+    assert extract_wav_duration_seconds(b"not-a-wav") is None
+

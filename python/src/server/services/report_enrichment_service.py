@@ -168,8 +168,24 @@ class ReportEnrichmentService:
                 logger.info(f"🎙️ ReportEnrichmentService: Generating {track['lang']} TTS Voice ({len(script)} chars)...")
                 success, audio_res = await text_to_speech_service.generate_audio(script, voice_name=track["voice_name"])
                 if success and isinstance(audio_res, bytes):
+                    from html import escape
+
                     filename = f"{track['filename_prefix']}{uuid.uuid4().hex[:8]}.wav"
-                    await telegram_service.send_voice(voice_bytes=audio_res, caption=track["caption"], filename=filename)
+                    title_html = track["caption"].replace("**", "")
+                    one_line = next((ln.strip().lstrip("#*- ") for ln in script.splitlines() if ln.strip()), "")[:90]
+                    voice_caption = (
+                        f"<b>{escape(title_html)}</b>\n<blockquote>{escape(one_line)}</blockquote>"
+                        if one_line
+                        else f"<b>{escape(title_html)}</b>"
+                    )
+                    await telegram_service.send_voice(
+                        voice_bytes=audio_res,
+                        caption=voice_caption,
+                        filename=filename,
+                        parse_mode="HTML",
+                        title=f"Archon {track['lang']} Executive Brief",
+                        performer="Archon",
+                    )
                     signed_url = ReportEnrichmentService._upload_podcast_to_storage(supabase, filename, audio_res)
                     if signed_url:
                         uploaded_urls.append(f"[{track['lang']} Audio]({signed_url})")

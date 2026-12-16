@@ -14,6 +14,7 @@ from .telegram_formatting import (
     build_media_direct_form,
     build_media_proxy_payload,
     extract_message_id_from_response,
+    extract_wav_duration_seconds,
     post_with_parse_fallback,
     sanitize_markdown_snippet,
     split_message_chunks,
@@ -265,6 +266,7 @@ class TelegramService:
         self, *, endpoint: str, field_name: str, proxy_b64_key: str, mime_type: str,
         media_bytes: bytes, filename: str, caption: str | None = None,
         parse_mode: str = "Markdown", reply_markup: dict[str, Any] | None = None,
+        extra_fields: dict[str, Any] | None = None,
         config: NotificationConfig | None = None,
     ) -> bool:
         """Shared proxy-first + direct-fallback media uploader for sendVoice / sendPhoto."""
@@ -285,7 +287,7 @@ class TelegramService:
                             p_body = build_media_proxy_payload(
                                 bot_token=bot_token, chat_id=chat_id, proxy_b64_key=proxy_b64_key,
                                 media_bytes=media_bytes, filename=filename, caption=short_cap,
-                                parse_mode=parse_mode, reply_markup=reply_markup,
+                                parse_mode=parse_mode, reply_markup=reply_markup, extra_fields=extra_fields,
                             )
                             await post_with_parse_fallback(client, proxy_url, parse_mode=parse_mode, json_body=p_body)
                             return True
@@ -294,6 +296,7 @@ class TelegramService:
 
                     form = build_media_direct_form(
                         chat_id=chat_id, caption=short_cap, parse_mode=parse_mode, reply_markup=reply_markup,
+                        extra_fields=extra_fields,
                     )
                     await post_with_parse_fallback(
                         client, direct_url, parse_mode=parse_mode, form_data=form, files={field_name: (filename, media_bytes, mime_type)},
@@ -309,12 +312,15 @@ class TelegramService:
         return False
 
     async def send_voice(
-        self, voice_bytes: bytes, caption: str | None = None, filename: str = "briefing.wav", parse_mode: str = "Markdown"
+        self, voice_bytes: bytes, caption: str | None = None, filename: str = "briefing.wav",
+        parse_mode: str = "Markdown", duration: int | None = None, title: str | None = None, performer: str | None = None,
     ) -> bool:
-        """Sends a native Telegram voice bubble (sendVoice) with proxy-first and direct fallback."""
+        """Sends a native Telegram voice/audio briefing with real duration metadata."""
+        resolved_duration = duration if duration is not None else extract_wav_duration_seconds(voice_bytes)
+        extra = {"duration": resolved_duration, "title": title, "performer": performer}
         return await self._send_media(
             endpoint="sendVoice", field_name="voice", proxy_b64_key="voice_base64", mime_type="audio/wav",
-            media_bytes=voice_bytes, filename=filename, caption=caption, parse_mode=parse_mode,
+            media_bytes=voice_bytes, filename=filename, caption=caption, parse_mode=parse_mode, extra_fields=extra,
         )
 
     async def send_photo(

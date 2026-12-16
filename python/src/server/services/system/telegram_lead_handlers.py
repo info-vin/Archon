@@ -21,7 +21,7 @@ from src.server.services.marketing.sales_pitch import (
 from src.server.services.shared_constants import LeadStatusEnum, LeadTrackEnum
 from src.server.utils import get_supabase_client
 
-from .telegram_formatting import reply_callback_and_message
+from .telegram_formatting import reply_callback_and_message, send_photo_with_overflow_text
 
 PostApiFn = Callable[[str, dict[str, Any], NotificationConfig], Awaitable[dict[str, Any]]]
 
@@ -251,9 +251,9 @@ async def _handle_pitch_generation_action(
     content = str(pitch_res.get("content") or "").strip()
     if not content or pitch_res.get("error_code"):
         err_msg = str(pitch_res.get("message") or "草稿生成失敗")
-        if callback_id:
-            await post_api_fn("answerCallbackQuery", {"callback_query_id": callback_id, "text": "❌ 生成失敗"}, config)
-        await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": f"❌ {company} 草稿生成失敗：{err_msg[:300]}"}, config)
+        await reply_callback_and_message(
+            post_api_fn, config, chat_id, callback_id, "❌ 生成失敗", f"❌ {company} 草稿生成失敗：{err_msg[:300]}"
+        )
         return {"status": "error", "action": action.value, "lead_id": lead_id, "error": err_msg}
 
     await asyncio.to_thread(_update_lead_fields, sb, lead_id, {"pitch_content": content}, "Save lead pitch_content")
@@ -272,18 +272,14 @@ async def _handle_pitch_generation_action(
         from .telegram_service import telegram_service
 
         png_bytes, _ = await _render_lead_swiss_assets(sb, lead, company, job_title, content, config, track=track)
-        photo_sent = await telegram_service.send_photo(
-            png_bytes, caption=reply_text, filename=f"alice_swiss_{lead_id[:8]}.png", parse_mode="", reply_markup=reply_markup
+        photo_sent = await send_photo_with_overflow_text(
+            telegram_service, png_bytes, caption=reply_text, filename=f"alice_swiss_{lead_id[:8]}.png", reply_markup=reply_markup
         )
-        if photo_sent and len(reply_text) > 1024:
-            await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply_text, "disable_web_page_preview": True}, config)
     except Exception as e:
         logger.debug(f"TelegramLeadHandlers: Swiss PNG preview fallback to text: {e}")
 
     if not photo_sent:
-        await post_api_fn(
-            "sendMessage", {"chat_id": str(chat_id), "text": reply_text, "disable_web_page_preview": True, "reply_markup": reply_markup}, config
-        )
+        await post_api_fn("sendMessage", {"chat_id": str(chat_id), "text": reply_text, "disable_web_page_preview": True, "reply_markup": reply_markup}, config)
     return {"status": "processed", "action": action.value, "lead_id": lead_id, "track": track}
 
 
@@ -305,7 +301,7 @@ async def _handle_mark_contacted_action(
     reply = f"✅ 已標記聯絡：{company}（{job_title}）\n將於 {followup_days} 天後（{next_followup.strftime('%Y-%m-%d')}）提醒跟進。"
     await reply_callback_and_message(
         post_api_fn, config, chat_id, callback_id, f"✅ 已更新為 {LeadStatusEnum.CONTACTED.value}", reply,
-        message_id=message_id, clear_markup=True,
+        message_id=message_id, clear_markup=True, edit_in_place=True,
     )
     try:
         from .telegram_service import telegram_service
@@ -332,7 +328,7 @@ async def _handle_skip_archive_action(
     )
     await reply_callback_and_message(
         post_api_fn, config, chat_id, callback_id, "🗑️ 已封存", f"🗑️ 已封存略過：{company}（{job_title}）",
-        message_id=message_id, clear_markup=True,
+        message_id=message_id, clear_markup=True, edit_in_place=True,
     )
     return {"status": "processed", "action": TelegramLeadAction.SKIP_ARCHIVE.value, "lead_id": lead_id}
 
