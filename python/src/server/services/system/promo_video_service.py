@@ -1,4 +1,4 @@
-"""15-second B2B vertical promo video generator (Hook -> As-Is -> To-Be -> Bridge CTA)."""
+"""B2B vertical promo video & YouTube Shorts generator (Hook -> Problem -> Agitation -> Solution/Trade-off -> CTA)."""
 
 from __future__ import annotations
 
@@ -28,56 +28,21 @@ _SWISS = BRIEFING_THEME_PALETTES[BriefingTheme.SWISS]
 _EDITORIAL = BRIEFING_THEME_PALETTES[BriefingTheme.EDITORIAL]
 
 _SEGMENT_PALETTES = [
-    {
-        "bg": "#090D16",
-        "card_bg": "rgba(15, 23, 42, 0.85)",
-        "card_border": "rgba(239, 68, 68, 0.35)",
-        "grid": "rgba(255, 255, 255, 0.045)",
-        "glow": "rgba(239, 68, 68, 0.22)",
-        "ink": "#F8FAFC",
-        "muted": "#94A3B8",
-        "accent": "#EF4444",
-        "pill_bg": "rgba(239, 68, 68, 0.16)",
-    },
-    {
-        "bg": "#16110D",
-        "card_bg": "rgba(28, 25, 23, 0.88)",
-        "card_border": "rgba(245, 158, 11, 0.38)",
-        "grid": "rgba(255, 255, 255, 0.04)",
-        "glow": "rgba(245, 158, 11, 0.20)",
-        "ink": _EDITORIAL["bg"],
-        "muted": "#A8A29E",
-        "accent": "#F59E0B",
-        "pill_bg": "rgba(245, 158, 11, 0.16)",
-    },
-    {
-        "bg": "#F8FAFC",
-        "card_bg": _SWISS["bg"],
-        "card_border": "rgba(37, 99, 235, 0.28)",
-        "grid": "rgba(15, 23, 42, 0.04)",
-        "glow": "rgba(37, 99, 235, 0.14)",
-        "ink": _SWISS["ink"],
-        "muted": _SWISS["muted"],
-        "accent": _SWISS["accent"],
-        "pill_bg": "#EFF6FF",
-    },
-    {
-        "bg": _EDITORIAL["bg"],
-        "card_bg": _SWISS["bg"],
-        "card_border": "rgba(180, 83, 9, 0.30)",
-        "grid": "rgba(28, 25, 23, 0.04)",
-        "glow": "rgba(180, 83, 9, 0.14)",
-        "ink": _EDITORIAL["ink"],
-        "muted": _EDITORIAL["muted"],
-        "accent": _EDITORIAL["accent"],
-        "pill_bg": "#FEF3C7",
-    },
+    {"bg": "#090D16", "card_bg": "rgba(15, 23, 42, 0.85)", "card_border": "rgba(239, 68, 68, 0.35)", "grid": "rgba(255, 255, 255, 0.045)", "glow": "rgba(239, 68, 68, 0.22)", "ink": "#F8FAFC", "muted": "#94A3B8", "accent": "#EF4444", "pill_bg": "rgba(239, 68, 68, 0.16)"},
+    {"bg": "#16110D", "card_bg": "rgba(28, 25, 23, 0.88)", "card_border": "rgba(245, 158, 11, 0.38)", "grid": "rgba(255, 255, 255, 0.04)", "glow": "rgba(245, 158, 11, 0.20)", "ink": _EDITORIAL["bg"], "muted": "#A8A29E", "accent": "#F59E0B", "pill_bg": "rgba(245, 158, 11, 0.16)"},
+    {"bg": "#F8FAFC", "card_bg": _SWISS["bg"], "card_border": "rgba(37, 99, 235, 0.28)", "grid": "rgba(15, 23, 42, 0.04)", "glow": "rgba(37, 99, 235, 0.14)", "ink": _SWISS["ink"], "muted": _SWISS["muted"], "accent": _SWISS["accent"], "pill_bg": "#EFF6FF"},
+    {"bg": "#0B1320", "card_bg": "rgba(15, 23, 42, 0.90)", "card_border": "rgba(16, 185, 129, 0.35)", "grid": "rgba(255, 255, 255, 0.04)", "glow": "rgba(16, 185, 129, 0.18)", "ink": "#F8FAFC", "muted": "#94A3B8", "accent": "#10B981", "pill_bg": "rgba(16, 185, 129, 0.16)"},
+    {"bg": _EDITORIAL["bg"], "card_bg": _SWISS["bg"], "card_border": "rgba(180, 83, 9, 0.30)", "grid": "rgba(28, 25, 23, 0.04)", "glow": "rgba(180, 83, 9, 0.14)", "ink": _EDITORIAL["ink"], "muted": _EDITORIAL["muted"], "accent": _EDITORIAL["accent"], "pill_bg": "#FEF3C7"},
 ]
 
 
 class PromoVideoResult(TypedDict):
     video_bytes: bytes
+    hd_video_bytes: bytes | None
     voiceover: str
+    yt_title: str
+    yt_description: str
+    yt_tags: list[str]
     tts_duration_sec: float
     llm_input_tokens: int
     llm_output_tokens: int
@@ -92,10 +57,15 @@ def _render_headline_html(raw_headline: str, highlight: str) -> str:
     return escaped
 
 
-def _build_widget_html(step: int, beat: dict[str, Any], palette: dict[str, str], config: NotificationConfig) -> str:
+def _build_widget_html(
+    step: int, beat: dict[str, Any], palette: dict[str, str], config: NotificationConfig, total_beats: int = 5
+) -> str:
     left = html.escape(str(beat.get("widget_left") or "產線設備"))
     mid = html.escape(str(beat.get("widget_mid") or "人工處理"))
     right = html.escape(str(beat.get("widget_right") or "ERP 系統"))
+    if step >= total_beats - 1:
+        cta_label = html.escape(str(beat.get("cta_label") or beat.get("widget_mid") or config.promo_video_default_cta_label))
+        return f'<div class="cta-btn" style="background:{palette["accent"]}">{cta_label}</div>'
     if step == 0:
         return (
             '<div class="mini-card">'
@@ -112,26 +82,23 @@ def _build_widget_html(step: int, beat: dict[str, Any], palette: dict[str, str],
             f'<div class="connector broken">✕ {mid}</div>'
             f'<div class="node">{right}</div></div>'
         )
-    if step == 2:
-        return (
-            '<div class="mini-card flow ok">'
-            f'<div class="node ok">{left}</div>'
-            f'<div class="connector ok">⚡ {mid} ▶</div>'
-            f'<div class="node ok">{right}</div></div>'
-        )
-    cta_label = html.escape(str(beat.get("cta_label") or beat.get("widget_mid") or config.promo_video_default_cta_label))
-    return f'<div class="cta-btn" style="background:{palette["accent"]}">{cta_label}</div>'
+    return (
+        '<div class="mini-card flow ok">'
+        f'<div class="node ok">{left}</div>'
+        f'<div class="connector ok">⚡ {mid} ▶</div>'
+        f'<div class="node ok">{right}</div></div>'
+    )
 
 
-def build_promo_beat_html(step: int, beat: dict[str, Any], config: NotificationConfig) -> str:
+def build_promo_beat_html(step: int, beat: dict[str, Any], config: NotificationConfig, total_beats: int = 5) -> str:
     """Build a 9:16 storyboard beat HTML document with top progress bar and safe-zone caption."""
-    p = _SEGMENT_PALETTES[step]
+    p = _SEGMENT_PALETTES[step % len(_SEGMENT_PALETTES)]
     segs = "".join(
-        f'<div class="seg" style="background:{_SEGMENT_PALETTES[i]["accent"] if i <= step else p["muted"] + "33"}"></div>'
-        for i in range(4)
+        f'<div class="seg" style="background:{_SEGMENT_PALETTES[i % len(_SEGMENT_PALETTES)]["accent"] if i <= step else p["muted"] + "33"}"></div>'
+        for i in range(total_beats)
     )
     headline_html = _render_headline_html(str(beat.get("headline") or ""), str(beat.get("highlight") or ""))
-    widget_html = _build_widget_html(step, beat, p, config)
+    widget_html = _build_widget_html(step, beat, p, config, total_beats=total_beats)
     return f"""<!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8" /><style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
@@ -211,7 +178,7 @@ def build_promo_beat_html(step: int, beat: dict[str, Any], config: NotificationC
 
 
 async def distill_promo_script(title: str, content: str, config: NotificationConfig) -> tuple[dict[str, Any], int, int]:
-    """Distill an article into a 4-beat Hook/As-Is/To-Be/CTA script strictly capped by SSOT."""
+    """Distill an article into an N-beat B2B Shorts script strictly capped by SSOT."""
     from google import genai
     from google.genai import types
 
@@ -221,11 +188,15 @@ async def distill_promo_script(title: str, content: str, config: NotificationCon
     if not keys:
         raise RuntimeError("Missing Gemini API key for promo video script generation")
 
+    expected_beats = max(1, len([x for x in config.promo_video_beat_durations.split(",") if x.strip()]))
     sys_prompt = prompt_service.get_prompt("BOB_PROMO_VIDEO_SCRIPT")
     model = SYSTEM_MODELS["DEFAULT_TEXT"].split("/")[-1]
     resp = await generate_content_with_fallback(
         model=model,
-        contents=f"Title: {title}\nMax voiceover chars: {config.promo_video_max_tts_chars}\n\nArticle:\n{content[:config.promo_video_source_max_chars]}",
+        contents=(
+            f"Title: {title}\nMax voiceover chars: {config.promo_video_max_tts_chars}\n"
+            f"Beats required: {expected_beats}\n\nArticle:\n{content[:config.promo_video_source_max_chars]}"
+        ),
         config=types.GenerateContentConfig(
             system_instruction=sys_prompt,
             response_mime_type="application/json",
@@ -248,15 +219,62 @@ async def distill_promo_script(title: str, content: str, config: NotificationCon
     parsed = safe_json_loads(resp.text or "{}")
     beats = parsed.get("beats") if isinstance(parsed, dict) else None
     voiceover = str((parsed or {}).get("voiceover") or "").strip()
-    if not isinstance(beats, list) or len(beats) != 4 or not voiceover:
-        raise ValueError("LLM promo script did not return valid 4-beat JSON with voiceover")
+    if not isinstance(beats, list) or len(beats) != expected_beats or not voiceover:
+        raise ValueError(f"LLM promo script did not return valid {expected_beats}-beat JSON with voiceover")
     if len(voiceover) > config.promo_video_max_tts_chars:
         voiceover = voiceover[: config.promo_video_max_tts_chars]
-    return {"voiceover": voiceover, "beats": beats}, in_tok, out_tok
+    yt_title = str((parsed or {}).get("yt_title") or f"{title[:75]} #Shorts").strip()
+    yt_desc = str((parsed or {}).get("yt_description") or f"{voiceover}\n\n#Shorts #AI落地 #B2B顧問").strip()
+    raw_tags = (parsed or {}).get("yt_tags")
+    yt_tags = [str(t).strip().lstrip("#") for t in raw_tags if str(t).strip()] if isinstance(raw_tags, list) else ["AI落地", "B2B顧問", "Shorts"]
+    return {
+        "voiceover": voiceover,
+        "beats": beats,
+        "yt_title": yt_title,
+        "yt_description": yt_desc,
+        "yt_tags": yt_tags,
+    }, in_tok, out_tok
 
 
-async def generate_promo_video(title: str, content: str, config: NotificationConfig | None = None) -> PromoVideoResult:
-    """Generate a 15-second 9:16 H.264 MP4 promo video from a published Bob article."""
+async def _run_ffmpeg_encode(
+    png_paths: list[Path],
+    wav_path: Path,
+    out_mp4: Path,
+    filters: list[str],
+    cfg: NotificationConfig,
+    *,
+    crf: int,
+    maxrate: str,
+    bufsize: str,
+) -> bytes:
+    """Run ffmpeg H.264/AAC encoding with specified quality profile and return MP4 bytes."""
+    args = ["-y", *[arg for p_path in png_paths for arg in ("-i", str(p_path))], "-i", str(wav_path)]
+    args.extend(
+        [
+            "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[aout]",
+            "-c:v", "libx264", "-preset", "fast", "-crf", str(crf),
+            "-maxrate", maxrate, "-bufsize", bufsize,
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", cfg.promo_video_audio_bitrate,
+            "-t", str(cfg.promo_video_duration_sec), "-movflags", "+faststart", str(out_mp4),
+        ]
+    )
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    _, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed ({proc.returncode}): {stderr.decode('utf-8', 'ignore')[-500:]}")
+    return out_mp4.read_bytes()
+
+
+async def generate_promo_video(
+    title: str,
+    content: str,
+    config: NotificationConfig | None = None,
+    *,
+    include_youtube_hd: bool = False,
+) -> PromoVideoResult:
+    """Generate a 9:16 H.264 MP4 B2B Shorts video (plus optional HD YouTube track) from an article."""
     cfg = config or NotificationConfig()
     if not shutil.which("ffmpeg"):
         raise RuntimeError("ffmpeg binary is required on PATH to encode promo MP4 videos")
@@ -274,7 +292,8 @@ async def generate_promo_video(title: str, content: str, config: NotificationCon
         wav_path = tmp_dir / "voice.wav"
         wav_path.write_bytes(audio_res)
 
-        html_pages = [build_promo_beat_html(idx, beat, cfg) for idx, beat in enumerate(script["beats"])]
+        total_beats = len(script["beats"])
+        html_pages = [build_promo_beat_html(idx, beat, cfg, total_beats=total_beats) for idx, beat in enumerate(script["beats"])]
         png_bytes_list = await render_html_pages_to_pngs(
             html_pages,
             width=cfg.promo_video_width,
@@ -287,10 +306,9 @@ async def generate_promo_video(title: str, content: str, config: NotificationCon
             png_path.write_bytes(png_bytes)
             png_paths.append(png_path)
 
-        out_mp4 = tmp_dir / "promo.mp4"
         durations = [float(x.strip()) for x in cfg.promo_video_beat_durations.split(",") if x.strip()]
-        if len(durations) != 4:
-            raise ValueError(f"PROMO_VIDEO_BEAT_DURATIONS must have 4 values, got {cfg.promo_video_beat_durations}")
+        if len(durations) != total_beats:
+            raise ValueError(f"PROMO_VIDEO_BEAT_DURATIONS must have {total_beats} values, got {cfg.promo_video_beat_durations}")
         fps, w, h, xfade_dur = cfg.promo_video_fps, cfg.promo_video_width, cfg.promo_video_height, cfg.promo_video_transition_sec
         filters = [
             (
@@ -300,8 +318,8 @@ async def generate_promo_video(title: str, content: str, config: NotificationCon
             for i, dur in enumerate(durations)
         ]
         transitions = [t.strip() for t in cfg.promo_video_transitions.split(",") if t.strip()]
-        if len(transitions) != 3:
-            raise ValueError(f"PROMO_VIDEO_TRANSITIONS must have 3 values, got {cfg.promo_video_transitions}")
+        if len(transitions) != total_beats - 1:
+            raise ValueError(f"PROMO_VIDEO_TRANSITIONS must have {total_beats - 1} values, got {cfg.promo_video_transitions}")
         cum = 0.0
         prev = "v0"
         for i, trans in enumerate(transitions):
@@ -310,34 +328,33 @@ async def generate_promo_video(title: str, content: str, config: NotificationCon
             filters.append(f"[{prev}][v{i + 1}]xfade=transition={trans}:duration={xfade_dur:.2f}:offset={cum:.2f}[{nxt}]")
             prev = nxt
 
+        audio_idx = total_beats
         if tts_duration > cfg.promo_video_duration_sec - 0.2:
             tempo = min(tts_duration / (cfg.promo_video_duration_sec - 0.4), cfg.promo_video_max_tempo)
-            filters.append(f"[4:a]atempo={tempo:.3f},apad=whole_dur={cfg.promo_video_duration_sec}[aout]")
+            filters.append(f"[{audio_idx}:a]atempo={tempo:.3f},apad=whole_dur={cfg.promo_video_duration_sec}[aout]")
         else:
-            filters.append(f"[4:a]apad=whole_dur={cfg.promo_video_duration_sec}[aout]")
+            filters.append(f"[{audio_idx}:a]apad=whole_dur={cfg.promo_video_duration_sec}[aout]")
 
-        args = ["-y", *[arg for p_path in png_paths for arg in ("-i", str(p_path))], "-i", str(wav_path)]
-        args.extend(
-            [
-                "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[aout]",
-                "-c:v", "libx264", "-preset", "fast", "-crf", str(cfg.promo_video_crf),
-                "-maxrate", cfg.promo_video_maxrate, "-bufsize", cfg.promo_video_bufsize,
-                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", cfg.promo_video_audio_bitrate,
-                "-t", str(cfg.promo_video_duration_sec), "-movflags", "+faststart", str(out_mp4),
-            ]
+        video_bytes = await _run_ffmpeg_encode(
+            png_paths, wav_path, tmp_dir / "promo.mp4", filters, cfg,
+            crf=cfg.promo_video_crf, maxrate=cfg.promo_video_maxrate, bufsize=cfg.promo_video_bufsize,
         )
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        hd_bytes = (
+            await _run_ffmpeg_encode(
+                png_paths, wav_path, tmp_dir / "promo_hd.mp4", filters, cfg,
+                crf=cfg.youtube_video_crf, maxrate=cfg.youtube_video_maxrate, bufsize=cfg.youtube_video_bufsize,
+            )
+            if include_youtube_hd
+            else None
         )
-        _, stderr = await proc.communicate()
-        if proc.returncode != 0:
-            raise RuntimeError(f"ffmpeg failed ({proc.returncode}): {stderr.decode('utf-8', 'ignore')[-500:]}")
-
-        video_bytes = out_mp4.read_bytes()
 
     return {
         "video_bytes": video_bytes,
+        "hd_video_bytes": hd_bytes,
         "voiceover": script["voiceover"],
+        "yt_title": script["yt_title"],
+        "yt_description": script["yt_description"],
+        "yt_tags": script["yt_tags"],
         "tts_duration_sec": round(tts_duration, 2),
         "llm_input_tokens": in_tok,
         "llm_output_tokens": out_tok,

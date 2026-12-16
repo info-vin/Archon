@@ -204,33 +204,63 @@ async def _handle_promo_video_callback(
     if callback_id:
         await post_api_fn(
             "answerCallbackQuery",
-            {"callback_query_id": callback_id, "text": "🎬 正在產出 15s 行銷短片，請稍候..."},
+            {"callback_query_id": callback_id, "text": "🎬 正在產出 B2B 行銷短片，請稍候..."},
             config,
         )
     from .promo_video_service import generate_promo_video
     from .telegram_service import telegram_service
+    from .youtube_upload_service import YouTubeUploadResult, backup_promo_video_to_storage, upload_youtube_short
 
     post_row = rows[0]
     post_title = str(post_row.get("title") or f"Archon Promo {post_id[:8]}")
     try:
-        video_res = await generate_promo_video(post_title, str(post_row.get("content") or ""), config=config)
+        video_res = await generate_promo_video(
+            post_title, str(post_row.get("content") or ""), config=config, include_youtube_hd=config.youtube_upload_enabled
+        )
         size_mb = video_res["video_size_bytes"] / (1024 * 1024)
         caption = (
-            f"🎬 15s 行銷短片（9:16）｜{post_title}\n"
-            f"大小：{size_mb:.2f} MB｜LLM Tokens：{video_res['llm_input_tokens']}+{video_res['llm_output_tokens']}"
+            f"🎬 B2B 行銷短片（9:16）｜{post_title}\n"
+            f"大小：{size_mb:.2f} MB｜Tokens：{video_res['llm_input_tokens']}+{video_res['llm_output_tokens']}"
         )
         sent = await telegram_service.send_video(
-            video_res["video_bytes"],
-            caption=caption,
-            filename=f"bob_promo_{post_id[:8]}.mp4",
-            parse_mode="",
+            video_res["video_bytes"], caption=caption, filename=f"bob_promo_{post_id[:8]}.mp4", parse_mode=""
         )
-        return {"status": "processed" if sent else "failed", "action": TelegramBlogAction.PROMO_VIDEO.value, "post_id": post_id}
+        hd_bytes = video_res.get("hd_video_bytes") or video_res["video_bytes"]
+        backup_path = await backup_promo_video_to_storage(sb, post_id, hd_bytes, config=config)
+        yt_res: YouTubeUploadResult | None = None
+        if config.youtube_upload_enabled:
+            uploaded = await upload_youtube_short(
+                video_bytes=hd_bytes,
+                title=video_res.get("yt_title") or post_title,
+                description=video_res.get("yt_description") or video_res["voiceover"],
+                tags=video_res.get("yt_tags"),
+                config=config,
+            )
+            yt_res = uploaded
+            await post_api_fn(
+                "sendMessage",
+                {
+                    "chat_id": str(chat_id),
+                    "text": (
+                        f"📺 YouTube Shorts 已上傳（{uploaded['privacy_status']}）\n"
+                        f"• 觀看：{uploaded['watch_url']}\n• Studio：{uploaded['studio_url']}"
+                        + (f"\n• Storage 備份：{backup_path}" if backup_path else "")
+                    ),
+                },
+                config,
+            )
+        return {
+            "status": "processed" if sent else "failed",
+            "action": TelegramBlogAction.PROMO_VIDEO.value,
+            "post_id": post_id,
+            "youtube": yt_res,
+            "backup_path": backup_path,
+        }
     except Exception as exc:
         logger.error(f"TelegramBlogHandlers: Promo video generation failed for {post_id}: {exc}", exc_info=True)
         await post_api_fn(
             "sendMessage",
-            {"chat_id": str(chat_id), "text": f"⚠️ 15s 短片產出失敗（{post_id[:8]}）：{exc}"},
+            {"chat_id": str(chat_id), "text": f"⚠️ 行銷短片產出／上傳失敗（{post_id[:8]}）：{exc}"},
             config,
         )
         return {"status": "failed", "action": TelegramBlogAction.PROMO_VIDEO.value, "post_id": post_id, "error": str(exc)}
@@ -306,8 +336,9 @@ async def handle_blog_callback_query(
         post_api_fn, config, chat_id, callback_id, reply, reply, message_id=message_id, clear_markup=ok, edit_in_place=ok
     )
     if ok and approved:
+        btn_label = "🎬 產片並上 YouTube Shorts" if config.youtube_upload_enabled else "🎬 產出 B2B 行銷短片"
         promo_markup = (
-            {"inline_keyboard": [[{"text": "🎬 產出 15s 行銷短片", "callback_data": f"{TelegramBlogAction.PROMO_VIDEO.value}:{post_id}"}]]}
+            {"inline_keyboard": [[{"text": btn_label, "callback_data": f"{TelegramBlogAction.PROMO_VIDEO.value}:{post_id}"}]]}
             if config.promo_video_enabled
             else None
         )

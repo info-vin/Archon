@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-12-15，已完成 Phase 6.1–6.4（`a8bed1bc`、`39a1f301`、`f7d2c238`、`0f2bffdf`）並整併回 `dev/twins`：移除 `/marketing`、`/brand`、`/sales-cart` 與 10 支前端／5 支後端孤島 API（保留 `/solutions`、`/blog`、`Approvals`）；拆出 `sales_radar_patrol.py`（`alice_sales_radar`）與 `blog_research_audit.py`；Telegram 潛客卡、文章卡與商業雷達升級為 HTML 排版、隱藏空欄位、保留官網與 David 亮點按鈕並清除過時按鈕。
-*   **今日目標 (Today's Goal)**: 觀察線上 Telegram 單一閉環運作，後續視需求持續壓低 14 天 fix ratio 與熱點行數。
+*   **當前狀態 (Current Context)**: 2026-12-16，已完成 Phase 6.7–6.9 與 `gemini_client.py` 假備援清理：拔除未實測接通的 HF/Ollama 429 備援（`a6d1be91`）；升級 Bob 短片為 40 秒 5 幕 PAS＋Trade-off B2B Shorts（雙軌編碼：Telegram 1200k 預覽＋YouTube 4500k 高清），新增 `youtube_upload_service.py` 並以真實頻道 `vincent`（`UCGJ5kYHxwVq31z8bWxd2gyA`）完成私人 Shorts 上傳實測（`RNAPvyVtxAg`）與 Storage 備份。
+*   **今日目標 (Today's Goal)**: 於雲端 Supabase 執行 `migration/20261216_phase_6_9_youtube_shorts_prompt.sql`、同步 `YOUTUBE_REFRESH_TOKEN`，並持續精煉 Shorts 內容結構與觀眾留存率。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -114,6 +114,13 @@
 ---
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
+
+### 2026-12-16：Phase 6.9 B2B 40s YouTube Shorts 自動化、Storage 備份與 OAuth 實測打通
+1.  **移除未接通假備援（`a6d1be91`）**：實測確認 HF 舊端點失效／402、本機 Ollama 缺 `gemma3`、OpenAI 餘額不足後，自 `gemini_client.py` 拔除未實測接通的 HF/Ollama 429 備援，回歸 Gemini 雙 Key 輪替與真實報錯。
+2.  **Phase 6.9 YouTube Shorts 自動化**：
+    *   `settings.py`（`NotificationConfig` / `NetworkConfig`）與 `pm_prompts.py`（`BOB_PROMO_VIDEO_SCRIPT`）升級為 **40 秒 5 幕**（Hook → Problem → Solution → Trade-off → CTA，160–210 字）及雙軌輸出（Telegram `1200k` 預覽 vs YouTube `4500k` / `crf=19`），並補上 `migration/20261216_phase_6_9_youtube_shorts_prompt.sql`。
+    *   `promo_video_service.py`（362L）支援動態 N 幕與 `include_youtube_hd=True` 單次產出雙軌 MP4；新增 `youtube_upload_service.py`（134L）複用 `googleapiclient` 與 `Credentials` 上傳 Shorts 並備份至 `archon_documents/promo_videos/`；`telegram_blog_handlers.py`（389L）串接回傳 Studio 連結。
+3.  **實測與門禁**：`ruff`、`mypy`（314 檔 0 錯）、`pytest tests/test_promo_video_service.py`（11 過）、`phase_audit.py --offline`（Exit 0，重複密度 `3.48%`）全過；端到端實測產出預覽 `3.21 MB`／高清 `6.51 MB`（TTS `35.93s`），成功上傳私人 Shorts `RNAPvyVtxAg` 至頻道 `vincent`（`PT41S` HD）。
 
 ### 2026-12-15：Phase 6.1–6.4 移除 Marketing UI、分拆 Bob 職責、Telegram HTML 升級與孤島 API 清理
 1.  **Phase 6.1（`a8bed1bc`）**：移除 `/marketing`、`/brand`、`/sales-cart` 與 Telegram `/brand` 死連結；搬移保留 `/solutions`（`features/solutions/`）與 `RAGCitation`（`components/common/`）；清理 6 支過時 YAML 與 `twin_scout.py` 對應檢查。

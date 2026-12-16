@@ -47,6 +47,7 @@ class NetworkConfig(BaseModel):
     openrouter_base_url: str = Field(default="https://openrouter.ai/api/v1", alias="OPENROUTER_BASE_URL")
     google_base_url: str = Field(default="https://generativelanguage.googleapis.com/v1beta/openai/", alias="GOOGLE_BASE_URL")
     hf_base_url: str = Field(default="https://api-inference.huggingface.co/v1/", alias="HF_BASE_URL")
+    google_oauth_token_uri: str = Field(default="https://oauth2.googleapis.com/token", alias="GOOGLE_OAUTH_TOKEN_URI")
     frontend_url: str = Field(default="https://archon-enduser.vercel.app", alias="FRONTEND_URL")
     public_api_url: str = Field(default="https://chiawei6-myrmidon.hf.space", alias="ARCHON_PUBLIC_API_URL")
     huggingface_endpoint: str | None = Field(default=None, alias="HUGGINGFACE_ENDPOINT")
@@ -108,19 +109,26 @@ class NotificationConfig(BaseModel):
     promo_video_width: int = Field(default=1080, alias="PROMO_VIDEO_WIDTH")
     promo_video_height: int = Field(default=1920, alias="PROMO_VIDEO_HEIGHT")
     promo_video_fps: int = Field(default=30, alias="PROMO_VIDEO_FPS")
-    promo_video_duration_sec: float = Field(default=15.0, alias="PROMO_VIDEO_DURATION_SEC")
-    promo_video_max_tts_chars: int = Field(default=75, alias="PROMO_VIDEO_MAX_TTS_CHARS")
+    promo_video_duration_sec: float = Field(default=40.0, alias="PROMO_VIDEO_DURATION_SEC")
+    promo_video_max_tts_chars: int = Field(default=210, alias="PROMO_VIDEO_MAX_TTS_CHARS")
     promo_video_crf: int = Field(default=24, alias="PROMO_VIDEO_CRF")
     promo_video_maxrate: str = Field(default="1200k", alias="PROMO_VIDEO_MAXRATE")
     promo_video_bufsize: str = Field(default="2400k", alias="PROMO_VIDEO_BUFSIZE")
     promo_video_audio_bitrate: str = Field(default="128k", alias="PROMO_VIDEO_AUDIO_BITRATE")
-    promo_video_beat_durations: str = Field(default="3.25,4.75,4.75,3.00", alias="PROMO_VIDEO_BEAT_DURATIONS")
+    promo_video_beat_durations: str = Field(default="6.0,9.0,9.0,9.0,8.0", alias="PROMO_VIDEO_BEAT_DURATIONS")
     promo_video_transition_sec: float = Field(default=0.25, alias="PROMO_VIDEO_TRANSITION_SEC")
-    promo_video_transitions: str = Field(default="slideleft,fadefast,slideup", alias="PROMO_VIDEO_TRANSITIONS")
+    promo_video_transitions: str = Field(default="slideleft,fadefast,slideleft,slideup", alias="PROMO_VIDEO_TRANSITIONS")
     promo_video_max_tempo: float = Field(default=1.35, alias="PROMO_VIDEO_MAX_TEMPO")
     promo_video_default_cta_label: str = Field(default="免費閱讀完整深度解析 →", alias="PROMO_VIDEO_DEFAULT_CTA_LABEL")
     promo_video_source_max_chars: int = Field(default=3000, alias="PROMO_VIDEO_SOURCE_MAX_CHARS")
     promo_video_voice: str = Field(default="Puck", alias="PROMO_VIDEO_VOICE")
+    youtube_upload_enabled: bool = Field(default=False, alias="YOUTUBE_UPLOAD_ENABLED")
+    youtube_privacy_status: str = Field(default="private", alias="YOUTUBE_PRIVACY_STATUS")
+    youtube_category_id: str = Field(default="28", alias="YOUTUBE_CATEGORY_ID")
+    youtube_video_maxrate: str = Field(default="4500k", alias="YOUTUBE_VIDEO_MAXRATE")
+    youtube_video_bufsize: str = Field(default="9000k", alias="YOUTUBE_VIDEO_BUFSIZE")
+    youtube_video_crf: int = Field(default=19, alias="YOUTUBE_VIDEO_CRF")
+    youtube_storage_bucket: str = Field(default="archon_documents", alias="YOUTUBE_STORAGE_BUCKET")
 
     @model_validator(mode="before")
     @classmethod
@@ -133,6 +141,9 @@ class NotificationConfig(BaseModel):
                 "TELEGRAM_PROXY_URL",
                 "TELEGRAM_TO",
                 "TELEGRAM_WEBHOOK_SECRET",
+                "PROMO_VIDEO_ENABLED",
+                "YOUTUBE_UPLOAD_ENABLED",
+                "YOUTUBE_PRIVACY_STATUS",
                 "TELEGRAM_ALLOWED_CHAT_IDS",
                 "TELEGRAPH_API_URL",
                 "TELEGRAPH_ACCESS_TOKEN",
