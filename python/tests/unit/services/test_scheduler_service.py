@@ -221,6 +221,24 @@ async def test_acquire_job_lease_prevents_concurrent_duplicate_run():
     assert acquired_fresh is True
     svc_mock.set_setting.assert_called_once()
 
+    class _DuplicateLockTable:
+        def insert(self, _payload):
+            return self
+
+        def execute(self):
+            raise RuntimeError("23505 duplicate key value violates unique constraint")
+
+    class _FakeSb:
+        def table(self, _name):
+            return _DuplicateLockTable()
+
+    svc_atomic = MagicMock(supabase_client=_FakeSb())
+    svc_atomic.get_setting.return_value = None
+    with patch("src.server.services.settings_service.SettingsService", return_value=svc_atomic):
+        acquired_race = await scheduler_service._acquire_job_lease("daily_executive_summary", cooldown_secs=900)
+    assert acquired_race is False
+    svc_atomic.set_setting.assert_not_called()
+
 
 @pytest.mark.asyncio
 async def test_task_dispatcher_clears_reclaimed_retry_before_dispatch():

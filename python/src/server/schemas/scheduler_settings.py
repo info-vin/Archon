@@ -31,6 +31,7 @@ class SchedulerConfig(BaseModel):
         return self._dynamic_schedule_time(hours=1).minute
 
     scheduler_misfire_grace_time: int = Field(default=600, alias="SCHEDULER_MISFIRE_GRACE_TIME")
+    scheduler_job_lease_seconds: int = Field(default=900, alias="SCHEDULER_JOB_LEASE_SECONDS")
     system_timezone: str = Field(default="Asia/Taipei", alias="SYSTEM_TIMEZONE")
     management_steering_focus: str | None = Field(default=None, alias="MANAGEMENT_STEERING_FOCUS")
     market_report_fallback_hours: int = Field(default=24, alias="MARKET_REPORT_FALLBACK_HOURS")

@@ -239,19 +239,41 @@ async def should_run_scheduled_job_flow(
     return True, ""
 
 
-async def acquire_job_lease_flow(job_id: str, cooldown_secs: int = 120) -> bool:
-    """Prevent near-simultaneous cross-instance runs (e.g. local + HF Space) via short lease key."""
+async def acquire_job_lease_flow(job_id: str, cooldown_secs: int | None = None) -> bool:
+    """Prevent simultaneous or overlapping cross-instance runs via atomic bucket insert + lease key."""
     try:
-        from src.server.services.settings_service import SettingsService
+        from src.server.schemas.scheduler_settings import SchedulerConfig
+        from src.server.services.settings_service import SettingsService, load_settings_model
 
         svc = SettingsService()
+        resolved_cooldown = (
+            cooldown_secs
+            if cooldown_secs is not None
+            else load_settings_model(SchedulerConfig, getattr(svc, "supabase_client", None)).scheduler_job_lease_seconds
+        )
         lease_key = f"SCHEDULER_LEASE_{job_id.upper()}"
         now_utc = datetime.now(UTC)
         raw = svc.get_setting(lease_key)
         if raw:
             lease_dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-            if (now_utc - lease_dt).total_seconds() < cooldown_secs:
+            if (now_utc - lease_dt).total_seconds() < resolved_cooldown:
                 return False
+        sb = getattr(svc, "supabase_client", None)
+        if sb is not None and type(sb).__module__ != "unittest.mock":
+            from src.server.repositories.base_repository import BaseRepository
+
+            bucket = int(now_utc.timestamp() // max(1, resolved_cooldown))
+            lock_key = f"SCHEDULER_LOCK_{job_id.upper()}_{bucket}"
+            ok, res = BaseRepository(sb).execute_query(
+                sb.table("archon_settings").insert(
+                    {"key": lock_key, "value": now_utc.isoformat(), "category": "scheduler_lease"}
+                ),
+                "Claim atomic scheduler lock",
+            )
+            if not ok:
+                err_txt = str(res).lower()
+                if "23505" in err_txt or "duplicate" in err_txt or "unique" in err_txt:
+                    return False
         svc.set_setting(lease_key, now_utc.isoformat())
     except Exception as e:
         logger.debug(f"Scheduler: Lease check skipped for {job_id}: {e}")

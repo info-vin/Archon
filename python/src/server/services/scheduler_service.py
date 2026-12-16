@@ -115,7 +115,7 @@ class SchedulerService:
         )
         logger.info(f"✅ Scheduled Stateless: {job_id} (Start: +{delay_mins}m, Loop: {interval_mins}m)")
 
-    async def _acquire_job_lease(self, job_id: str, cooldown_secs: int = 120) -> bool:
+    async def _acquire_job_lease(self, job_id: str, cooldown_secs: int | None = None) -> bool:
         return await acquire_job_lease_flow(job_id, cooldown_secs=cooldown_secs)
 
     def _build_stateful_wrapper(
