@@ -2,17 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '@/services/api.ts';
 import { Employee, EmployeeRole, FORMATTED_ROLES } from '@/types.ts';
 import { XIcon, CheckCircleIcon, KeyIcon, XCircleIcon } from '@/components/Icons.tsx';
-
-// --- ROLE TO PERMISSION MAPPING (Sync with Backend permissions.py) ---
-export const ROLE_PERMISSIONS_MAP: Record<string, string[]> = {
-    "system_admin": ["task:*", "agent:*", "code:approve", "content:publish", "user:manage", "mcp:manage", "brand:manage"],
-    "admin": ["task:*", "agent:*", "code:approve", "content:publish", "user:manage", "mcp:manage", "brand:manage"],
-    "manager": ["task:create", "task:read:team", "agent:*", "code:approve", "content:publish", "stats:view:team", "user:manage:team"],
-    "sales": ["task:create", "agent:trigger:mkt", "leads:view:all", "stats:view:own"],
-    "marketing": ["task:create", "agent:trigger:mkt", "agent:trigger:know", "leads:view:all", "brand:manage"],
-    "member": ["task:create", "task:read:own", "agent:trigger:know"],
-    "viewer": ["task:read:own"]
-};
+import { ROLE_MAP } from '@/features/auth/hooks/usePermission';
 
 export const IdentityEditUserModal: React.FC<{ user: Employee; onClose: () => void; onSave: (updatedUser: Employee) => void; }> = ({ user, onClose, onSave }) => {
     const [role, setRole] = useState(user.role);
@@ -58,7 +48,7 @@ export const IdentityEditUserModal: React.FC<{ user: Employee; onClose: () => vo
         }
     };
 
-    const rolePermissions = ROLE_PERMISSIONS_MAP[role.toLowerCase()] || ROLE_PERMISSIONS_MAP['viewer'];
+    const rolePermissions = Array.from(ROLE_MAP[role?.toLowerCase()] || ROLE_MAP['viewer'] || []);
 
     return (
          <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -98,7 +88,7 @@ export const IdentityEditUserModal: React.FC<{ user: Employee; onClose: () => vo
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {allPermissions.map(perm => {
                                 const overrideValue = overrides[perm];
-                                const isInheritedOn = rolePermissions.includes(perm) || rolePermissions.includes(perm.split(':')[0] + ':*');
+                                const isInheritedOn = rolePermissions.includes('*') || rolePermissions.includes(perm) || rolePermissions.includes(perm.split(':')[0] + ':*');
                                 
                                 let statusLabel = "Inherited";
                                 let bgClass = "bg-background/50 border-border text-muted-foreground";

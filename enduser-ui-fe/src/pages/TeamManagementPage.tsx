@@ -6,7 +6,7 @@ import { AiCollaborationWidget } from '../features/team/components/AiCollaborati
 import { ManageMemberModal } from '../features/team/components/ManageMemberModal';
 import { ActivityLogModal } from '../features/team/components/ActivityLogModal';
 import { TeamMemberCard } from '../features/team/components/TeamMemberCard';
-import TokenUsageTable from '../components/TokenUsageTable';
+import TokenUsageTable from '../features/admin/components/TokenUsageTable';
 import { XIcon, BarChartIcon, FileTextIcon } from '../components/Icons';
 import ReactMarkdown from 'react-markdown';
 

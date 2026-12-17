@@ -2,7 +2,6 @@ import React, { useEffect } from 'react';
 import { HashRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/hooks/useAuth';
 import { useSSE } from '@/hooks/useSSE';
-import { EmployeeRole } from './types';
 import LandingPage from './pages/LandingPage.tsx';
 import AuthPage from './pages/AuthPage.tsx';
 import DashboardPage from './pages/DashboardPage.tsx';
@@ -18,6 +17,7 @@ import PublicLayout from './components/layout/PublicLayout.tsx';
 import MainLayout from './components/layout/MainLayout.tsx';
 import SolutionsPage from './features/solutions/SolutionsPage.tsx';
 import GamePage from './pages/GamePage.tsx';
+import { usePermission } from '@/features/auth/hooks/usePermission';
 import { ROUTES } from '@/lib/routes';
 
 const App: React.FC = () => {
@@ -105,11 +105,11 @@ export const AppRoutes: React.FC = () => {
       <Route
         path="/admin"
         element={
-          <AdminRoute>
+          <ControlCenterRoute>
             <MainLayout>
               <AdminPage />
             </MainLayout>
-          </AdminRoute>
+          </ControlCenterRoute>
         }
       />
       <Route
@@ -163,18 +163,15 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
   return isAuthenticated ? <>{children}</> : <Navigate to="/auth" />;
 };
 
-const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const { isAdmin, user } = useAuth();
-    const role = user?.role?.toLowerCase();
-    const isAuthorized = isAdmin || role === 'admin' || role === 'system_admin';
-    return isAuthorized ? <>{children}</> : <Navigate to="/dashboard" />;
+const ControlCenterRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { hasPermission } = usePermission();
+  const isAuthorized = hasPermission('user:manage') || hasPermission('user:manage:team');
+  return isAuthorized ? <>{children}</> : <Navigate to="/dashboard" />;
 };
 
 const ManagerRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const { isAdmin, user } = useAuth();
-    const role = user?.role?.toLowerCase();
-    const isManager = isAdmin || role === 'manager' || role === 'admin' || role === 'system_admin' || role === EmployeeRole.MANAGER;
-    return isManager ? <>{children}</> : <Navigate to="/dashboard" />;
+  const { hasPermission } = usePermission();
+  return hasPermission('user:manage:team') ? <>{children}</> : <Navigate to="/dashboard" />;
 };
 
 export default App;

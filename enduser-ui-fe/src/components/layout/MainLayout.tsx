@@ -9,7 +9,7 @@ import { usePermission } from '../../features/auth/hooks/usePermission.ts';
 import { FallbackStatusBadge } from '../FallbackStatusBadge.tsx';
 
 const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const { user, logout, isAdmin } = useAuth();
+    const { user, logout } = useAuth();
     const { hasPermission } = usePermission();
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
     const location = useLocation();
@@ -103,7 +103,7 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                             </li>
                         </>
                     )}
-                    {(isAdmin || hasPermission('user:manage') || user?.role?.toLowerCase() === 'admin' || user?.role?.toLowerCase() === 'system_admin') && (
+                    {(hasPermission('user:manage') || hasPermission('user:manage:team')) && (
                          <li className="mb-2 w-full">
                             <Link to="/admin" title={isCollapsed ? "Admin Control" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith('/admin') ? 'bg-secondary' : ''} transition-all`}>
                                 <SettingsIcon className={`w-5 h-5 text-rose-500 dark:text-rose-400 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />

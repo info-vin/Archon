@@ -572,13 +572,13 @@ async def run_scout_session():
 
     if mode == "audit":
         reality_map = {}
-        for p_email in ["charlie@archon.com", "admin@archon.com", "dev.bot@archon.com"]:
+        for p_email in ["charlie@archon.com", "admin@archon.com", "archondevbot@archon.ai"]:
             reality_map[p_email] = await get_workflow_snapshot(p_email)
 
         personas = [
             {"email": "charlie@archon.com", "url": "/nexus", "selector": "h1, h2, .nexus-header", "name": "Charlie (Manager Nexus)"},
             {"email": "admin@archon.com", "url": "/admin", "selector": "h1, .admin-panel", "name": "David Howard (Admin)"},
-            {"email": "dev.bot@archon.com", "url": "/dashboard", "selector": "ul, table, .card", "name": "DevBot (Agent)"}
+            {"email": "archondevbot@archon.ai", "url": "/dashboard", "selector": "ul, table, .card", "name": "DevBot (Agent)"}
         ]
 
         from cookie_injector import KeychainBypassCookieInjector

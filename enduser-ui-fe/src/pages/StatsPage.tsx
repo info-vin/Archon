@@ -1,29 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { api } from '../services/api';
-import { TaskStats, MemberPerformance, EmployeeRole } from '../types';
+import { TaskStats, MemberPerformance } from '../types';
 import { useAuth } from '@/hooks/useAuth';
+import { usePermission } from '@/features/auth/hooks/usePermission';
 import { PermissionGuard } from '../features/auth/components/PermissionGuard';
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8'];
 
 const StatsPage: React.FC = () => {
   const { user } = useAuth();
+  const { hasPermission } = usePermission();
   const [taskStats, setTaskStats] = useState<TaskStats[]>([]);
   const [memberStats, setMemberStats] = useState<MemberPerformance[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  /**
-   * DESIGN DECISION (RBAC Strategy):
-   * 1. Transparency: All employees can see team task status distribution to foster collaboration.
-   * 2. Privacy: Member performance rankings are restricted. Only Managers see the full list; 
-   *    Employees see only their own completed task count.
-   */
-  const isManager = user?.role === EmployeeRole.MANAGER || 
-                    user?.role === EmployeeRole.SYSTEM_ADMIN || 
-                    user?.role === EmployeeRole.ADMIN ||
-                    user?.role === EmployeeRole.PROJECT_MANAGER;
+  const isManager = hasPermission('stats:view:team') || hasPermission('stats:view:all');
 
   useEffect(() => {
     const fetchData = async () => {

@@ -1,6 +1,6 @@
 # Phase 6.9: Bob B2B 行銷短片升級與 YouTube Shorts 全自動上片閉環
 
-> **狀態**：規劃中（待取得 `YOUTUBE_*` OAuth 憑證並通過 Stage 0 探針實測後再實作）  
+> **狀態**：已完成管線開發與私人 Shorts 實測（`d82df91a` + `8aaa5e1b`，雲端 SQL 已更新 `BOB_PROMO_VIDEO_SCRIPT`；依實證 ROI 策略維持 `PROMO_VIDEO_ENABLED=False` / `YOUTUBE_UPLOAD_ENABLED=False` 預設凍結）  
 > **核心原則**：**先探針實測再接線、不硬接無效憑證、嚴守 SSOT / DRY、不造輪子、有真實 ROI 與失敗留存**
 
 ---

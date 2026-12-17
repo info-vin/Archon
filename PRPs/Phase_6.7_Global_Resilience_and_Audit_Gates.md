@@ -1,6 +1,6 @@
 # Phase 6.7: 全域韌性收斂計畫（Embedding / Scheduler / LLM 429 降階與 Audit 門禁補強）
 
-> **狀態**：規劃中（待使用者審核確認後實作；本階段尚未修改任何程式碼）
+> **狀態**：已完成核心防線並上線（`e01a4849` + `8c5b7884`；備註：第 2.3 節之 HF/Ollama 429 假備援已於 `a6d1be91` 主動移除，改於 `8aaa5e1b` 以 `GROUNDING_TEXT = gemini-2.5-flash-lite` 實測打通 `GoogleSearch()`）
 > **核心原則**：**不打補丁、一次全域收斂、嚴守 SSOT / DRY、不造輪子、補齊 `phase_audit` 與 Skills 防線**
 
 ---
