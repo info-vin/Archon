@@ -6,10 +6,7 @@ export const ROUTES = {
   AUTH: '/auth',
   GAME_CARD_BATTLER: '/game/card-battler',
   DASHBOARD: '/dashboard',
-  STATS: '/stats',
-  TEAM: '/team',
   APPROVALS: '/approvals',
   ADMIN: '/admin',
-  NEXUS: '/nexus',
   SETTINGS: '/settings',
 };

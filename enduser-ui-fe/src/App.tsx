@@ -9,9 +9,6 @@ import AdminPage from './pages/AdminPage.tsx';
 import BlogPage from './pages/BlogPage.tsx';
 import BlogDetailPage from './pages/BlogDetailPage.tsx';
 import SettingsPage from './pages/SettingsPage.tsx';
-import StatsPage from './pages/StatsPage.tsx';
-import TeamManagementPage from './pages/TeamManagementPage.tsx';
-import { ManagerNexus } from './pages/ManagerNexus.tsx';
 import ApprovalsPage from './pages/ApprovalsPage.tsx';
 import PublicLayout from './components/layout/PublicLayout.tsx';
 import MainLayout from './components/layout/MainLayout.tsx';
@@ -72,62 +69,14 @@ export const AppRoutes: React.FC = () => {
           </ProtectedRoute>
         }
       />
+      <Route path="/stats" element={<Navigate to={ROUTES.DASHBOARD} replace />} />
+      <Route path="/team" element={<Navigate to={ROUTES.ADMIN} replace />} />
+      <Route path={ROUTES.APPROVALS} element={<ManagerRoute><MainLayout><ApprovalsPage /></MainLayout></ManagerRoute>} />
+      <Route path={ROUTES.ADMIN} element={<ControlCenterRoute><MainLayout><AdminPage /></MainLayout></ControlCenterRoute>} />
+      <Route path="/manager" element={<Navigate to={ROUTES.ADMIN} replace />} />
+      <Route path="/nexus" element={<Navigate to={ROUTES.ADMIN} replace />} />
       <Route
-        path="/stats"
-        element={
-          <ProtectedRoute>
-            <MainLayout>
-              <StatsPage />
-            </MainLayout>
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/team"
-        element={
-          <ProtectedRoute>
-            <MainLayout>
-              <TeamManagementPage />
-            </MainLayout>
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/approvals"
-        element={
-          <ManagerRoute>
-            <MainLayout>
-              <ApprovalsPage />
-            </MainLayout>
-          </ManagerRoute>
-        }
-      />
-      <Route
-        path="/admin"
-        element={
-          <ControlCenterRoute>
-            <MainLayout>
-              <AdminPage />
-            </MainLayout>
-          </ControlCenterRoute>
-        }
-      />
-      <Route
-        path="/manager"
-        element={<Navigate to="/nexus" replace />}
-      />
-      <Route
-        path="/nexus"
-        element={
-          <ManagerRoute>
-            <MainLayout>
-              <ManagerNexus />
-            </MainLayout>
-          </ManagerRoute>
-        }
-      />
-      <Route
-        path="/settings"
+        path={ROUTES.SETTINGS}
         element={
           <ProtectedRoute>
             <MainLayout>
@@ -138,7 +87,7 @@ export const AppRoutes: React.FC = () => {
       />
       
       {/* Redirects & 404 */}
-      <Route path="/" element={<Navigate to={isAuthenticated ? "/dashboard" : "/landing"} />} />
+      <Route path="/" element={<Navigate to={isAuthenticated ? ROUTES.DASHBOARD : ROUTES.LANDING} />} />
       <Route
         path="*"
         element={

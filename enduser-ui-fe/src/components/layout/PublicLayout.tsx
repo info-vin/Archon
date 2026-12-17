@@ -23,9 +23,9 @@ const PublicLayout: React.FC = () => {
   }, [isMobileMenuOpen]);
 
   const navLinks = [
-    { name: 'Home', path: ROUTES.LANDING },
-    { name: 'Solutions', path: ROUTES.SOLUTIONS },
-    { name: 'Blog', path: ROUTES.BLOG },
+    { name: '首頁', path: ROUTES.LANDING },
+    { name: '解決方案', path: ROUTES.SOLUTIONS },
+    { name: '產業專欄', path: ROUTES.BLOG },
     { name: 'AI 導入沙盤', path: ROUTES.GAME_CARD_BATTLER },
   ];
 

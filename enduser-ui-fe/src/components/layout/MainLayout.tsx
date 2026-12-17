@@ -7,6 +7,7 @@ import { BrandLogo } from '../../components/BrandLogo.tsx';
 import { useAuth } from '@/hooks/useAuth';
 import { usePermission } from '../../features/auth/hooks/usePermission.ts';
 import { FallbackStatusBadge } from '../FallbackStatusBadge.tsx';
+import { ROUTES } from '@/lib/routes';
 
 const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const { user, logout } = useAuth();
@@ -67,59 +68,37 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 {/* Desktop Navigation */}
                 <ul className="flex-grow p-2 overflow-y-auto overflow-x-hidden" onClick={() => setIsSidebarOpen(false)}>
                     <li className="mb-2 w-full">
-                        <Link to="/dashboard" title={isCollapsed ? "My Tasks" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname === '/dashboard' ? 'bg-secondary' : ''} transition-all`}>
+                        <Link to={ROUTES.DASHBOARD} title={isCollapsed ? "My Tasks" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname === ROUTES.DASHBOARD ? 'bg-secondary' : ''} transition-all`}>
                             <UserIcon className={`w-5 h-5 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
                             <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>My Tasks</span>
                         </Link>
                     </li>
-                    {hasPermission('stats:view:own') && (
+                    {/* Charlie (Manager) approvals */}
+                    {hasPermission('user:manage:team') && (
                         <li className="mb-2 w-full">
-                            <Link to="/stats" title={isCollapsed ? "HR Dashboard" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith('/stats') ? 'bg-secondary' : ''} transition-all`}>
-                                <SettingsIcon className={`w-5 h-5 text-cyan-500 dark:text-cyan-400 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
-                                <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>HR Dashboard</span>
+                            <Link to={ROUTES.APPROVALS} title={isCollapsed ? "Approvals" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith(ROUTES.APPROVALS) ? 'bg-secondary' : ''} transition-all`}>
+                                <CheckCircleIcon className={`w-5 h-5 text-indigo-500 dark:text-indigo-400 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
+                                <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>Approvals</span>
                             </Link>
                         </li>
                     )}
-                    {/* Charlie (Manager) specific features */}
-                    {hasPermission('user:manage:team') && (
-                        <>
-                            <li className="mb-2 w-full">
-                                <Link to="/approvals" title={isCollapsed ? "Approvals" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith('/approvals') ? 'bg-secondary' : ''} transition-all`}>
-                                    <CheckCircleIcon className={`w-5 h-5 text-indigo-500 dark:text-indigo-400 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
-                                    <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>Approvals</span>
-                                </Link>
-                            </li>
-                            <li className="mb-2 w-full">
-                                <Link to="/nexus" title={isCollapsed ? "Nexus Command" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith('/nexus') ? 'bg-secondary' : ''} transition-all`}>
-                                    <LayoutGridIcon className={`w-5 h-5 text-amber-500 dark:text-amber-400 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
-                                    <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>Nexus Command</span>
-                                </Link>
-                            </li>
-                            <li className="mb-2 w-full">
-                                <Link to="/team" title={isCollapsed ? "Team Management" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith('/team') ? 'bg-secondary' : ''} transition-all`}>
-                                    <UserIcon className={`w-5 h-5 text-amber-500 dark:text-amber-400 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
-                                    <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>Team Management</span>
-                                </Link>
-                            </li>
-                        </>
-                    )}
                     {(hasPermission('user:manage') || hasPermission('user:manage:team')) && (
                          <li className="mb-2 w-full">
-                            <Link to="/admin" title={isCollapsed ? "Admin Control" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith('/admin') ? 'bg-secondary' : ''} transition-all`}>
+                            <Link to={ROUTES.ADMIN} title={isCollapsed ? "Control Center" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md hover:bg-secondary ${location.pathname.startsWith(ROUTES.ADMIN) ? 'bg-secondary' : ''} transition-all`}>
                                 <SettingsIcon className={`w-5 h-5 text-rose-500 dark:text-rose-400 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
-                                <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>Admin Control</span>
+                                <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>Control Center</span>
                             </Link>
                         </li>
                     )}
                 </ul>
                 <div className={`p-4 border-t border-border flex flex-col ${isCollapsed ? 'items-center' : ''}`}>
                     <div className="mb-4 w-full">
-                        <Link to="/landing" title={isCollapsed ? "Website" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors`}>
+                        <Link to={ROUTES.LANDING} title={isCollapsed ? "Website" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center p-2 text-[10px] text-center' : 'items-center p-2'} rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors`}>
                             <LayoutGridIcon className={`w-5 h-5 ${isCollapsed ? 'mb-1' : 'mr-3'}`} />
                             <span className={`${isCollapsed ? 'leading-tight' : 'truncate'}`}>Website</span>
                         </Link>
                     </div>
-                   <Link to="/settings" title={isCollapsed ? "Profile" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center mb-4 text-center' : 'items-center mb-4 p-2 -mx-2'} rounded-md hover:bg-secondary transition-colors group`}>
+                   <Link to={ROUTES.SETTINGS} title={isCollapsed ? "Profile" : undefined} className={`flex ${isCollapsed ? 'flex-col items-center justify-center mb-4 text-center' : 'items-center mb-4 p-2 -mx-2'} rounded-md hover:bg-secondary transition-colors group`}>
                        <UserAvatar name={user?.name || ''} role={user?.role} className={`w-10 h-10 ${isCollapsed ? 'mb-1' : 'mr-3'} group-hover:ring-2 ring-primary/20 transition-all`} />
                        {!isCollapsed && (
                            <div className="overflow-hidden flex-1">

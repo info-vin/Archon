@@ -576,7 +576,7 @@ async def run_scout_session():
             reality_map[p_email] = await get_workflow_snapshot(p_email)
 
         personas = [
-            {"email": "charlie@archon.com", "url": "/nexus", "selector": "h1, h2, .nexus-header", "name": "Charlie (Manager Nexus)"},
+            {"email": "charlie@archon.com", "url": "/admin", "selector": "h1, h2", "name": "Charlie (Manager Control Center)"},
             {"email": "admin@archon.com", "url": "/admin", "selector": "h1, .admin-panel", "name": "David Howard (Admin)"},
             {"email": "archondevbot@archon.ai", "url": "/dashboard", "selector": "ul, table, .card", "name": "DevBot (Agent)"}
         ]

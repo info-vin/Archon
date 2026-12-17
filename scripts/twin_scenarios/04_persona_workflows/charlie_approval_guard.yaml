@@ -19,7 +19,7 @@ resolution:
 
 steps:
   - action: "goto"
-    url: "/#/nexus"
+    url: "/#/admin"
     wait_until: "domcontentloaded"
     timeout: 45000
 
@@ -102,16 +102,9 @@ steps:
   - action: "sleep"
     duration: 3000
 
-  # Click Team Management and wait
+  # Click back to Control Center
   - action: "click"
-    selector: "span:has-text('Team Management')"
-    timeout: 10000
-  - action: "sleep"
-    duration: 3000
-
-  # Click back to Nexus Command
-  - action: "click"
-    selector: "span:has-text('Nexus Command')"
+    selector: "span:has-text('Control Center')"
     timeout: 10000
   - action: "sleep"
     duration: 5000
