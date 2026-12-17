@@ -9,8 +9,9 @@ from typing import Any
 
 from ...repositories.base_repository import BaseRepository
 from ._helpers import DEFAULT_ERROR_THRESHOLD, STATELESS_PATROL_JOBS
-from .domains.agent_metrics import CommanderTrendDTO, ForceReadinessDTO
-from .metrics import MetricsManager
+from .domains.agent_metrics import AgentMetrics, CommanderTrendDTO, ForceReadinessDTO
+from .domains.domain_metrics import KnowledgeMetrics, MarketingMetrics
+from .domains.system_metrics import SystemMetrics
 from .performance import AgentXPStatDTO, PerformanceManager
 
 logger = logging.getLogger(__name__)
@@ -21,49 +22,38 @@ logger = logging.getLogger(__name__)
 class StatsService(BaseRepository):
     """
     Facade for all system statistics.
-    Maintains 100% backward compatibility with legacy StatsService.
     """
 
     def __init__(self, supabase_client: Any = None) -> None:
         super().__init__(supabase_client)
         self.supabase = self.supabase_client
-        self.metrics = MetricsManager(self.supabase)
+        self.agent_metrics = AgentMetrics(self.supabase)
+        self.knowledge_metrics = KnowledgeMetrics(self.supabase)
+        self.system_metrics = SystemMetrics(self.supabase)
+        self.marketing_metrics = MarketingMetrics(self.supabase)
         self.performance = PerformanceManager(self.supabase)
 
     # --- METRICS & TRENDS ---
-    async def get_tasks_by_status(self) -> list[dict[str, Any]]:
-        """Backwards compatibility for frontend stats."""
-        try:
-            success, response = await self.execute_query_async(self.supabase.table("archon_tasks").select("status"), "Get tasks by status") # 合法
-            counts: dict[str, int] = {}
-            for row in (response.get("data", []) if success else []):
-                s = row.get("status", "unknown")
-                counts[s] = counts.get(s, 0) + 1
-            return [{"name": k, "value": v} for k, v in counts.items()]
-        except Exception as e:
-            logger.error(f"StatsService: Tasks by status failed: {e}")
-            return []
-
     async def get_marketing_intelligence(self) -> dict[str, Any]:
-        return await self.metrics.get_marketing_intelligence()
+        return await self.marketing_metrics.get_marketing_intelligence()
 
     async def get_commander_trends(self) -> list[CommanderTrendDTO]:
-        return await self.metrics.get_commander_trends()
+        return await self.agent_metrics.get_commander_trends()
 
     async def get_force_readiness(self) -> ForceReadinessDTO:
-        return await self.metrics.get_force_readiness()
+        return await self.agent_metrics.get_force_readiness()
 
     async def get_knowledge_roi(self) -> dict[str, Any]:
-        return await self.metrics.get_knowledge_roi()
+        return await self.knowledge_metrics.get_knowledge_roi()
 
     async def get_sla_reliability(self) -> dict[str, Any]:
-        return await self.metrics.get_sla_reliability()
+        return await self.system_metrics.get_sla_reliability()
 
     async def get_detailed_ai_usage(self, days: int = 30) -> dict[str, Any]:
-        return await self.metrics.get_detailed_ai_usage(days=days)
+        return await self.system_metrics.get_detailed_ai_usage(days)
 
     async def get_recent_token_usage(self, limit: int = 20) -> list[dict[str, Any]]:
-        return await self.metrics.get_recent_token_usage(limit=limit)
+        return await self.system_metrics.get_recent_token_usage(limit)
 
     # --- PERFORMANCE & XP ---
     @staticmethod
@@ -83,9 +73,6 @@ class StatsService(BaseRepository):
 
     async def get_agent_xp_stats(self) -> list[AgentXPStatDTO]:
         return await self.performance.get_agent_xp_stats()
-
-    async def get_member_performance(self) -> list[dict[str, Any]]:
-        return await self.performance.get_member_performance()
 
     async def get_collab_synergy(self) -> dict[str, Any]:
         return await self.performance.get_collab_synergy()
@@ -236,7 +223,7 @@ class StatsService(BaseRepository):
 
     async def get_team_availability(self, user_ids: list[str], target_date: str) -> list[dict[str, Any]]:
         """Delegates to SystemMetrics for availability calculation (Phase 5.4.6)."""
-        return await self.metrics.system_metrics.get_team_availability(user_ids, target_date)
+        return await self.system_metrics.get_team_availability(user_ids, target_date)
 
 
 # Global singleton instance

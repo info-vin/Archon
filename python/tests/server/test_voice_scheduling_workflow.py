@@ -38,7 +38,7 @@ async def test_scheduling_algorithm_availability():
     mock_res = MagicMockResponse(mock_tasks)
 
     # Patch system_metrics supabase select table queries
-    with patch.object(stats_service.metrics.system_metrics.supabase, "table") as mock_table:
+    with patch.object(stats_service.system_metrics.supabase, "table") as mock_table:
         mock_table.return_value.select.return_value.in_.return_value.neq.return_value.or_.return_value.gte.return_value.lte.return_value.execute = MagicMockExecutor(mock_res)
 
         slots = await stats_service.get_team_availability(user_ids, target_date)
@@ -70,7 +70,7 @@ async def test_fragile_date_parsing_robustness():
     user_ids = ["bob-uuid-123", "charlie-uuid-456"]
     mock_res = MagicMockResponse([])
 
-    with patch.object(stats_service.metrics.system_metrics.supabase, "table") as mock_table:
+    with patch.object(stats_service.system_metrics.supabase, "table") as mock_table:
         mock_table.return_value.select.return_value.in_.return_value.neq.return_value.or_.return_value.gte.return_value.lte.return_value.execute = MagicMockExecutor(mock_res)
 
         # Should parse clean date and return fallback or empty slots instead of raising exception

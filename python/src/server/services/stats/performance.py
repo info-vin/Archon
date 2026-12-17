@@ -4,7 +4,7 @@ from typing import Any, TypedDict, cast
 
 from ...repositories.base_repository import BaseRepository
 from ...utils import get_supabase_client
-from ..shared_constants import StatusEnum, TaskStatusEnum
+from ..shared_constants import StatusEnum
 from ._helpers import AI_SCORE_RULES, DAYS_PER_MONTH_TO_WEEKS, DEFAULT_ACTION_LOG_VERSION
 
 
@@ -295,21 +295,6 @@ class PerformanceManager(BaseRepository):
             return result
         except Exception as e:
             logger.error(f"PerformanceManager: XP Stats failed: {e}")
-            return []
-
-    async def get_member_performance(self) -> list[dict[str, Any]]:
-        """Calculates performance for human members."""
-        try:
-            success, res = await self.execute_query_async(self.supabase.table("archon_tasks").select("assignee").eq("status", TaskStatusEnum.DONE.value), "Get done tasks assignee") # 合法
-            counts: dict[str, int] = {}
-            for row in (res.get("data", []) if success else []):
-                a = row.get("assignee", "Unassigned")
-                counts[a] = counts.get(a, 0) + 1
-            result = [{"name": k, "completed_tasks": v} for k, v in counts.items()]
-            result.sort(key=lambda x: cast(int, x["completed_tasks"]), reverse=True)
-            return result[:10]
-        except Exception as e:
-            logger.error(f"PerformanceManager: Member performance failed: {e}")
             return []
 
     async def get_business_risks(self) -> list[dict[str, Any]]:

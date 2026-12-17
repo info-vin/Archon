@@ -49,7 +49,7 @@ async def test_stats_domains_contracts_with_mocked_queries():
     stats = StatsService(supabase_client=MagicMock())
 
     # 1. Knowledge ROI
-    stats.metrics.knowledge_metrics.execute_query_async = AsyncMock(
+    stats.knowledge_metrics.execute_query_async = AsyncMock(
         side_effect=[
             (True, {"data": [{"source_id": "s1", "source_url": "https://a.test", "created_at": now_iso}]}),
             (True, {"data": [{"source_id": "s1", "created_at": now_iso}]}),
@@ -60,7 +60,7 @@ async def test_stats_domains_contracts_with_mocked_queries():
     assert "trend" in roi
 
     # 2. Marketing Intelligence
-    stats.metrics.marketing_metrics.execute_query_async = AsyncMock(
+    stats.marketing_metrics.execute_query_async = AsyncMock(
         return_value=(
             True,
             {

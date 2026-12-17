@@ -12,7 +12,7 @@ client = TestClient(app)
         "/api/health",
         "/api/marketing/leads",
         "/api/visit-logs/attendance/status",
-        "/api/stats/commander-trends",
+        "/api/stats/system-overview",
         "/api/system/prompts/list",
         "/api/migrations/status",
     ],

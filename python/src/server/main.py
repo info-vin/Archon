@@ -78,7 +78,6 @@ from .api_routes.auth_api import router as auth_router  # NEW IMPORT
 from .api_routes.blog_api import router as blog_router
 from .api_routes.bug_report_api import router as bug_report_router
 from .api_routes.changes_api import router as changes_router  # NEW IMPORT
-from .api_routes.ethics_api import router as ethics_router  # NEW IMPORT
 from .api_routes.extraction_api import router as extraction_router  # NEW IMPORT (GAP-018)
 from .api_routes.game_api import router as game_router
 from .api_routes.internal_api import internal_llm_router
@@ -95,6 +94,7 @@ from .api_routes.projects import router as projects_router
 from .api_routes.prompts_api import router as prompts_router  # MISSING
 from .api_routes.providers_api import router as providers_router
 from .api_routes.settings_api import router as settings_router
+from .api_routes.stats_api import ethics_router
 from .api_routes.stats_api import router as stats_router
 from .api_routes.system_api import log_router, sse_router
 from .api_routes.system_api import router as system_router  # NEW IMPORT

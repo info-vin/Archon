@@ -209,6 +209,15 @@ class CrawlerJobConfig(BaseModel):
         default="CEO OR CTO OR VP OR 總經理 OR 執行長 OR 資訊長",
         alias="LINKEDIN_XRAY_ROLES",
     )
+    commute_comfort_minutes: float = Field(default=30.0, alias="COMMUTE_COMFORT_MINUTES")
+    commute_decay_slope: float = Field(default=0.12, alias="COMMUTE_DECAY_SLOPE")
+    commute_max_penalty: float = Field(default=25.0, alias="COMMUTE_MAX_PENALTY")
+    commute_missing_alpha: float = Field(default=0.4, alias="COMMUTE_MISSING_ALPHA")
+    commute_alice_beta: float = Field(default=0.0, alias="COMMUTE_ALICE_BETA")
+    commute_tier_minutes_json: str = Field(
+        default='{"松山":20,"大安":20,"信義":20,"中正":20,"中山":20,"大同":20,"萬華":20,"南港":20,"板橋":25,"三重":25,"中和":25,"永和":25,"新莊":25,"新店":25,"土城":25,"蘆洲":25,"文山":40,"士林":40,"北投":40,"內湖":50,"汐止":50,"淡水":55,"林口":55,"三峽":55,"樹林":55,"五股":45,"泰山":45,"桃園":75,"基隆":65,"新竹":85,"台中":120,"臺中":120,"彰化":125,"雲林":135,"嘉義":140,"台南":150,"臺南":150,"高雄":160,"南投":135,"屏東":170,"宜蘭":80,"花蓮":150,"台東":180,"臺東":180}',
+        alias="COMMUTE_TIER_MINUTES_JSON",
+    )
 
 
 class LeadScoringConfig(BaseModel):

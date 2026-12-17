@@ -698,6 +698,37 @@ async def test_layer15_filters_freelance_and_piece_rate_jobs() -> None:
     assert reason == ""
 
 
+def test_commute_mathematical_model_ssot():
+    """Verify continuous hinged-logistic commute model, empirical calibration, and track sensitivity."""
+    from src.server.schemas.settings import CrawlerJobConfig
+    from src.server.services.crawling.helpers.lead_triage import (
+        build_lead_dto,
+        calibrate_commute_max_penalty,
+        compute_commute_adjusted_score,
+    )
+
+    cfg = CrawlerJobConfig()
+    # 1. Comfort zone (d_i <= d_0) incurs zero penalty
+    assert compute_commute_adjusted_score(raw_score=75, location="台北市松山區", track="both", config=cfg) == 75
+    # 2. Remote incurs zero penalty
+    assert compute_commute_adjusted_score(raw_score=75, location="遠端工作", track="both", config=cfg) == 75
+    # 3. Missing location incurs alpha * W_max = 0.4 * 25 = 10
+    assert compute_commute_adjusted_score(raw_score=85, location=None, track="both", config=cfg) == 75
+    # 4. Far region (台中, 120 min) decays smoothly toward W_max, even with Taipei-like street names
+    far_score = compute_commute_adjusted_score(raw_score=70, location="台中市西屯區中山路100號", track="both", config=cfg)
+    assert far_score < 50
+    # 5. Alice B2B track respects COMMUTE_ALICE_BETA=0 (no commute penalty)
+    assert compute_commute_adjusted_score(raw_score=70, location="台中市西屯區", track="alice", config=cfg) == 70
+    # 6. Empirical calibration W_max >= 0
+    assert calibrate_commute_max_penalty(mu_core=60.78, sigma_core=10.0, mu_far=68.42, q_min=50.0) > 20.0
+
+    # 7. build_lead_dto applies model before qualification threshold
+    far_job = JobData(title="AI工程師", company="台中廠", url="http://test/far", location="台中市西屯區")
+    dto = build_lead_dto(job=far_job, identified_need="ERP", confidence=0.70, similarity=0.8, track="both", config=cfg)
+    assert dto["enrichment_score"] == far_score
+    assert dto["status"] == "archived"
+
+
 
 
 

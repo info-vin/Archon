@@ -43,25 +43,12 @@ export const api = {
 
   // Stats
   getAgentXPStats: statsApi.getAgentXPStats.bind(statsApi),
-  getTaskDistribution: statsApi.getTaskDistribution.bind(statsApi),
   getAiUsage: statsApi.getAiUsage.bind(statsApi),
   getSystemOverview: statsApi.getSystemOverview.bind(statsApi),
-  getMemberPerformance: statsApi.getMemberPerformance.bind(statsApi),
-  getTokenUsageDetails: statsApi.getTokenUsageDetails.bind(statsApi),
   getRecentTokenUsage: statsApi.getRecentTokenUsage.bind(statsApi),
-  getHealthTrend: statsApi.getHealthTrend.bind(statsApi),
-  getCommanderTrends: statsApi.getCommanderTrends.bind(statsApi),
-  getForceReadiness: statsApi.getForceReadiness.bind(statsApi),
-  getCollabSynergy: statsApi.getCollabSynergy.bind(statsApi),
-  getSlaReliability: statsApi.getSlaReliability.bind(statsApi),
-  getEthicsAuditQueue: statsApi.getEthicsAuditQueue.bind(statsApi),
-  getKnowledgeRoi: statsApi.getKnowledgeRoi.bind(statsApi),
-  getBusinessRisks: statsApi.getBusinessRisks.bind(statsApi),
   getPendingApprovals: statsApi.getPendingApprovals.bind(statsApi),
   processApproval: statsApi.processApproval.bind(statsApi),
   generateRejectReason: statsApi.generateRejectReason.bind(statsApi),
-  getMarketStats: statsApi.getMarketStats.bind(statsApi),
-  getConsolidatedNexusState: statsApi.getConsolidatedNexusState.bind(statsApi),
 
   // Ops
   getSystemPrompts: opsApi.getSystemPrompts.bind(opsApi),

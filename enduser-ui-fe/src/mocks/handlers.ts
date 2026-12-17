@@ -119,12 +119,6 @@ export const handlers = [
       { key: 'system.log_level', value: 'INFO', category: 'system', description: 'Log level' },
       { key: 'SCORING_RELEVANCE', value: '30', category: 'lead_scoring', description: 'Relevance weight' }
   ])),
-  http.get('*/api/stats/commander-trends', () => HttpResponse.json({ daily_output: [], cumulative_momentum: [] })),
-  http.get('*/api/stats/force-readiness', () => HttpResponse.json({ combat_power: 85 })),
-  http.get('*/api/stats/collab-synergy', () => HttpResponse.json({ snapshot: { total_7d: 45 }, matrix: [] })),
-  http.get('*/api/stats/sla-reliability', () => HttpResponse.json({ current_sla: 96.5, trend: [] })),
-  http.get('*/api/stats/knowledge-roi', () => HttpResponse.json({ overall_conversion: 68.2, trend: [] })),
-  http.get('*/api/stats/ethics-audit-queue', () => HttpResponse.json({ violations: [], pending_versions: [], total_pending: 0 })),
   http.get('*/api/marketing/manager/alerts', () => HttpResponse.json([])),
   http.post('*/api/visit-logs/', () => HttpResponse.json({ summary: 'Mock AI Summary', voice_transcript: 'Mock transcript' })),
   http.get('*/api/visit-logs/attendance/status', () => HttpResponse.json({ status: 'clocked_out', logs: [] })),
@@ -174,7 +168,4 @@ export const handlers = [
   http.post('*/api/marketing/blog/draft', () => HttpResponse.json({ title: 'Mock', content: '...', excerpt: '...', references: [] })),
   http.post('*/api/marketing/leads/:id/promote', () => HttpResponse.json({ success: true, vendor_id: 'v-123' })),
   http.get('*/api/auth/me', () => HttpResponse.json(mockUsers.admin)) // Global Fallback
-
-,
-  http.get('/docs/nexus-spec.md', () => HttpResponse.text('# Nexus Spec\n\nMocked spec content for E2E tests.'))
 ];

@@ -1,13 +1,9 @@
-import { TaskStats, MemberPerformance, AiUsageStats, SystemOverview } from '../../types.ts';
+import { AiUsageStats, SystemOverview } from '../../types.ts';
 import { callAPI } from './apiClient';
 
 export const statsApi = {
   async getAgentXPStats(): Promise<any[]> {
     return await callAPI<any[]>('/api/stats/agent-xp');
-  },
-
-  async getTaskDistribution(): Promise<TaskStats[]> {
-    return await callAPI<TaskStats[]>('/api/stats/tasks-by-status');
   },
 
   async getAiUsage(): Promise<AiUsageStats> {
@@ -18,48 +14,8 @@ export const statsApi = {
     return await callAPI<SystemOverview>('/api/stats/system-overview');
   },
 
-  async getMemberPerformance(): Promise<MemberPerformance[]> {
-    return await callAPI<MemberPerformance[]>('/api/stats/member-performance');
-  },
-
-  async getTokenUsageDetails(days: number = 7): Promise<any[]> {
-    return await callAPI<any[]>(`/api/stats/token-usage/details?days=${days}`);
-  },
-
   async getRecentTokenUsage(limit: number = 20): Promise<any[]> {
     return await callAPI<any[]>(`/api/stats/token-usage/recent?limit=${limit}`);
-  },
-
-  async getHealthTrend(): Promise<{ trend: any[]; audit: any[] }> {
-    return await callAPI<{ trend: any[]; audit: any[] }>('/api/stats/health-trend');
-  },
-
-  async getCommanderTrends(): Promise<any[]> {
-    return await callAPI<any[]>('/api/stats/commander-trends');
-  },
-
-  async getForceReadiness(): Promise<any> {
-    return await callAPI<any>('/api/stats/force-readiness');
-  },
-
-  async getCollabSynergy(): Promise<any> {
-    return await callAPI<any>('/api/stats/collab-synergy');
-  },
-
-  async getSlaReliability(): Promise<any> {
-    return await callAPI<any>('/api/stats/sla-reliability');
-  },
-
-  async getEthicsAuditQueue(): Promise<any> {
-    return await callAPI<any>('/api/stats/ethics-audit-queue');
-  },
-
-  async getKnowledgeRoi(): Promise<any> {
-    return await callAPI<any>('/api/stats/knowledge-roi');
-  },
-
-  async getBusinessRisks(): Promise<any[]> {
-    return await callAPI<any[]>('/api/stats/business-risks');
   },
 
   async getPendingApprovals(): Promise<{ blogs: any[]; leads: any[] }> {
@@ -87,12 +43,4 @@ export const statsApi = {
         body: JSON.stringify({ item_type: type, item_id: id })
     });
   },
-
-  async getMarketStats(): Promise<any> {
-    return await callAPI<any>('/api/marketing/stats');
-  },
-
-  async getConsolidatedNexusState(): Promise<any> {
-    return await callAPI<any>('/api/stats/consolidated');
-  }
 };

@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from src.server.api_routes.ethics_api import EthicsEvent, get_ethics_events
+from src.server.api_routes.stats_api import EthicsEvent, get_ethics_events
 
 
 @pytest.mark.asyncio

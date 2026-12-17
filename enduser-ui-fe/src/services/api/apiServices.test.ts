@@ -143,25 +143,12 @@ describe("api/stats", () => {
     vi.clearAllMocks();
   });
 
-  it("calls all stats and marketing endpoints and normalizes approvals", async () => {
+  it("calls active stats and marketing endpoints and normalizes approvals", async () => {
     callAPI.mockResolvedValue([]);
     await statsApi.getAgentXPStats();
-    await statsApi.getTaskDistribution();
     await statsApi.getAiUsage();
     await statsApi.getSystemOverview();
-    await statsApi.getMemberPerformance();
-    await statsApi.getTokenUsageDetails(14);
     await statsApi.getRecentTokenUsage(10);
-    await statsApi.getHealthTrend();
-    await statsApi.getCommanderTrends();
-    await statsApi.getForceReadiness();
-    await statsApi.getCollabSynergy();
-    await statsApi.getSlaReliability();
-    await statsApi.getEthicsAuditQueue();
-    await statsApi.getKnowledgeRoi();
-    await statsApi.getBusinessRisks();
-    await statsApi.getMarketStats();
-    await statsApi.getConsolidatedNexusState();
     await statsApi.processApproval("blog", "b1", "approve", "LGTM");
     await statsApi.generateRejectReason("lead", "l1");
 

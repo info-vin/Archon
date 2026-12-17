@@ -56,15 +56,20 @@ class EnrichmentService:
 
             logger.info(f"Enrichment: Starting | id={lead_id} | company={lead.get('company_name')}")
 
-            from ..schemas.settings import EnrichmentConfig
+            from ..schemas.settings import CrawlerJobConfig, EnrichmentConfig
+            from ..services.crawling.helpers.lead_triage import compute_commute_adjusted_score
             from ..services.settings_service import SettingsService
+            from ..services.shared_constants import LeadTrackEnum
 
             settings_service = SettingsService(supabase)
+            raw_settings = settings_service.get_all_settings()
             try:
-                config = EnrichmentConfig.model_validate(settings_service.get_all_settings())
+                config = EnrichmentConfig.model_validate(raw_settings)
+                crawler_config = CrawlerJobConfig.model_validate(raw_settings)
             except Exception as e:
                 logger.warning(f"Failed to parse EnrichmentConfig, using defaults: {e}")
                 config = EnrichmentConfig()
+                crawler_config = CrawlerJobConfig()
 
             source_job_url = lead.get("source_job_url")
             if not source_job_url:
@@ -115,6 +120,12 @@ class EnrichmentService:
             if salary:
                 score += config.scoring_has_salary
             score = min(100, score)
+            score = compute_commute_adjusted_score(
+                raw_score=score,
+                location=location,
+                track=str(lead.get("track") or LeadTrackEnum.BOTH.value),
+                config=crawler_config,
+            )
 
             enrichment_data: dict[str, Any] = {
                 "enrichment_status": "success",

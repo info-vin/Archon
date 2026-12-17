@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 import re
 from typing import Any, NotRequired, TypedDict
 
@@ -71,6 +73,70 @@ def apply_ab_quota(candidates: list[tuple[JobData, LeadDataDTO, str]]) -> list[t
     return candidates
 
 
+def calibrate_commute_max_penalty(
+    mu_core: float,
+    sigma_core: float,
+    mu_far: float,
+    q_min: float,
+) -> float:
+    """Calibrate W_max from empirical core vs far score distributions and qualification floor."""
+    return max(0.0, (mu_far - mu_core) + (mu_core + sigma_core - q_min))
+
+
+def estimate_commute_minutes(location: str | None, config: CrawlerJobConfig) -> float | None:
+    """Map job location text to estimated commute minutes from SSOT config (0 for remote, None if missing)."""
+    loc = (location or "").strip()
+    if not loc:
+        return None
+    remote_keywords = _split_csv_lower(config.dual_track_remote_keywords)
+    if any(kw in loc.lower() for kw in remote_keywords):
+        return 0.0
+    try:
+        tier_map: dict[str, float] = json.loads(config.commute_tier_minutes_json)
+    except (ValueError, TypeError):
+        tier_map = {}
+    core_cities = _split_csv_exact(config.david_allowed_regions)
+    has_core_city = any(city in loc for city in core_cities)
+    # Match outer-city / slowest tiers first so street names (e.g. 台中市中山路) never match Taipei districts.
+    for region_key, minutes in sorted(tier_map.items(), key=lambda kv: float(kv[1]), reverse=True):
+        if region_key in loc:
+            if float(minutes) <= config.commute_comfort_minutes and not has_core_city:
+                continue
+            return float(minutes)
+    if has_core_city:
+        return config.commute_comfort_minutes
+    return config.commute_comfort_minutes * 3.0
+
+
+def compute_commute_adjusted_score(
+    *,
+    raw_score: int,
+    location: str | None,
+    track: str = LeadTrackEnum.BOTH.value,
+    config: CrawlerJobConfig | None = None,
+    w_max_override: float | None = None,
+) -> int:
+    """Apply continuous hinged-logistic commute penalty parameterized by CrawlerJobConfig SSOT."""
+    cfg = config or CrawlerJobConfig()
+    w_max = max(0.0, w_max_override if w_max_override is not None else cfg.commute_max_penalty)
+    beta = cfg.commute_alice_beta if track == LeadTrackEnum.ALICE.value else 1.0
+    if beta <= 0.0 or w_max <= 0.0:
+        return max(0, min(100, int(raw_score)))
+
+    minutes = estimate_commute_minutes(location, cfg)
+    if minutes is None:
+        penalty = cfg.commute_missing_alpha * w_max
+    elif minutes <= cfg.commute_comfort_minutes:
+        penalty = 0.0
+    else:
+        excess = minutes - cfg.commute_comfort_minutes
+        logistic_factor = (2.0 / (1.0 + math.exp(-cfg.commute_decay_slope * excess))) - 1.0
+        penalty = w_max * logistic_factor
+
+    adjusted = round(raw_score - beta * penalty)
+    return max(0, min(100, int(adjusted)))
+
+
 def build_lead_dto(
     *,
     job: JobData,
@@ -80,8 +146,14 @@ def build_lead_dto(
     track: str,
     config: CrawlerJobConfig,
 ) -> LeadDataDTO:
-    """Build a normalized LeadDataDTO with SSOT qualification threshold."""
-    score = int(round(confidence * 100)) if confidence > 0 else int(round(similarity * 100))
+    """Build a normalized LeadDataDTO with SSOT qualification threshold and commute model."""
+    raw_score = int(round(confidence * 100)) if confidence > 0 else int(round(similarity * 100))
+    score = compute_commute_adjusted_score(
+        raw_score=raw_score,
+        location=job.location,
+        track=track,
+        config=config,
+    )
     lead_status = (
         LeadStatusEnum.QUALIFIED.value if score >= config.lead_qualify_min_score else LeadStatusEnum.ARCHIVED.value
     )
