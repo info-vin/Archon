@@ -164,7 +164,7 @@ class TaskDispatcherConfig(BaseModel):
     max_reclaim_retries: int = Field(default=2, alias="MAX_RECLAIM_RETRIES")
 
 class CrawlerJobConfig(BaseModel):
-    crawler_job_keywords: str = Field(default="流程自動化,AI,AI系統整合,AI自動化流程,大語言模型應用", alias="CRAWLER_JOB_KEYWORDS")
+    crawler_job_keywords: str = Field(default="大語言模型應用,AI系統整合,AI Agent,RPA 自動化", alias="CRAWLER_JOB_KEYWORDS")
     crawler_job_limit: int = Field(default=32, alias="CRAWLER_JOB_LIMIT")
     crawler_max_pages: int = Field(default=3, alias="CRAWLER_MAX_PAGES")
     lead_gen_similarity_threshold: float = Field(default=0.70, alias="LEAD_GEN_SIMILARITY_THRESHOLD")
