@@ -66,3 +66,34 @@ def test_system_health_and_connectivity_allow_manager_team_read_permission() -> 
             # Verify route uses requires_permission dependency rather than admin-only verify_admin_role
             assert "verify_admin_role" not in dep_str
     assert found == target_paths
+
+
+def test_agent_approval_review_accepts_json_body_and_auto_resumes_checkpoint() -> None:
+    """Verify POST /api/agents/approvals/{id}/review accepts ops.ts JSON body (no 422) and resumes checkpoint."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from fastapi.testclient import TestClient
+
+    from src.server.auth.dependencies import get_current_user
+    from src.server.models.auth_models import UserProfileDTO
+
+    fake_user = UserProfileDTO(id="u-mgr", email="charlie@archon.com", role="manager", full_name="Charlie")
+    fake_dto = SimpleNamespace(approval_id="apr-42", status="APPROVED", conversation_id="conv-42")
+
+    app.dependency_overrides[get_current_user] = lambda: fake_user
+    try:
+        with (
+            patch("src.agents.approval_manager.AgentApprovalManager.review_approval", new=AsyncMock(return_value=fake_dto)) as mock_rev,
+            patch("src.agents.workflow.engine.WorkflowEngine.resume_from_checkpoint", new=AsyncMock(return_value={"success": True})) as mock_resume,
+        ):
+            client = TestClient(app)
+            resp = client.post("/api/agents/approvals/apr-42/review", json={"approved": True, "reason": "LGTM"})
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert body["success"] is True
+            assert "workflow resumed" in body["message"]
+            mock_rev.assert_awaited_once_with(approval_id="apr-42", approved=True, reviewer_id="u-mgr", reason="LGTM")
+            mock_resume.assert_awaited_once_with(conversation_id="conv-42")
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

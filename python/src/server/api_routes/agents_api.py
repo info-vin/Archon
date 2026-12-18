@@ -1,5 +1,6 @@
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from src.server.models.agent_models import (
     AgentCheckpointResponse,
@@ -80,26 +81,46 @@ async def get_pending_approvals(
         raise HTTPException(status_code=500, detail="Failed to retrieve pending approvals") from e
 
 
+class ReviewApprovalRequest(BaseModel):
+    approved: bool
+    reason: str | None = None
+
+
 @router.post("/approvals/{approval_id}/review", response_model=ReviewApprovalResponse)
 async def review_approval(
     approval_id: str,
-    approved: bool,
-    reason: str | None = None,
+    payload: ReviewApprovalRequest,
     current_user: UserProfileDTO = Depends(get_current_user),
 ) -> ReviewApprovalResponse:
     """
-    Approve or reject a pending sensitive tool execution.
+    Approve or reject a pending sensitive tool execution and auto-resume from checkpoint on approval.
     """
     try:
         from src.agents.approval_manager import AgentApprovalManager
+
         mgr = AgentApprovalManager()
         reviewer_id = current_user.id
-        res = await mgr.review_approval(approval_id=approval_id, approved=approved, reviewer_id=reviewer_id, reason=reason)
+        res = await mgr.review_approval(
+            approval_id=approval_id,
+            approved=payload.approved,
+            reviewer_id=reviewer_id,
+            reason=payload.reason,
+        )
+        resumed = False
+        if payload.approved and getattr(res, "conversation_id", None):
+            try:
+                from src.agents.workflow.engine import WorkflowEngine
+
+                resume_res = await WorkflowEngine().resume_from_checkpoint(conversation_id=res.conversation_id)
+                resumed = bool(resume_res.get("success", True))
+            except Exception as resume_err:
+                logger.warning(f"Approval {approval_id} approved, but checkpoint resume skipped: {resume_err}")
+        suffix = " (workflow resumed)" if resumed else ""
         return ReviewApprovalResponse(
             success=True,
             approval_id=res.approval_id,
             status=res.status,
-            message=f"Approval {approval_id} successfully marked as {res.status}.",
+            message=f"Approval {approval_id} successfully marked as {res.status}{suffix}.",
         )
     except ValueError as ve:
         raise HTTPException(status_code=404, detail=str(ve)) from ve

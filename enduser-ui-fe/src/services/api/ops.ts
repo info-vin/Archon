@@ -252,7 +252,7 @@ export const opsApi = {
   async reviewAgentApproval(approvalId: string, decision: 'APPROVED' | 'REJECTED', comment?: string): Promise<any> {
     return await callAPI(`/api/agents/approvals/${approvalId}/review`, {
         method: 'POST',
-        body: JSON.stringify({ decision, comment })
+        body: JSON.stringify({ approved: decision === 'APPROVED', reason: comment ?? null })
     });
   }
 };
