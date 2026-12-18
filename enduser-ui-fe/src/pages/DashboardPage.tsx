@@ -4,7 +4,6 @@ import { Task, ViewMode } from '../types';
 import { GanttChartIcon, KanbanIcon, ListIcon, TableIcon, PlusIcon, ChevronDownIcon } from '../components/Icons';
 import { TaskModal } from '../components/TaskModal';
 import { ProjectModal } from '../components/ProjectModal';
-import { ClockInWidget } from '../components/ClockInWidget';
 import { useAuth } from '@/hooks/useAuth';
 import { EmptyState } from '../components/common/EmptyState';
 
@@ -157,7 +156,6 @@ const DashboardPage: React.FC = () => {
 
       {/* Main Content Area */}
       <div className="flex-1 w-full pb-32">
-        <ClockInWidget />
         <div className="mt-4 mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1 bg-card border border-border rounded-lg p-1" role="group" aria-label="Role scope filter">
             {([

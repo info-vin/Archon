@@ -83,6 +83,13 @@ class ApprovalManager(BaseRepository):
                 success, res = lifecycle.approve_and_publish(item_id, notes=notes)
             else:
                 success, res = lifecycle.request_changes(item_id, notes=notes)
+            if success:
+                try:
+                    from .blog_lifecycle_service import sync_blog_approval_to_telegram
+
+                    asyncio.create_task(sync_blog_approval_to_telegram(item_id, action, notes))
+                except Exception as sync_err:
+                    logger.debug(f"ApprovalManager: Telegram sync schedule skipped for {item_id}: {sync_err}")
             if action != "approve" and notes and success:
                 rows = res.get("data") if isinstance(res, dict) else None
                 post_data = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}

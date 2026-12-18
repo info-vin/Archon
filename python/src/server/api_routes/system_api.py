@@ -64,7 +64,7 @@ async def get_rag_health_check() -> HealthStatusResult:
     return await service.check_rag_integrity()
 
 
-@router.get("/health/ai", response_model=AIModelHealthResponseDTO, dependencies=[Depends(requires_permission(MCP_MANAGE))])
+@router.get("/health/ai", response_model=AIModelHealthResponseDTO, dependencies=[Depends(requires_permission(TASK_READ_TEAM))])
 async def get_ai_model_health() -> AIModelHealthResponseDTO:
     """
     Checks health/latency for critical AI models used by Agents.
@@ -144,7 +144,7 @@ async def get_ai_model_health() -> AIModelHealthResponseDTO:
         )
 
 
-@router.get("/logs/connectivity", response_model=list[ConnectivityLogDTO], dependencies=[Depends(requires_permission(MCP_MANAGE))])
+@router.get("/logs/connectivity", response_model=list[ConnectivityLogDTO], dependencies=[Depends(requires_permission(TASK_READ_TEAM))])
 async def list_connectivity_logs() -> list[ConnectivityLogDTO]:
     """
     Lists system-level connectivity alerts (404, 429, etc) for Admin monitoring.

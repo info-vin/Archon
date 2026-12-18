@@ -192,6 +192,10 @@ class TelegramBotGateway:
             return True
 
         res = await self._post_telegram_api("sendMessage", payload, cfg)
+        if res.get("ok") and (msg_id := (res.get("result") or {}).get("message_id")) is not None:
+            from ..marketing.blog_lifecycle_service import record_telegram_card_safe
+
+            await record_telegram_card_safe(post_id, target_chat, msg_id)
         return bool(res.get("ok"))
 
     async def _handle_callback_query(

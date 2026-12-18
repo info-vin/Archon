@@ -6,7 +6,6 @@ import UserAvatar from '../../components/UserAvatar.tsx';
 import { BrandLogo } from '../../components/BrandLogo.tsx';
 import { useAuth } from '@/hooks/useAuth';
 import { usePermission } from '../../features/auth/hooks/usePermission.ts';
-import { FallbackStatusBadge } from '../FallbackStatusBadge.tsx';
 import { ROUTES } from '@/lib/routes';
 
 const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -124,7 +123,6 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 <header className="md:hidden flex items-center justify-between p-6 border-b border-border bg-background/80 backdrop-blur z-30 sticky top-0">
                     <LiveClock />
                     <div className="flex items-center gap-4">
-                        <FallbackStatusBadge />
                         <UserAvatar name={user?.name || ''} role={user?.role} className="w-10 h-10 ring-2 ring-primary/20" />
                     </div>
                 </header>
@@ -133,7 +131,6 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 <header className="hidden md:flex items-center justify-between p-6 border-b border-border bg-background/60 backdrop-blur sticky top-0 z-30 h-20">
                     <div></div>
                     <div className="flex items-center gap-6">
-                        <FallbackStatusBadge />
                         <LiveClock />
                     </div>
                 </header>

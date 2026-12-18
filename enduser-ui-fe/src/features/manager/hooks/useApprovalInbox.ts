@@ -1,10 +1,13 @@
 import React, { useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMachine } from '@xstate/react';
 import { approvalMachine } from '../machines/approvalMachine';
 import { ProposedChange } from '@/types';
 
 export interface UnifiedProposal extends ProposedChange {
   is_marketing?: boolean;
+  is_agent_approval?: boolean;
+  agent_approval_id?: string;
   marketing_type?: string;
   marketing_id?: string;
   marketing_title?: string;
@@ -14,21 +17,21 @@ export interface UnifiedProposal extends ProposedChange {
 
 export const useApprovalInbox = () => {
   const [state, send] = useMachine(approvalMachine);
+  const [searchParams] = useSearchParams();
 
   useEffect(() => {
     send({ type: 'FETCH' });
   }, [send]);
 
-  // Phase 5.1.3: Deep linking support for AI proposals
+  // Phase 7.1 Wave 2: HashRouter-compatible deep linking via useSearchParams
   useEffect(() => {
     if (state.matches('idle') && state.context.proposals.length > 0) {
-      const params = new URLSearchParams(window.location.search);
-      const targetId = params.get('id');
+      const targetId = searchParams.get('id');
       if (targetId && state.context.selectedId !== targetId) {
         send({ type: 'SELECT', id: targetId });
       }
     }
-  }, [state.matches('idle'), state.context.proposals.length, state.context.selectedId, send]);
+  }, [state.matches('idle'), state.context.proposals.length, state.context.selectedId, searchParams, send]);
 
   const fetchData = () => send({ type: 'FETCH' });
   

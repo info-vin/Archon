@@ -99,19 +99,6 @@ export const opsApi = {
     return await callAPI<{ status: string; clock_in_time: string | null; location: string | null }>('/api/visit-logs/attendance/status');
   },
 
-  async clockIn(data: { latitude?: number; longitude?: number; location_name?: string; status: string }): Promise<void> {
-    await callAPI('/api/visit-logs/attendance/clock-in', {
-        method: 'POST',
-        body: JSON.stringify(data)
-    });
-  },
-
-  async clockOut(): Promise<void> {
-    await callAPI('/api/visit-logs/attendance/clock-out', {
-        method: 'POST'
-    });
-  },
-
   async getEthicsEvents(): Promise<any[]> {
     return await callAPI<any[]>('/api/ethics/events');
   },
@@ -258,7 +245,14 @@ export const opsApi = {
     });
   },
 
-  async getFallbackStatus(): Promise<{ active_tier: number; internet_connected: boolean }> {
-    return await callAPI<{ active_tier: number; internet_connected: boolean }>('/api/system/fallback/status');
+  async getPendingAgentApprovals(): Promise<any[]> {
+    return await callAPI<any[]>('/api/agents/approvals/pending');
+  },
+
+  async reviewAgentApproval(approvalId: string, decision: 'APPROVED' | 'REJECTED', comment?: string): Promise<any> {
+    return await callAPI(`/api/agents/approvals/${approvalId}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, comment })
+    });
   }
 };

@@ -134,7 +134,6 @@ describe("api/tasks", () => {
     await tasksApi.getPendingChanges();
     await tasksApi.approveChange("c1");
     await tasksApi.rejectChange("c1");
-    await tasksApi.approvePromptChange("v1");
   });
 });
 

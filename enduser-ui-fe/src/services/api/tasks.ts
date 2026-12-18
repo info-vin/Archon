@@ -104,11 +104,5 @@ export const tasksApi = {
     return await callAPI(`/api/changes/${changeId}/reject`, {
         method: 'POST'
     });
-  },
-
-  async approvePromptChange(versionId: string): Promise<any> {
-    return await callAPI(`/api/stats/approve-prompt-change/${versionId}`, {
-        method: 'POST'
-    });
   }
 };

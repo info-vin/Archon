@@ -39,7 +39,6 @@ export const api = {
   getPendingChanges: tasksApi.getPendingChanges.bind(tasksApi),
   approveChange: tasksApi.approveChange.bind(tasksApi),
   rejectChange: tasksApi.rejectChange.bind(tasksApi),
-  approvePromptChange: tasksApi.approvePromptChange.bind(tasksApi),
 
   // Stats
   getAgentXPStats: statsApi.getAgentXPStats.bind(statsApi),
@@ -68,8 +67,6 @@ export const api = {
   getVisitLogs: opsApi.getVisitLogs.bind(opsApi),
   createVisitLog: opsApi.createVisitLog.bind(opsApi),
   getAttendanceStatus: opsApi.getAttendanceStatus.bind(opsApi),
-  clockIn: opsApi.clockIn.bind(opsApi),
-  clockOut: opsApi.clockOut.bind(opsApi),
   getEthicsEvents: opsApi.getEthicsEvents.bind(opsApi),
   triggerClockworkJob: opsApi.triggerClockworkJob.bind(opsApi),
   triggerSentinel: opsApi.triggerSentinel.bind(opsApi),
@@ -95,7 +92,8 @@ export const api = {
   getContentContext: opsApi.getContentContext.bind(opsApi),
   diagnoseFile: opsApi.diagnoseFile.bind(opsApi),
   crawlKnowledgeItem: opsApi.crawlKnowledgeItem.bind(opsApi),
-  getFallbackStatus: opsApi.getFallbackStatus.bind(opsApi),
+  getPendingAgentApprovals: opsApi.getPendingAgentApprovals.bind(opsApi),
+  reviewAgentApproval: opsApi.reviewAgentApproval.bind(opsApi),
 };
 
 export { supabase } from './client';

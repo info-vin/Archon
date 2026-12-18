@@ -145,3 +145,74 @@ class BlogLifecycleService(BaseRepository):
         if notes is not None:
             payload["review_notes"] = notes
         return self.update_post_fields(post_id, payload, context=f"Archive blog post {post_id}")
+
+    def record_telegram_card(self, post_id: str, *, chat_id: str | int, message_id: int | str) -> bool:
+        """Persist Telegram approval card coordinates in existing generation_metadata JSONB."""
+        ok, res = self.execute_query(
+            self.supabase_client.table("blog_posts").select("generation_metadata").eq("id", post_id).limit(1),  # 合法
+            f"Read blog metadata for Telegram card {post_id}",
+        )
+        rows = res.get("data", []) if ok and isinstance(res, dict) else []
+        raw_meta = rows[0].get("generation_metadata") if rows and isinstance(rows[0], dict) else {}
+        meta = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+        meta["telegram_card"] = {"chat_id": str(chat_id), "message_id": int(message_id)}
+        upd_ok, _ = self.update_post_fields(post_id, {"generation_metadata": meta}, context="Record Telegram approval card")
+        return upd_ok
+
+    def get_telegram_card(self, post_id: str) -> tuple[str, int] | None:
+        """Return persisted (chat_id, message_id) for a blog post's Telegram approval card, if any."""
+        ok, res = self.execute_query(
+            self.supabase_client.table("blog_posts").select("generation_metadata").eq("id", post_id).limit(1),  # 合法
+            f"Fetch blog Telegram card {post_id}",
+        )
+        rows = res.get("data", []) if ok and isinstance(res, dict) else []
+        raw_meta = rows[0].get("generation_metadata") if rows and isinstance(rows[0], dict) else {}
+        card = raw_meta.get("telegram_card") if isinstance(raw_meta, dict) else None
+        if isinstance(card, dict) and card.get("chat_id") and card.get("message_id"):
+            return str(card["chat_id"]), int(card["message_id"])
+        return None
+
+
+async def record_telegram_card_safe(post_id: str, chat_id: str | int, message_id: int | str) -> bool:
+    """Fail-open async helper to persist Telegram approval card coordinates."""
+    try:
+        import asyncio
+
+        from ..client_manager import get_supabase_client
+
+        sb = await asyncio.to_thread(get_supabase_client)
+        return await asyncio.to_thread(
+            BlogLifecycleService(sb).record_telegram_card, post_id, chat_id=chat_id, message_id=message_id
+        )
+    except Exception:
+        return False
+
+
+async def sync_blog_approval_to_telegram(post_id: str, action: str, notes: str | None = None) -> bool:
+    """Clear stale Telegram inline buttons after a Web /approvals decision (fail-open)."""
+    try:
+        import asyncio
+
+        from ..client_manager import get_supabase_client
+        from ..system.telegram_bot_gateway import telegram_bot_gateway
+
+        sb = await asyncio.to_thread(get_supabase_client)
+        coords = await asyncio.to_thread(BlogLifecycleService(sb).get_telegram_card, post_id)
+        if not coords:
+            return False
+        chat_id, message_id = coords
+        cfg = await telegram_bot_gateway.get_config()
+        await telegram_bot_gateway._post_telegram_api(
+            "editMessageReplyMarkup",
+            {"chat_id": chat_id, "message_id": message_id, "reply_markup": {"inline_keyboard": []}},
+            cfg,
+        )
+        badge = "✅ 已於 Web 核准發布" if action == "approve" else f"🔄 已於 Web 退回修改：{notes or '待修訂'}"
+        await telegram_bot_gateway._post_telegram_api(
+            "sendMessage",
+            {"chat_id": chat_id, "text": f"{badge}（Post {post_id[:8]}）", "reply_to_message_id": message_id},
+            cfg,
+        )
+        return True
+    except Exception:
+        return False

@@ -27,9 +27,12 @@ export const approvalMachine = setup({
   },
   actors: {
     fetchData: fromPromise(async () => {
-      const [devChanges, marketingApprovals] = await Promise.all([
+      const [devChanges, marketingApprovals, agentApprovals] = await Promise.all([
         api.getPendingChanges(),
-        api.getPendingApprovals()
+        api.getPendingApprovals(),
+        typeof api.getPendingAgentApprovals === 'function'
+          ? api.getPendingAgentApprovals().catch(() => [])
+          : Promise.resolve([])
       ]);
       const unifiedList: UnifiedProposal[] = [
         ...devChanges.map((c: any) => ({ ...c, is_marketing: false })),
@@ -46,6 +49,17 @@ export const approvalMachine = setup({
           marketing_title: b.title,
           marketing_content: b.content || b.excerpt,
           marketing_author: b.authorName
+        })),
+        ...(Array.isArray(agentApprovals) ? agentApprovals : []).map((a: any) => ({
+          id: `agent-apr-${a.approval_id || a.id}`,
+          created_at: a.created_at || new Date().toISOString(),
+          status: a.status || 'PENDING',
+          type: ChangeType.FILE,
+          change_summary: `Agent Approval: ${a.agent_name || 'Agent'} (${a.action_type || 'action'})`,
+          request_payload: { new_content: JSON.stringify(a.payload || a.action_details || {}, null, 2) },
+          is_marketing: false,
+          is_agent_approval: true,
+          agent_approval_id: String(a.approval_id || a.id)
         }))
       ];
 
@@ -60,7 +74,13 @@ export const approvalMachine = setup({
       return unifiedList;
     }),
     processAction: fromPromise(async ({ input }: { input: { id: string; action: 'approve' | 'reject'; proposal: UnifiedProposal; reason?: string } }) => {
-      if (input.proposal.is_marketing) {
+      if (input.proposal.is_agent_approval && input.proposal.agent_approval_id) {
+         await api.reviewAgentApproval(
+             input.proposal.agent_approval_id,
+             input.action === 'approve' ? 'APPROVED' : 'REJECTED',
+             input.reason
+         );
+      } else if (input.proposal.is_marketing) {
          await api.processApproval(
              input.proposal.marketing_type || 'blog', 
              input.proposal.marketing_id!, 

@@ -150,7 +150,7 @@ export const authApi = {
   },
 
   async resetPassword(userId: string, newPassword: string): Promise<void> {
-    await callAPI(`/api/admin/users/${userId}/reset-password`, {
+    await callAPI(`/api/users/${userId}/reset-password`, {
         method: 'POST',
         body: JSON.stringify({ password: newPassword })
     });

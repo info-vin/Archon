@@ -59,8 +59,6 @@ describe("api/ops", () => {
     await opsApi.getVisitLogs();
     await opsApi.createVisitLog(new FormData());
     await opsApi.getAttendanceStatus();
-    await opsApi.clockIn({ status: "office" });
-    await opsApi.clockOut();
     await opsApi.uploadFile(new File(["data"], "a.txt"));
 
     callAPI.mockResolvedValueOnce({ items: [{ id: "k1" }] });
@@ -80,7 +78,8 @@ describe("api/ops", () => {
     await opsApi.getConnectivityLogsByType("openai");
     await opsApi.diagnoseFile("src/main.py");
     await opsApi.crawlKnowledgeItem("https://a.com", "tech", ["rag"]);
-    await opsApi.getFallbackStatus();
+    await opsApi.getPendingAgentApprovals();
+    await opsApi.reviewAgentApproval("apr-1", "APPROVED", "looks good");
   });
 
   it("seedKnowledgeBase resolves with empty summary", async () => {
