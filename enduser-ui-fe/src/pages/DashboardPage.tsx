@@ -12,10 +12,11 @@ import { ListView } from '../features/dashboard/components/ListView';
 import { TableView } from '../features/dashboard/components/TableView';
 import { KanbanView } from '../features/dashboard/components/KanbanView';
 import { GanttView } from '../features/dashboard/components/GanttView';
+import { RolePipelineBar } from '../features/dashboard/components/RolePipelineBar';
 import { useDashboardLogic } from '../features/dashboard/hooks/useDashboardLogic';
 
 const DashboardPage: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
@@ -200,6 +201,7 @@ const DashboardPage: React.FC = () => {
             ))}
           </div>
         </div>
+        <RolePipelineBar role={user?.role} scopeFilter={roleScope} />
         <div className="mt-2">
           {!isLoading && sortedTasks.length === 0 ? (
             <EmptyState 
