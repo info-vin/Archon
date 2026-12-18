@@ -7,21 +7,24 @@ interface RolePipelineBarProps {
   scopeFilter: 'all' | 'sales' | 'marketing';
 }
 
-interface LeadSummary {
-  qualified: number;
-  stalled: number;
-  contacted: number;
-  dormant: number;
+interface LeadRow {
+  id: string;
+  company_name?: string;
+  job_title?: string;
+  status?: string;
+  enrichment_score?: number;
+  is_stalled?: boolean;
+  stalled_days?: number | null;
+  stalled_threshold_days?: number | null;
 }
 
-interface BlogSummary {
-  review: number;
-  changesRequested: number;
-  draft: number;
-  published: number;
+interface BlogRow {
+  id: string;
+  title?: string;
+  status?: string;
+  ai_score?: number | null;
+  review_notes?: string | null;
 }
-
-const STALLED_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFilter }) => {
   const normalizedRole = (role || '').toLowerCase();
@@ -29,57 +32,31 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
   const showSales = normalizedRole === 'sales' || (isManagerOrAdmin && (scopeFilter === 'all' || scopeFilter === 'sales'));
   const showMarketing = normalizedRole === 'marketing' || (isManagerOrAdmin && (scopeFilter === 'all' || scopeFilter === 'marketing'));
 
-  const [leadSummary, setLeadSummary] = useState<LeadSummary | null>(null);
-  const [blogSummary, setBlogSummary] = useState<BlogSummary | null>(null);
+  const [leads, setLeads] = useState<LeadRow[] | null>(null);
+  const [blogs, setBlogs] = useState<BlogRow[] | null>(null);
+  const [expandSales, setExpandSales] = useState(false);
+  const [expandBlogs, setExpandBlogs] = useState(false);
+  const [updatingLeadId, setUpdatingLeadId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
 
     const load = async () => {
       const tasks: Promise<void>[] = [];
-
       if (showSales && typeof api.getLeads === 'function') {
         tasks.push(
           api.getLeads().then((rows) => {
-            if (!active || !Array.isArray(rows)) return;
-            const now = Date.now();
-            const summary: LeadSummary = { qualified: 0, stalled: 0, contacted: 0, dormant: 0 };
-            for (const row of rows) {
-              const status = String(row?.status || '').toLowerCase();
-              if (status === 'qualified') {
-                summary.qualified += 1;
-                const ts = row?.created_at ? new Date(row.created_at).getTime() : NaN;
-                if (!Number.isNaN(ts) && now - ts >= STALLED_DAYS_MS) {
-                  summary.stalled += 1;
-                }
-              } else if (status === 'contacted') {
-                summary.contacted += 1;
-              } else if (status === 'dormant') {
-                summary.dormant += 1;
-              }
-            }
-            setLeadSummary(summary);
+            if (active && Array.isArray(rows)) setLeads(rows as LeadRow[]);
           }).catch(() => undefined)
         );
       }
-
       if (showMarketing && typeof api.getBlogPosts === 'function') {
         tasks.push(
           api.getBlogPosts().then((rows) => {
-            if (!active || !Array.isArray(rows)) return;
-            const summary: BlogSummary = { review: 0, changesRequested: 0, draft: 0, published: 0 };
-            for (const row of rows) {
-              const status = String(row?.status || '').toLowerCase();
-              if (status === 'review') summary.review += 1;
-              else if (status === 'changes_requested') summary.changesRequested += 1;
-              else if (status === 'draft') summary.draft += 1;
-              else if (status === 'published') summary.published += 1;
-            }
-            setBlogSummary(summary);
+            if (active && Array.isArray(rows)) setBlogs(rows as BlogRow[]);
           }).catch(() => undefined)
         );
       }
-
       await Promise.allSettled(tasks);
     };
 
@@ -89,68 +66,163 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
     };
   }, [showSales, showMarketing]);
 
-  if ((!showSales || !leadSummary) && (!showMarketing || !blogSummary)) {
+  const handleLeadTransition = async (leadId: string, nextStatus: 'contacted' | 'archived') => {
+    if (typeof api.updateLead !== 'function') return;
+    setUpdatingLeadId(leadId);
+    try {
+      const payload =
+        nextStatus === 'archived'
+          ? { status: 'archived', auto_archived_reason: 'dashboard_archived' }
+          : { status: 'contacted' };
+      await api.updateLead(leadId, payload);
+      setLeads((prev) =>
+        prev ? prev.map((row) => (row.id === leadId ? { ...row, status: nextStatus, is_stalled: false } : row)) : prev
+      );
+    } finally {
+      setUpdatingLeadId(null);
+    }
+  };
+
+  if ((!showSales || !leads) && (!showMarketing || !blogs)) {
     return null;
   }
 
+  const qualifiedLeads = (leads || []).filter((r) => String(r.status || '').toLowerCase() === 'qualified');
+  const stalledLeads = qualifiedLeads.filter((r) => Boolean(r.is_stalled));
+  const contactedCount = (leads || []).filter((r) => String(r.status || '').toLowerCase() === 'contacted').length;
+  const dormantCount = (leads || []).filter((r) => String(r.status || '').toLowerCase() === 'dormant').length;
+  const thresholdDays = leads?.find((r) => typeof r.stalled_threshold_days === 'number')?.stalled_threshold_days;
+
+  const reviewBlogs = (blogs || []).filter((b) => String(b.status || '').toLowerCase() === 'review');
+  const changesBlogs = (blogs || []).filter((b) => String(b.status || '').toLowerCase() === 'changes_requested');
+  const draftBlogs = (blogs || []).filter((b) => String(b.status || '').toLowerCase() === 'draft');
+  const publishedCount = (blogs || []).filter((b) => String(b.status || '').toLowerCase() === 'published').length;
+  const actionableBlogs = [...changesBlogs, ...reviewBlogs, ...draftBlogs];
+
   return (
-    <section
-      aria-label="角色管線即時狀態總覽"
-      className="mb-4 grid grid-cols-1 md:grid-cols-2 gap-3"
-      data-testid="role-pipeline-bar"
-    >
-      {showSales && leadSummary && (
-        <div className="rounded-lg border border-border bg-card px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs font-semibold text-foreground">商機管線 (Alice)</div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="px-2 py-0.5 rounded bg-muted text-foreground">待跟進 {leadSummary.qualified}</span>
-            <span
-              className={`px-2 py-0.5 rounded font-medium ${
-                leadSummary.stalled > 0
-                  ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300'
-                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300'
-              }`}
-            >
-              滯留 ≥7天 {leadSummary.stalled}
-            </span>
-            <span className="px-2 py-0.5 rounded bg-muted text-muted-foreground">跟進中 {leadSummary.contacted}</span>
-            {leadSummary.dormant > 0 && (
-              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
-                休眠 {leadSummary.dormant}
-              </span>
-            )}
+    <section aria-label="角色管線即時狀態總覽" className="mb-4 grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="role-pipeline-bar">
+      {showSales && leads && (
+        <div className="rounded-lg border border-border bg-card px-4 py-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-foreground">商機管線 (Alice)</div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2 py-0.5 rounded bg-muted text-foreground">待跟進 {qualifiedLeads.length}</span>
+              <button
+                type="button"
+                aria-expanded={expandSales}
+                aria-label="展開滯留潛客明細"
+                onClick={() => setExpandSales((v) => !v)}
+                className={`px-2 py-0.5 rounded font-medium cursor-pointer transition-opacity hover:opacity-80 ${
+                  stalledLeads.length > 0
+                    ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300'
+                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300'
+                }`}
+              >
+                {thresholdDays ? `滯留 ≥${thresholdDays}天` : '滯留'} {stalledLeads.length}
+              </button>
+              <span className="px-2 py-0.5 rounded bg-muted text-muted-foreground">跟進中 {contactedCount}</span>
+              {dormantCount > 0 && (
+                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                  休眠 {dormantCount}
+                </span>
+              )}
+            </div>
           </div>
+
+          {expandSales && (
+            <div className="pt-2 border-t border-border space-y-2" data-testid="stalled-leads-drawer">
+              {stalledLeads.length === 0 ? (
+                <p className="text-xs text-muted-foreground">目前無滯留高意向潛客。</p>
+              ) : (
+                stalledLeads.slice(0, 5).map((lead) => (
+                  <div key={lead.id} className="flex flex-wrap items-center justify-between gap-2 text-xs bg-muted/40 rounded px-2.5 py-1.5">
+                    <div className="min-w-0">
+                      <span className="font-medium text-foreground">{lead.company_name || '未命名企業'}</span>
+                      {lead.job_title && <span className="text-muted-foreground ml-1.5">{lead.job_title}</span>}
+                      {typeof lead.stalled_days === 'number' && (
+                        <span className="text-red-700 dark:text-red-300 ml-1.5">({lead.stalled_days}天)</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={updatingLeadId === lead.id}
+                        aria-label={`標記 ${lead.company_name || lead.id} 已聯絡`}
+                        onClick={() => void handleLeadTransition(lead.id, 'contacted')}
+                        className="px-2 py-0.5 rounded bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                      >
+                        已聯絡
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updatingLeadId === lead.id}
+                        aria-label={`封存 ${lead.company_name || lead.id}`}
+                        onClick={() => void handleLeadTransition(lead.id, 'archived')}
+                        className="px-2 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground disabled:opacity-50"
+                      >
+                        封存
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {showMarketing && blogSummary && (
-        <div className="rounded-lg border border-border bg-card px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs font-semibold text-foreground">內容管線 (Bob)</div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="px-2 py-0.5 rounded bg-muted text-foreground">待審 {blogSummary.review}</span>
-            <span
-              className={`px-2 py-0.5 rounded font-medium ${
-                blogSummary.changesRequested > 0
-                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
-                  : 'bg-muted text-muted-foreground'
-              }`}
-            >
-              待修改 {blogSummary.changesRequested}
-            </span>
-            <span className="px-2 py-0.5 rounded bg-muted text-muted-foreground">草稿 {blogSummary.draft}</span>
-            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">
-              已發布 {blogSummary.published}
-            </span>
-            {isManagerOrAdmin && blogSummary.review > 0 && (
-              <Link
-                to="/approvals"
-                className="underline text-primary hover:opacity-80 font-medium"
-                aria-label="前往審核收件匣"
+      {showMarketing && blogs && (
+        <div className="rounded-lg border border-border bg-card px-4 py-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-foreground">內容管線 (Bob)</div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2 py-0.5 rounded bg-muted text-foreground">待審 {reviewBlogs.length}</span>
+              <button
+                type="button"
+                aria-expanded={expandBlogs}
+                aria-label="展開待修改與進行中文章明細"
+                onClick={() => setExpandBlogs((v) => !v)}
+                className={`px-2 py-0.5 rounded font-medium cursor-pointer transition-opacity hover:opacity-80 ${
+                  changesBlogs.length > 0
+                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
+                    : 'bg-muted text-muted-foreground'
+                }`}
               >
-                前往審核
-              </Link>
-            )}
+                待修改 {changesBlogs.length}
+              </button>
+              <span className="px-2 py-0.5 rounded bg-muted text-muted-foreground">草稿 {draftBlogs.length}</span>
+              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">
+                已發布 {publishedCount}
+              </span>
+              {isManagerOrAdmin && reviewBlogs.length > 0 && (
+                <Link to="/approvals" className="underline text-primary hover:opacity-80 font-medium" aria-label="前往審核收件匣">
+                  前往審核
+                </Link>
+              )}
+            </div>
           </div>
+
+          {expandBlogs && (
+            <div className="pt-2 border-t border-border space-y-2" data-testid="actionable-blogs-drawer">
+              {actionableBlogs.length === 0 ? (
+                <p className="text-xs text-muted-foreground">目前無待修改或待審文章。</p>
+              ) : (
+                actionableBlogs.slice(0, 5).map((post) => (
+                  <div key={post.id} className="text-xs bg-muted/40 rounded px-2.5 py-1.5 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-foreground truncate">{post.title || 'Untitled'}</span>
+                      <span className="shrink-0 text-muted-foreground">
+                        {post.status} {typeof post.ai_score === 'number' ? `(${post.ai_score}分)` : ''}
+                      </span>
+                    </div>
+                    {post.review_notes && (
+                      <p className="text-amber-700 dark:text-amber-300">退修意見：{post.review_notes}</p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

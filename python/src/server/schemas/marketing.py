@@ -31,6 +31,9 @@ class LeadResponse(BaseModel):
     source: str | None = Field(default=None, description="Source of the lead")
     pitch_content: str | None = Field(default=None, description="Content of the pitch")
     lost_reason: str | None = Field(default=None, description="Reason for losing the lead")
+    is_stalled: bool = Field(default=False, description="Whether qualified lead exceeds live SSOT stalled threshold")
+    stalled_days: int | None = Field(default=None, description="Days elapsed since created_at for qualified leads")
+    stalled_threshold_days: int | None = Field(default=None, description="Live SSOT stalled threshold in days")
     lost_competitor: str | None = Field(default=None, description="Competitor who won the lost lead")
     tenant_id: UUID | None = Field(default=None, description="Tenant ID")
 

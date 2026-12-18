@@ -19,7 +19,10 @@ def _handler(responses: dict[str, list[tuple[bool, object]]]) -> tuple[LeadHandl
 async def test_list_leads_filters_sales_and_rejects_bad_payloads() -> None:
     handler, script = _handler({"leads": [(True, {"data": [{"id": "lead-1"}]})]})
     rows = await handler.list_leads(user_id="sales-1", role="sales")
-    assert rows == [{"id": "lead-1"}]
+    assert len(rows) == 1
+    assert rows[0]["id"] == "lead-1"
+    assert rows[0]["is_stalled"] is False
+    assert isinstance(rows[0]["stalled_threshold_days"], int)
     query = script.calls[0]
     assert isinstance(query, QueryChain)
     assert any(op == "or" for op, _payload in query.ops)

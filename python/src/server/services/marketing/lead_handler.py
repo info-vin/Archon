@@ -24,7 +24,39 @@ class LeadHandler(BaseRepository):
         query = q.order("created_at", desc=True)
 
         success, res = self.execute_query(query, "Failed to fetch leads")
-        return res.get("data", []) if success and isinstance(res, dict) else []
+        rows = res.get("data", []) if success and isinstance(res, dict) else []
+        if not rows:
+            return []
+
+        from datetime import UTC, datetime
+
+        from ...schemas.wbr_settings import WBRBenchmarkConfig
+        from ..settings_service import load_settings_model
+        from ..shared_constants import LeadStatusEnum
+
+        threshold_days = max(1, load_settings_model(WBRBenchmarkConfig, self.supabase_client).wbr_max_stalled_days)
+        now = datetime.now(UTC)
+        enriched: list[dict] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            item = dict(row)
+            item["stalled_threshold_days"] = threshold_days
+            item["is_stalled"] = False
+            item["stalled_days"] = None
+            if str(item.get("status") or "").lower() == LeadStatusEnum.QUALIFIED.value and item.get("created_at"):
+                try:
+                    raw_ts = str(item["created_at"]).replace("Z", "+00:00")
+                    dt = datetime.fromisoformat(raw_ts)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=UTC)
+                    days = max(0, (now - dt).days)
+                    item["stalled_days"] = days
+                    item["is_stalled"] = days >= threshold_days
+                except Exception:
+                    pass
+            enriched.append(item)
+        return enriched
 
     async def create_lead(self, lead_data: dict[str, Any] | Any, creator_id: str | None = None) -> tuple[bool, dict]:
         if "created_from_user_id" in lead_data:
