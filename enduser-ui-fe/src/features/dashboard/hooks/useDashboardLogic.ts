@@ -6,6 +6,26 @@ import { useAuth } from '../../../hooks/useAuth';
 const STATUS_WEIGHTS: Record<string, number> = { 'todo': 1, 'doing': 2, 'review': 3, 'done': 4 };
 const PRIORITY_WEIGHTS: Record<string, number> = { 'critical': 4, 'high': 3, 'medium': 2, 'low': 1 };
 
+export type RoleScopeFilter = 'all' | 'sales' | 'marketing';
+export type StatusQuickFilter = 'all' | 'active' | 'done';
+
+const resolveDefaultScope = (role?: string): RoleScopeFilter => {
+  const r = (role || '').toLowerCase();
+  if (r === 'sales') return 'sales';
+  if (r === 'marketing') return 'marketing';
+  return 'all';
+};
+
+const SALES_FEATURES = new Set(['sales_followup']);
+const MARKETING_FEATURES = new Set(['content_marketing', 'blog_drafting', 'marketing_data_deep_dive']);
+
+const matchesRoleScope = (task: Task, scope: RoleScopeFilter, userId?: string): boolean => {
+  if (scope === 'all') return true;
+  if (userId && task.assignee_id === userId) return true;
+  const feat = (task.feature || '').toLowerCase();
+  return scope === 'sales' ? SALES_FEATURES.has(feat) : MARKETING_FEATURES.has(feat);
+};
+
 export const useDashboardLogic = (selectedProjectId: string) => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -14,6 +34,12 @@ export const useDashboardLogic = (selectedProjectId: string) => {
   const [sortConfig, setSortConfig] = useState<{ key: SortableTaskKeys; direction: SortDirection } | null>(null);
   
   const { user } = useAuth();
+  const [roleScope, setRoleScope] = useState<RoleScopeFilter>(() => resolveDefaultScope(user?.role));
+  const [statusFilter, setStatusFilter] = useState<StatusQuickFilter>('all');
+
+  useEffect(() => {
+    setRoleScope(resolveDefaultScope(user?.role));
+  }, [user?.role]);
 
   const fetchData = useCallback(async () => {
     setIsLoading(true);
@@ -62,12 +88,31 @@ export const useDashboardLogic = (selectedProjectId: string) => {
   }, [projects]);
 
   const filteredTasks = useMemo(() => {
-    if (!selectedProjectId || selectedProjectId === 'all') return tasks || [];
-    return (tasks || []).filter(task => task.project_id === selectedProjectId);
-  }, [tasks, selectedProjectId]);
+    return (tasks || []).filter(task => {
+      if (selectedProjectId && selectedProjectId !== 'all' && task.project_id !== selectedProjectId) {
+        return false;
+      }
+      if (!matchesRoleScope(task, roleScope, user?.id)) {
+        return false;
+      }
+      const st = (task.status || '').toLowerCase();
+      if (statusFilter === 'active') return st !== 'done';
+      if (statusFilter === 'done') return st === 'done';
+      return true;
+    });
+  }, [tasks, selectedProjectId, roleScope, statusFilter, user?.id]);
 
   const sortedTasks = useMemo(() => {
-    let sortableTasks = [...filteredTasks];
+    const sortableTasks = [...filteredTasks];
+    if (sortConfig === null) {
+      // Place active (non-done) tasks ahead of completed history while preserving relative order
+      sortableTasks.sort((a, b) => {
+        const aDone = (a.status || '').toLowerCase() === 'done' ? 1 : 0;
+        const bDone = (b.status || '').toLowerCase() === 'done' ? 1 : 0;
+        return aDone - bDone;
+      });
+      return sortableTasks;
+    }
     if (sortConfig !== null) {
       // PERFORMANCE: Pre-calculate sorting weights for O(1) lookups during the O(N log N) sort operation.
       // Merged the entire pre-calculation and sort logic into a single hook to prevent rebuilding
@@ -142,6 +187,10 @@ export const useDashboardLogic = (selectedProjectId: string) => {
     filteredTasks,
     isLoading,
     sortConfig,
+    roleScope,
+    setRoleScope,
+    statusFilter,
+    setStatusFilter,
     fetchData,
     requestSort,
     updateTaskStatus

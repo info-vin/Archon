@@ -58,6 +58,8 @@ class TaskFeatureEnum(StrEnum):
     DAILY_EXECUTIVE_SUMMARY = "daily_executive_summary"
     MARKETING_DATA_DEEP_DIVE = "marketing_data_deep_dive"
     INFORMATION_REQUEST = "information_request"
+    SALES_FOLLOWUP = "sales_followup"
+    CONTENT_MARKETING = "content_marketing"
 
 
 class WorkflowStatusEnum(StrEnum):

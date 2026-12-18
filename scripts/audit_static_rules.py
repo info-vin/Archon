@@ -233,8 +233,13 @@ def resilience_and_lock_audit() -> None:
                 if "_acquire_job_lease" not in _ast_calls(node):
                     issues.append(f"{sched_path}:{node.name} missing _acquire_job_lease AST call")
 
+    for py_file in Path("python/src").rglob("*.py"):
+        src_text = py_file.read_text(encoding="utf-8", errors="ignore")
+        if '"blog_posts"' in src_text and '"publish_at"' in src_text:
+            issues.append(f"{py_file} writes deprecated 'publish_at' to blog_posts (SSOT column is 'publish_date')")
+
     if issues:
         for item in issues:
             print(f"❌ {item}")
         sys.exit(1)
-    print("✅ Resilience & Lock audit passed (0 probe API leaks, AST-verified lease guards).")
+    print("✅ Resilience, Lock & Blog SSOT audit passed (0 probe API leaks, AST-verified lease guards, 0 publish_at drift).")

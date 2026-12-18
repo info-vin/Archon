@@ -101,7 +101,7 @@ export async function callAPI<T>(
 
     // 3. Timeout Logic (Resiliency against hangs)
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 60000);
+    const timeoutId = setTimeout(() => controller.abort(new Error('Request timeout (60s)')), 60000);
 
     let response;
     try {

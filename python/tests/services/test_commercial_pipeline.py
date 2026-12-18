@@ -68,18 +68,31 @@ async def test_sentinel_patrol_limits_top3_and_auto_publishes_blog(mock_sb_clien
         ]
     )
 
-    # Mock Content Bottlenecks: Return 1 post with ai_score 85
+    # Mock Content Bottlenecks: Return 1 post meeting BlogQualityConfig + cover image requirements
+    valid_content = (
+        "企業導入 API 閘道與中介層時，不應直接汰換既有系統，否則維運代價過高。"
+        "根據實測數據與上線案例，透過事件驅動、冪等佇列與人工覆核稽核軌跡，批次回補時間縮短至 2 小時內。" * 8
+    )
     mock_sb.table.return_value.select.return_value.eq.return_value.lt.return_value.execute.return_value = MagicMock(
-        data=[{"id": "post_1", "title": "Great Case Study", "ai_score": 85, "updated_at": "2026-10-01"}]
+        data=[
+            {
+                "id": "post_1",
+                "title": "Great Case Study",
+                "content": valid_content,
+                "image_url": "https://picsum.photos/seed/archon-case/1024/640",
+                "ai_score": 88,
+                "updated_at": "2026-10-01",
+            }
+        ]
     )
 
     # Run Sentinel
     await sentinel_patrol.run_business_sentinel()
 
-    # Verify Auto-Publish was called for post_1
+    # Verify Auto-Publish was called for post_1 with SSOT publish_date
     update_calls = mock_sb.table.return_value.update.call_args_list
     updated_fields = [c.args[0] for c in update_calls]
-    assert any(f.get("status") == "published" for f in updated_fields)
+    assert any(f.get("status") == "published" and f.get("publish_date") and "publish_at" not in f for f in updated_fields)
 
 
 @pytest.mark.asyncio

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from google import genai
@@ -77,24 +78,35 @@ class ApprovalManager(BaseRepository):
     async def process_approval(self, item_type: str, item_id: str, action: str, notes: str | None) -> bool:
         if item_type == "blog":
             new_status = "published" if action == "approve" else "changes_requested"
+            update_payload: dict[str, Any] = {"status": new_status, "review_notes": notes}
+            if action == "approve":
+                update_payload["publish_date"] = datetime.now(UTC).isoformat()
             success, res = self.execute_query(
                 self.supabase_client.table("blog_posts")  # 合法
-                .update({"status": new_status, "review_notes": notes})
+                .update(update_payload)
                 .eq("id", item_id),
                 "Update blog status",
             )
-            if action != "approve" and notes and success and res.get("data"):
+            if action != "approve" and notes and success:
+                rows = res.get("data") if isinstance(res, dict) else None
+                post_data = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+                post_title = str(post_data.get("title") or "Untitled")
                 try:
-                    post_data = res["data"][0]
                     asyncio.create_task(
                         LibrarianService().archive_style_critique(
-                            post_title=post_data.get("title", "Untitled"),
-                            original_content=post_data.get("content", ""),
+                            post_title=post_title,
+                            original_content=str(post_data.get("content", "")),
                             review_notes=notes,
                         )
                     )
                 except Exception as e:
                     logger.error(f"ApprovalManager: Failed to archive style critique for blog {item_id}: {e}")
+                try:
+                    from .blog_research_audit import revise_rejected_blog_post
+
+                    asyncio.create_task(revise_rejected_blog_post(self.supabase_client, item_id, notes))
+                except Exception as rev_err:
+                    logger.error(f"ApprovalManager: Failed to schedule blog revision for {item_id}: {rev_err}")
             return True
         return False
 

@@ -7,9 +7,13 @@ import { DEFAULT_BLOG_COVER_IMAGE, handleBlogCoverError } from '../utils/blogFal
 
 // PERFORMANCE: Hoist Intl.DateTimeFormat instance outside the component to avoid expensive repeated instantiations (implicitly called by toLocaleDateString) inside the render loop.
 const dateFormatter = new Intl.DateTimeFormat(undefined);
-const safeFormatBlogDate = (dateVal: any) => {
-    const d = new Date(dateVal);
-    return isNaN(d.getTime()) ? 'Invalid Date' : dateFormatter.format(d);
+const safeFormatBlogDate = (dateVal: unknown, fallbackVal?: unknown): string => {
+    const raw = dateVal || fallbackVal;
+    if (!raw || (typeof raw !== 'string' && typeof raw !== 'number' && !(raw instanceof Date))) {
+        return '';
+    }
+    const d = new Date(raw);
+    return isNaN(d.getTime()) ? '' : dateFormatter.format(d);
 };
 
 const BlogPage: React.FC = () => {
@@ -69,7 +73,7 @@ const BlogPage: React.FC = () => {
                                             <p className="text-muted-foreground mb-4 flex-grow line-clamp-3 leading-relaxed">{post.excerpt}</p>
                                             <div className="flex items-center justify-between text-sm text-muted-foreground mt-auto pt-4 border-t border-border">
                                                 <span className="font-medium">{post.authorName}</span>
-                                                <time dateTime={post.publishDate}>{safeFormatBlogDate(post.publishDate)}</time>
+                                                <time dateTime={post.publishDate || (post as any).created_at || ''}>{safeFormatBlogDate(post.publishDate, (post as any).created_at)}</time>
                                             </div>
                                         </div>
                                     </Link>

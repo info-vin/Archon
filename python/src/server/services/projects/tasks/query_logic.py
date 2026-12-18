@@ -16,7 +16,7 @@ from src.server.schemas.agent_outputs import AgentOutputSchema
 if TYPE_CHECKING:
     from src.server.services.projects.task_service import TaskService
 
-from ...shared_constants import DEFAULT_ASSIGNEE, TaskStatusEnum
+from ...shared_constants import DEFAULT_ASSIGNEE, TaskStatusEnum, normalize_agent_identity
 
 logger = get_logger(__name__)
 
@@ -92,13 +92,15 @@ async def list_tasks_logic(
 
         tasks = []
         for task in response["data"]:
+            raw_assignee = task.get("assignee") or task.get("assignee_id") or DEFAULT_ASSIGNEE
+            _, resolved_assignee = normalize_agent_identity(str(raw_assignee))
             task_data = {
                 "id": task["id"],
                 "project_id": task["project_id"],
                 "title": task["title"],
                 "description": task["description"],
                 "status": task["status"],
-                "assignee": task.get("assignee", DEFAULT_ASSIGNEE),
+                "assignee": resolved_assignee or DEFAULT_ASSIGNEE,
                 "assignee_id": task.get("assignee_id"),
                 "task_order": task.get("task_order", 0),
                 "feature": task.get("feature"),

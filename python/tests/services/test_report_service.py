@@ -459,7 +459,7 @@ def test_get_leads_context_enrichment_with_qualified_pool_and_blogs():
                 qualified_pool_res
             )
         elif name == "blog_posts":
-            t.select.return_value.order.return_value.limit.return_value.execute.return_value = blogs_res
+            t.select.return_value.neq.return_value.order.return_value.limit.return_value.execute.return_value = blogs_res
         return t
 
     mock_supabase.table.side_effect = mock_table

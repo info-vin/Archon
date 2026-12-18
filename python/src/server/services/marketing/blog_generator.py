@@ -73,7 +73,7 @@ class BlogGenerator(BaseRepository):
             post_status = self._resolve_post_status(ai_score)
             new_post = {
                 "title": title_str, "content": content_str, "excerpt": str(result.get("excerpt", "")),
-                "status": post_status, "ai_score": ai_score, "image_url": "https://picsum.photos/seed/market/1024/1024",  # 合法
+                "status": post_status, "ai_score": ai_score, "image_url": self._build_cover_image_url(title_str),
             }
             if not preview_only:
                 self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert new post")  # 合法
@@ -256,6 +256,7 @@ class BlogGenerator(BaseRepository):
                 new_post = {
                     "title": final_title, "content": final_content, "excerpt": str(result.get("excerpt", "")),
                     "status": "review" if passes_gate else "draft", "ai_score": final_score,
+                    "image_url": self._build_cover_image_url(final_title),
                 }
                 ok, insert_res = self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert daily market report")  # 合法
                 if not ok:
@@ -307,6 +308,7 @@ class BlogGenerator(BaseRepository):
                     "title": title_str, "content": content_str,
                     "excerpt": str(result.get("excerpt", "")), "status": "draft",
                     "ai_score": self.calculate_ai_score(content_str, title=title_str, context_text=prompt), "lead_id": lead.get("id"),
+                    "image_url": self._build_cover_image_url(title_str),
                 })
             if new_posts:
                 self.execute_query(self.supabase_client.table("blog_posts").insert(new_posts), "Insert generated posts") # 合法
@@ -341,6 +343,12 @@ class BlogGenerator(BaseRepository):
     def _resolve_post_status(self, score: int, *, low_status: str = "draft") -> str:
         cfg = load_settings_model(BlogQualityConfig, self.supabase_client)
         return low_status if score < cfg.blog_min_send_score else "review"
+
+    @staticmethod
+    def _build_cover_image_url(seed_text: str) -> str:
+        import hashlib
+        digest = hashlib.sha256((seed_text or "archon-market").encode("utf-8")).hexdigest()[:12]
+        return f"https://picsum.photos/seed/archon-{digest}/1024/640"  # 合法
 
     def calculate_ai_score(self, content: str, *, title: str = "", context_text: str = "") -> int:
         score, _ = GuardrailService.score_b2b_article(title, content, context_text=context_text, config=load_settings_model(BlogQualityConfig, self.supabase_client))

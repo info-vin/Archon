@@ -234,11 +234,18 @@ async def handle_executive_decision_callback(
                 if action == ExecutiveDecisionAction.APPROVE_FOLLOWUP
                 else f"[總經理拍板] 執行月報核准項目 ({decision_id})"
             )
+            from src.server.services.shared_constants import TaskFeatureEnum
+
             ok, task_res = await task_service.create_task(
                 project_id=project_id,
                 title=title,
                 description=f"由總經理於 Telegram ({chat_id}) 一鍵拍板核准，需追蹤聯繫→會議→報價→成交進度。",
                 assignee_id=AgentUUIDs.MARKET_BOT if action == ExecutiveDecisionAction.APPROVE_FOLLOWUP else AgentUUIDs.SUPERVISOR,
+                feature=(
+                    TaskFeatureEnum.SALES_FOLLOWUP.value
+                    if action == ExecutiveDecisionAction.APPROVE_FOLLOWUP
+                    else TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY.value
+                ),
             )
             if ok and isinstance(task_res, dict):
                 created_task_id = str(task_res.get("task", {}).get("id") or "")

@@ -5,7 +5,6 @@ import { SystemHealthDashboard } from '../features/admin/components/SystemHealth
 import { AdminCostDashboard } from '../features/admin/components/AdminCostDashboard';
 import { PromptManagement } from '../features/admin/components/PromptManagement.tsx';
 import { AdminSystemConfig } from '../features/admin/components/AdminSystemConfig';
-import { AdminFallbackConfig } from '../features/admin/components/AdminFallbackConfig';
 import { AdminExtractionConfig } from '../features/admin/components/AdminExtractionConfig';
 import { AdminCrawlerConfig } from '../features/admin/components/AdminCrawlerConfig';
 import { AdminAuditLogs } from '../features/admin/components/AdminAuditLogs';
@@ -35,13 +34,13 @@ const AdminPage: React.FC = () => {
 
       <div className="border-b border-border mb-6">
         <nav className="-mb-px flex space-x-8 overflow-x-auto" aria-label="Tabs">
-          <TabButton title="System Prompts" isActive={activeTab === 'prompts'} onClick={() => setActiveTab('prompts')} />
+          {!isOnlyManager && <TabButton title="System Prompts" isActive={activeTab === 'prompts'} onClick={() => setActiveTab('prompts')} />}
           <TabButton title="System Health" isActive={activeTab === 'health'} onClick={() => setActiveTab('health')} />
           {canManageUsers && <TabButton title="User Management" isActive={activeTab === 'users'} onClick={() => setActiveTab('users')} />}
           <TabButton title="Cost & Usage" isActive={activeTab === 'costs'} onClick={() => setActiveTab('costs')} />
           <TabButton title="Cognitive Analytics" isActive={activeTab === 'analytics'} onClick={() => setActiveTab('analytics')} data-testid="tab-cognitive-analytics" />
-          <TabButton title="System Settings" isActive={activeTab === 'settings'} onClick={() => setActiveTab('settings')} />
-          <TabButton title="Data Extraction" isActive={activeTab === 'extraction'} onClick={() => setActiveTab('extraction')} />
+          {!isOnlyManager && <TabButton title="System Settings" isActive={activeTab === 'settings'} onClick={() => setActiveTab('settings')} />}
+          {!isOnlyManager && <TabButton title="Data Extraction" isActive={activeTab === 'extraction'} onClick={() => setActiveTab('extraction')} />}
           {!isOnlyManager && <TabButton title="Blog Management" isActive={activeTab === 'blog'} onClick={() => setActiveTab('blog')} />}
           {!isOnlyManager && <TabButton title="Document Versions" isActive={activeTab === 'versions'} onClick={() => setActiveTab('versions')} />}
         </nav>
@@ -49,26 +48,25 @@ const AdminPage: React.FC = () => {
 
       <div className="flex-1 overflow-auto">
         {activeTab === 'health' && <SystemHealthDashboard />}
-        {activeTab === 'users' && canManageUsers && <IdentityMatrix />}
+        {activeTab === 'users' && canManageUsers && <IdentityMatrix isReadOnly={isOnlyManager} />}
         {activeTab === 'costs' && (
           <div className="space-y-6">
              <AdminCostDashboard />
           </div>
         )}
         {activeTab === 'analytics' && <AdminCorrectionAnalytics />}
-        {activeTab === 'settings' && (
+        {activeTab === 'settings' && !isOnlyManager && (
           <div className="space-y-6">
-            <AdminFallbackConfig />
             <AdminSystemConfig />
           </div>
         )}
-        {activeTab === 'extraction' && (
+        {activeTab === 'extraction' && !isOnlyManager && (
           <div className="space-y-8">
             <AdminCrawlerConfig />
             <AdminExtractionConfig />
           </div>
         )}
-        {activeTab === 'prompts' && <PromptManagement isManagerMode={isOnlyManager} />}
+        {activeTab === 'prompts' && !isOnlyManager && <PromptManagement isManagerMode={isOnlyManager} />}
         {activeTab === 'blog' && !isOnlyManager && <AdminContentManager />}
         {activeTab === 'versions' && !isOnlyManager && <AdminAuditLogs />}
       </div>

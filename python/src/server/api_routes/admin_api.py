@@ -185,6 +185,45 @@ async def get_users(limit: int = 100, role: str | None = None, current_user: Use
         raise HTTPException(status_code=500, detail=f"Database error while fetching users: {str(e)}") from e
 
 
+class AdminUpdateUserRequest(BaseModel):
+    role: str | None = None
+    status: str | None = None
+    department: str | None = None
+    name: str | None = None
+    permission_overrides: dict[str, bool] | None = None
+
+
+class AdminUpdateUserResponse(BaseModel):
+    profile: UserProfileDTO
+
+
+@router.patch("/users/{user_id}", dependencies=[Depends(verify_admin_role)], response_model=AdminUpdateUserResponse)
+async def update_admin_user(
+    user_id: str, request: AdminUpdateUserRequest, current_user: UserProfileDTO = Depends(get_current_user)
+) -> AdminUpdateUserResponse:
+    """Update user role, status, and permission overrides (Admin only, aligned with FE PATCH /api/admin/users/{id})."""
+    from ..services.profile_service import ProfileService
+
+    updates = request.model_dump(exclude_none=True)
+    updated_dto: UserProfileDTO | None = None
+    if "role" in updates and updates["role"]:
+        role_res = await admin_service.update_user_role(
+            user_id=user_id, new_role=str(updates.pop("role")), current_admin_email=str(current_user.email)
+        )
+        updated_dto = UserProfileDTO.model_validate(role_res)
+    if updates:
+        ok, res = ProfileService().update_profile(user_id, updates)
+        if not ok or isinstance(res, str):
+            raise HTTPException(status_code=400, detail=str(res))
+        updated_dto = res
+    if updated_dto is None:
+        ok_get, got = ProfileService().get_profile(user_id)
+        if not ok_get or not isinstance(got, UserProfileDTO):
+            raise HTTPException(status_code=404, detail="User not found")
+        updated_dto = got
+    return AdminUpdateUserResponse(profile=updated_dto)
+
+
 @router.patch("/users/{user_id}/role", dependencies=[Depends(verify_admin_role)], response_model=UserProfileDTO)
 async def update_user_role(user_id: str, request: UpdateRoleRequest, current_user: UserProfileDTO = Depends(get_current_user)) -> UserProfileDTO:
     """

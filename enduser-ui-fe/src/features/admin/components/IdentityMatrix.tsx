@@ -6,7 +6,8 @@ import { IdentityMatrixRow } from './IdentityMatrixRow.tsx';
 import { IdentityEditUserModal } from './IdentityEditUserModal.tsx';
 import { IdentityNewUserModal } from './IdentityNewUserModal.tsx';
 
-export const IdentityMatrix: React.FC = () => {
+export const IdentityMatrix: React.FC<{ isReadOnly?: boolean }> = ({ isReadOnly = false }) => {
+    const isAdmin = !isReadOnly;
     const [employees, setEmployees] = useState<Employee[]>([]);
     const [rbacMatrix, setRBACMatrix] = useState<any[]>([]);
     const [allPermissions, setAllPermissions] = useState<string[]>([]);
@@ -126,10 +127,12 @@ export const IdentityMatrix: React.FC = () => {
                             <h2 className="text-xl font-bold">Personnel Registry</h2>
                             <p className="text-xs text-muted-foreground">Manage system access levels and sync metadata for all personnel.</p>
                         </div>
-                         <button onClick={() => setIsNewUserModalOpen(true)} className="flex items-center px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 font-bold transition-all shadow-sm">
-                            <PlusIcon className="w-5 h-5 mr-2" />
-                            NEW USER
-                        </button>
+                         {isAdmin && (
+                             <button onClick={() => setIsNewUserModalOpen(true)} className="flex items-center px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 font-bold transition-all shadow-sm">
+                                <PlusIcon className="w-5 h-5 mr-2" />
+                                NEW USER
+                            </button>
+                         )}
                     </div>
                     <div className="overflow-x-auto -mx-6">
                         <table className="min-w-full divide-y divide-border">
@@ -150,6 +153,7 @@ export const IdentityMatrix: React.FC = () => {
                                         onToggleSelect={() => handleToggleSelectUser(emp.id)}
                                         onEdit={() => handleEditUser(emp)}
                                         effectivePermissions={getPermissionsForRole(emp.role)}
+                                        isReadOnly={isReadOnly}
                                     />
                                 ))}
                             </tbody>
@@ -164,13 +168,15 @@ export const IdentityMatrix: React.FC = () => {
                             <h2 className="text-xl font-bold">Role Capabilities Matrix</h2>
                             <p className="text-xs text-muted-foreground">Define what each role is permitted to do across the entire system.</p>
                         </div>
-                        <button 
-                            onClick={saveMatrixChanges} 
-                            disabled={isSavingMatrix}
-                            className="flex items-center px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-bold transition-all shadow-lg shadow-indigo-100 disabled:opacity-50"
-                        >
-                            {isSavingMatrix ? 'SAVING...' : 'SAVE MATRIX'}
-                        </button>
+                        {isAdmin && (
+                            <button 
+                                onClick={saveMatrixChanges} 
+                                disabled={isSavingMatrix}
+                                className="flex items-center px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-bold transition-all shadow-lg shadow-indigo-100 disabled:opacity-50"
+                            >
+                                {isSavingMatrix ? 'SAVING...' : 'SAVE MATRIX'}
+                            </button>
+                        )}
                     </div>
 
                     <div className="overflow-x-auto -mx-6">
@@ -196,8 +202,9 @@ export const IdentityMatrix: React.FC = () => {
                                             return (
                                                 <td key={`${row.role}-${perm}`} className="px-4 py-3 text-center">
                                                     <button 
-                                                        onClick={() => toggleMatrixPermission(row.role, perm)}
-                                                        className={`w-6 h-6 rounded-md border flex items-center justify-center mx-auto transition-all ${hasPerm ? 'bg-green-500 border-green-600 text-white' : 'bg-background border-border text-transparent hover:border-primary/50'}`}
+                                                        onClick={() => isAdmin && toggleMatrixPermission(row.role, perm)}
+                                                        disabled={!isAdmin}
+                                                        className={`w-6 h-6 rounded-md border flex items-center justify-center mx-auto transition-all ${hasPerm ? 'bg-green-500 border-green-600 text-white' : 'bg-background border-border text-transparent hover:border-primary/50'} ${!isAdmin ? 'cursor-default opacity-80' : ''}`}
                                                         aria-label={`Toggle permission ${perm} for role ${row.role}`}
                                                         aria-pressed={hasPerm}
                                                     >

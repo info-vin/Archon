@@ -26,7 +26,7 @@ from src.server.schemas.projects import (
 )
 
 from ...auth.dependencies import get_current_user, requires_permission
-from ...auth.permissions import AGENT_TRIGGER_DEV
+from ...auth.permissions import AGENT_TRIGGER_DEV, TASK_READ_TEAM
 from ...services.profile_service import ProfileService
 from ...services.projects.task_service import TaskService
 from ...services.rbac_service import RBACService
@@ -156,10 +156,10 @@ async def list_tasks(
     exclude_large_fields: bool = False,
     current_user: UserProfileDTO = Depends(get_current_user),
 ) -> TaskListResponse:
-    u_role = current_user.role.lower()
     u_id = current_user.id
+    can_read_team = await RBACService().has_permission(current_user, TASK_READ_TEAM)
 
-    if u_role in [RoleEnum.SYSTEM_ADMIN, RoleEnum.ADMIN, RoleEnum.MANAGER]:
+    if can_read_team:
         a_filter = assignee_id
     else:
         a_filter = u_id
@@ -170,7 +170,7 @@ async def list_tasks(
         include_closed=include_closed,
         exclude_large_fields=exclude_large_fields,
         assignee_id=a_filter,
-        include_unassigned=include_unassigned if u_role in [RoleEnum.ADMIN, RoleEnum.MANAGER] else False,
+        include_unassigned=include_unassigned if can_read_team else False,
     )
 
     data = cast(dict[str, Any], handle_service_result(s, res))

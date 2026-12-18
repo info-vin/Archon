@@ -65,6 +65,12 @@ jobs:
       - name: Backend type health
         run: uv run python ../scripts/backend_type_health.py --check
 
+      - name: Architecture & Cross-Container Preflight Gates
+        working-directory: .
+        run: |
+          uv run --directory python python ../scripts/preflight_cross_container.py
+          uv run --directory python python ../scripts/phase_audit.py --offline
+
   frontend:
     name: Frontend (tsc, vitest)
     runs-on: ubuntu-latest

@@ -5,7 +5,7 @@ from html import escape
 from typing import Any
 
 from src.server.config.logfire_config import get_logger
-from src.server.schemas.blog_quality_settings import extract_lead_rag_query_and_website
+from src.server.schemas.blog_quality_settings import BlogQualityConfig, extract_lead_rag_query_and_website
 from src.server.services.guardrail_service import GuardrailService
 from src.server.services.librarian_service import LibrarianService
 
@@ -138,3 +138,101 @@ def build_daily_failure_telegram_html(attempts: list[tuple[str, int, list[str]]]
             f"<blockquote>{escape(reason_str[:160], quote=False)}</blockquote>"
         )
     return "\n".join(lines)
+
+
+async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_notes: str) -> bool:
+    """Rewrite a rejected blog_posts row using reviewer feedback, re-score via BlogQualityConfig, and re-submit."""
+    from ...repositories.base_repository import BaseRepository
+    from ..llm.gemini_client import get_gemini_api_keys
+    from ..prompt_service import prompt_service
+    from ..settings_service import load_settings_model
+    from .blog_generator import BlogGenerator
+
+    repo = BaseRepository(supabase_client)
+    ok, res = repo.execute_query(
+        supabase_client.table("blog_posts")
+        .select("id, title, content, excerpt, image_url, generation_metadata")
+        .eq("id", post_id)
+        .limit(1),  # 合法
+        "Fetch rejected blog post for revision",
+    )
+    rows = res.get("data") if ok and isinstance(res, dict) else None
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return False
+    orig = rows[0]
+    orig_title = str(orig.get("title") or "Untitled")
+    orig_content = str(orig.get("content") or "")
+    if not orig_content.strip():
+        return False
+
+    blog_cfg = load_settings_model(BlogQualityConfig, supabase_client)
+    raw_meta = orig.get("generation_metadata")
+    meta: dict[str, Any] = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+    rev_count = int(meta.get("revision_count") or 0)
+    if rev_count >= max(1, blog_cfg.blog_max_rewrite_attempts):
+        logger.info("BlogGenerator: Post %s reached max revision count (%s); holding without loop.", post_id, rev_count)
+        return False
+
+    gen = BlogGenerator(supabase_client)
+    effective_notes = review_notes.strip()
+    if not effective_notes or effective_notes == "Rejected via Telegram":
+        _, auto_reasons = GuardrailService.score_b2b_article(orig_title, orig_content, config=blog_cfg)
+        effective_notes = "；".join(auto_reasons) if auto_reasons else "消除樣板套話，補強具體工程架構邊界、實測數據與不適用條件"
+
+    sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
+    candidate_keys = await get_gemini_api_keys()
+    revision_context = (
+        f"Original Title: {orig_title}\n\nOriginal Draft:\n{orig_content}\n\n"
+        f"[Human Reviewer Rejection Feedback — MUST resolve every point without template boilerplate]:\n{effective_notes}"
+    )
+
+    from google.genai import types
+
+    search_tools = [types.Tool(google_search=types.GoogleSearch())] if blog_cfg.blog_enable_search_grounding else None
+
+    async def _gen_rev(p: str, s: str, lbl: str) -> tuple[str, dict[str, Any]]:
+        return await gen._generate_json_with_prompt(p, s, lbl, candidate_keys, tools=search_tools)
+
+    raw_text, draft_obj = await _gen_rev(
+        f"Revise this rejected B2B article according to the reviewer feedback:\n\n{revision_context}",
+        sys_prompt,
+        "BlogGenerator.revise_rejected_blog",
+    )
+    if not raw_text:
+        return False
+    result, final_title, final_content, final_score, final_reasons = await score_and_rewrite_draft(
+        draft_obj,
+        raw_text,
+        revision_context,
+        sys_prompt,
+        orig_title,
+        blog_cfg,
+        generate_json_fn=_gen_rev,
+        evaluate_judge_fn=gen._evaluate_eeat_judge,
+    )
+    passes = final_score >= blog_cfg.blog_min_send_score
+    updated_post: dict[str, Any] = {
+        "title": final_title,
+        "content": final_content,
+        "excerpt": str(result.get("excerpt") or orig.get("excerpt") or ""),
+        "status": "review" if passes else "draft",
+        "ai_score": final_score,
+        "image_url": str(orig.get("image_url") or "") or gen._build_cover_image_url(final_title),
+        "generation_metadata": {**meta, "revision_count": rev_count + 1, "last_revision_notes": effective_notes[:240]},
+    }
+    upd_ok, _ = repo.execute_query(
+        supabase_client.table("blog_posts").update(updated_post).eq("id", post_id),  # 合法
+        "Update revised blog post",
+    )
+    if not upd_ok:
+        return False
+    if passes:
+        await gen._notify_approval_card(post_id, updated_post, result)
+    else:
+        from ..system.telegram_service import telegram_service
+
+        await telegram_service.send_message(
+            build_daily_failure_telegram_html([(final_title, final_score, final_reasons)], blog_cfg.blog_min_send_score),
+            parse_mode="HTML",
+        )
+    return passes

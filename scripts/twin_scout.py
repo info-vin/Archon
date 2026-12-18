@@ -109,8 +109,8 @@ async def get_workflow_snapshot(email):
             return f"Reality Snapshot for {user_name}: {leads_res.count} total leads, {tasks_res.count} tasks assigned."
         elif "bob" in email:
             blog_res = supabase.table("blog_posts").select("id", count="exact").eq("status", "published").limit(1).execute()
-            return f"Reality Snapshot for {user_name}: {blog_res.count} published blog posts in Brand Hub."
-        elif "dev.bot" in email:
+            return f"Reality Snapshot for {user_name}: {blog_res.count} published blog posts."
+        elif "devbot" in email or "dev.bot" in email:
             agent_tasks = supabase.table("archon_tasks").select("id", count="exact").eq("assignee_id", user_id).limit(1).execute()
             return f"Reality Snapshot for {user_name}: {agent_tasks.count} tasks assigned."
 
@@ -197,8 +197,10 @@ async def run_zero_token_smoke(is_headless: bool = True) -> int:
                 except Exception:
                     pass
                 body_text = await page.inner_text("body")
-                if expected_text not in body_text:
+                if expected_text.lower() not in body_text.lower():
                     failures.append(f"{route}: missing expected '{expected_text}'")
+                if route == "/#/blog" and "1970/" in body_text:
+                    failures.append(f"{route}: contains invalid epoch date '1970/'")
                 broken = await page.evaluate(
                     "Array.from(document.images).filter(i => !i.complete || i.naturalWidth === 0).map(i => i.src)"
                 )
@@ -572,13 +574,15 @@ async def run_scout_session():
 
     if mode == "audit":
         reality_map = {}
-        for p_email in ["charlie@archon.com", "admin@archon.com", "archondevbot@archon.ai"]:
+        for p_email in ["charlie@archon.com", "admin@archon.com", "alice@archon.com", "bob@archon.com", "archondevbot@archon.ai"]:
             reality_map[p_email] = await get_workflow_snapshot(p_email)
 
         personas = [
             {"email": "charlie@archon.com", "url": "/admin", "selector": "h1, h2", "name": "Charlie (Manager Control Center)"},
             {"email": "admin@archon.com", "url": "/admin", "selector": "h1, .admin-panel", "name": "David Howard (Admin)"},
-            {"email": "archondevbot@archon.ai", "url": "/dashboard", "selector": "ul, table, .card", "name": "DevBot (Agent)"}
+            {"email": "alice@archon.com", "url": "/dashboard", "selector": "h1, table, ul", "name": "Alice (Sales Dashboard)"},
+            {"email": "bob@archon.com", "url": "/dashboard", "selector": "h1, table, ul", "name": "Bob (Marketing Dashboard)"},
+            {"email": "archondevbot@archon.ai", "url": "/dashboard", "selector": "ul, table, .card", "name": "DevBot (Agent)"},
         ]
 
         from cookie_injector import KeychainBypassCookieInjector

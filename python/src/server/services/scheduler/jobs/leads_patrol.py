@@ -164,11 +164,14 @@ async def run_market_report() -> bool:
             logger.warning("Clockwork: No projects found to attach marketing task.")
             return False
 
+        from src.server.services.shared_constants import TaskFeatureEnum
+
         success, tr = await task_service.create_task(
             project_id=project_id,
             title=task_title,
             description=task_desc,
             assignee_id=AgentUUIDs.MARKET_BOT,
+            feature=TaskFeatureEnum.CONTENT_MARKETING.value,
         )
         if success:
             task_id = tr["task"]["id"]

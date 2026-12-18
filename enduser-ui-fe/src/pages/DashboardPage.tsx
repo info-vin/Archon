@@ -32,6 +32,10 @@ const DashboardPage: React.FC = () => {
     filteredTasks,
     isLoading,
     sortConfig,
+    roleScope,
+    setRoleScope,
+    statusFilter,
+    setStatusFilter,
     fetchData,
     requestSort,
     updateTaskStatus
@@ -154,7 +158,51 @@ const DashboardPage: React.FC = () => {
       {/* Main Content Area */}
       <div className="flex-1 w-full pb-32">
         <ClockInWidget />
-        <div className="mt-4">
+        <div className="mt-4 mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1 bg-card border border-border rounded-lg p-1" role="group" aria-label="Role scope filter">
+            {([
+              { id: 'all', label: '全部團隊' },
+              { id: 'sales', label: '業務開發 (Alice)' },
+              { id: 'marketing', label: '內容行銷 (Bob)' },
+            ] as const).map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={roleScope === opt.id}
+                onClick={() => setRoleScope(opt.id)}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  roleScope === opt.id
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground hover:bg-secondary'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1 bg-card border border-border rounded-lg p-1" role="group" aria-label="Task status filter">
+            {([
+              { id: 'all', label: '全部狀態' },
+              { id: 'active', label: '待處理' },
+              { id: 'done', label: '已完成' },
+            ] as const).map(st => (
+              <button
+                key={st.id}
+                type="button"
+                aria-pressed={statusFilter === st.id}
+                onClick={() => setStatusFilter(st.id)}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  statusFilter === st.id
+                    ? 'bg-secondary text-foreground font-bold'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="mt-2">
           {!isLoading && sortedTasks.length === 0 ? (
             <EmptyState 
               title="No tasks found" 

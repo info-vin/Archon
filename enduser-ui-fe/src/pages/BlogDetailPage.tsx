@@ -111,7 +111,14 @@ const BlogDetailPage: React.FC = () => {
                 <div className="flex items-center text-muted-foreground mb-8 text-sm">
                     <span className="font-semibold text-foreground mr-2">{post.authorName}</span>
                     <span>&middot;</span>
-                    <span className="ml-2">{isNaN(new Date(post.publishDate).getTime()) ? "Invalid Date" : dateFormatter.format(new Date(post.publishDate))}</span>
+                    <span className="ml-2">
+                        {(() => {
+                            const raw = post.publishDate || (post as any).created_at;
+                            if (!raw) return '';
+                            const d = new Date(raw);
+                            return isNaN(d.getTime()) ? '' : dateFormatter.format(d);
+                        })()}
+                    </span>
                 </div>
 
                 <div className="markdown-content">

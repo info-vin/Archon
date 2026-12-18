@@ -111,6 +111,27 @@ def _fetch_paginated_tokens(
     return rows
 
 
+def _fetch_blog_pipeline_context(repo: BaseRepository, blog_cfg: BlogQualityConfig) -> str:
+    b_query = repo.supabase_client.table("blog_posts").select("title, status, ai_score").neq("status", "archived").order("created_at", desc=True).limit(20)  # 合法
+    b_ok, b_res = repo.execute_query(b_query, "Failed to get blog posts context")
+    raw_b = b_res.get("data") if b_ok and isinstance(b_res, dict) else None
+    blogs: list[BlogRecordDTO] = cast(list[BlogRecordDTO], raw_b) if isinstance(raw_b, list) else []
+    if not blogs:
+        return ""
+    blog_counts: dict[str, int] = {}
+    for b in blogs:
+        b_status = str(b.get("status", "unknown"))
+        blog_counts[b_status] = blog_counts.get(b_status, 0) + 1
+    b_breakdown = ", ".join(f"{k}: {v}" for k, v in blog_counts.items())
+    header = f"\n\nMarketing Content Pipeline (對標 E-E-A-T >= {blog_cfg.blog_min_send_score} 分門檻): Sampled {len(blogs)} ({b_breakdown})\n"
+    recent = "\n".join(
+        f"- {b.get('title', 'Untitled')} -> status: {b.get('status', 'N/A')} [AI Score: {b.get('ai_score', 'N/A')}]"
+        + (" (已退回修改，不可排程發布)" if str(b.get("status", "")) == "changes_requested" else "")
+        for b in blogs[:4]
+    )
+    return header + "Recent Blog Posts:\n" + recent
+
+
 def fetch_leads_context(repo: BaseRepository, cutoff_date: str) -> str:
     sb = repo.supabase_client
     wbr_cfg = load_settings_model(WBRBenchmarkConfig, sb)
@@ -166,21 +187,7 @@ def fetch_leads_context(repo: BaseRepository, cutoff_date: str) -> str:
             stalled_str = ", ".join(f"{ql.get('company_name', 'N/A')} (滯留 {d} 天)" for ql, d in stalled[: wbr_cfg.wbr_stalled_top_limit])
             leads_summary += f"\nStalled Zombie Leads (>={wbr_cfg.wbr_max_stalled_days} 天未推進): [🔴 紅燈] {len(stalled)} 家 -> {stalled_str}"
 
-    b_query = sb.table("blog_posts").select("title, status, ai_score").order("created_at", desc=True).limit(20)  # 合法
-    b_ok, b_res = repo.execute_query(b_query, "Failed to get blog posts context")
-    raw_b = b_res.get("data") if b_ok and isinstance(b_res, dict) else None
-    blogs: list[BlogRecordDTO] = cast(list[BlogRecordDTO], raw_b) if isinstance(raw_b, list) else []
-    if blogs:
-        blog_counts: dict[str, int] = {}
-        for b in blogs:
-            b_status = str(b.get("status", "unknown"))
-            blog_counts[b_status] = blog_counts.get(b_status, 0) + 1
-        b_breakdown = ", ".join(f"{k}: {v}" for k, v in blog_counts.items())
-        leads_summary += f"\n\nMarketing Content Pipeline (對標 E-E-A-T >= {blog_cfg.blog_min_send_score} 分門檻): Sampled {len(blogs)} ({b_breakdown})\n"
-        leads_summary += "Recent Blog Posts:\n" + "\n".join(
-            f"- {b.get('title', 'Untitled')} -> status: {b.get('status', 'N/A')} [AI Score: {b.get('ai_score', 'N/A')}]" for b in blogs[:4]
-        )
-    return leads_summary
+    return leads_summary + _fetch_blog_pipeline_context(repo, blog_cfg)
 
 
 def fetch_token_context(repo: BaseRepository, cutoff_date: str) -> str:

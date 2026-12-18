@@ -90,6 +90,7 @@ export interface Task {
   assignee_id?: string | null;
   task_order: number;
   priority: TaskPriority;
+  feature?: string | null;
   due_date: string; // ISO string
   created_at: string; // ISO string
   updated_at: string; // ISO string

@@ -1,29 +1,29 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
-import { PlusIcon, TrashIcon } from '../../../components/Icons';
+import { TrashIcon } from '../../../components/Icons';
 import { useBlogPosts } from '../hooks/useAdminDashboard';
 
-// PERFORMANCE: Hoist Intl.DateTimeFormat instance outside the component to avoid expensive repeated instantiations (implicitly called by toLocaleDateString) inside the render loop.
 const dateFormatter = new Intl.DateTimeFormat(undefined);
-const safeFormatContentDate = (dateVal: any) => {
-    const d = new Date(dateVal);
-    return isNaN(d.getTime()) ? 'Invalid Date' : dateFormatter.format(d);
+const safeFormatContentDate = (dateVal: unknown, fallbackVal?: unknown): string => {
+    const raw = dateVal || fallbackVal;
+    if (!raw || (typeof raw !== 'string' && typeof raw !== 'number' && !(raw instanceof Date))) {
+        return '—';
+    }
+    const d = new Date(raw);
+    return isNaN(d.getTime()) ? '—' : dateFormatter.format(d);
 };
 
 export const AdminContentManager: React.FC = () => {
     const { posts, deletePost, loading } = useBlogPosts();
-    const navigate = useNavigate();
 
     if (loading) return <div className="p-12 text-center">Loading posts...</div>;
 
     return (
         <div className="bg-card p-6 rounded-2xl border border-border shadow-sm font-sans">
             <div className="flex justify-between items-center mb-6">
-                <h2 className="text-xl font-bold text-gray-800 dark:text-white">Content Assets</h2>
-                <button onClick={() => navigate('/admin/editor/new')} className="flex items-center px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-bold transition-all shadow-sm">
-                    <PlusIcon className="w-5 h-5 mr-2" />
-                    NEW POST
-                </button>
+                <div>
+                    <h2 className="text-xl font-bold text-gray-800 dark:text-white">Content Assets</h2>
+                    <p className="text-xs text-muted-foreground mt-1">Articles are drafted by Bob / MarketBot and gated via Telegram &amp; Unified Approvals.</p>
+                </div>
             </div>
              <div className="overflow-x-auto -mx-6">
                 <table className="min-w-full divide-y divide-border">
@@ -42,7 +42,7 @@ export const AdminContentManager: React.FC = () => {
                                 <td className="px-6 py-4 font-bold">{post.title}</td>
                                 <td className="px-6 py-4">{post.authorName || 'Admin'}</td>
                                 <td className="px-6 py-4 capitalize">{post.status}</td>
-                                <td className="px-6 py-4">{safeFormatContentDate(post.publishDate)}</td>
+                                <td className="px-6 py-4">{safeFormatContentDate(post.publishDate, (post as any).created_at)}</td>
                                 <td className="px-6 py-4 text-right">
                                     <button
                                         onClick={() => deletePost(post.id)}

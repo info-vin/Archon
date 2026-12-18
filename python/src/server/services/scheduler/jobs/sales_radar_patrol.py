@@ -201,8 +201,14 @@ async def run_alice_sales_radar() -> bool:
                     f"## 客製化破冰信草稿\n\n{outreach_section}\n\n"
                     f"**行動要求**：請業務團隊於 48 小時內依據上述草稿啟動聯繫並回填進展。"
                 )
+                from src.server.services.shared_constants import TaskFeatureEnum
+
                 f_success, f_res = await task_service.create_task(
-                    project_id=project_id, title=followup_title, description=followup_desc, assignee_id=AgentUUIDs.MARKET_BOT,
+                    project_id=project_id,
+                    title=followup_title,
+                    description=followup_desc,
+                    assignee_id=AgentUUIDs.MARKET_BOT,
+                    feature=TaskFeatureEnum.SALES_FOLLOWUP.value,
                 )
                 if not f_success:
                     logger.warning(f"Clockwork: Failed to create sales follow-up task: {f_res.get('error')}")

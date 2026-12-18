@@ -5,9 +5,12 @@ import { ActivityIcon, RefreshCwIcon, AlertTriangleIcon, BarChart2Icon } from 'l
 
 // PERFORMANCE: Hoist Intl.DateTimeFormat instance outside the component to avoid expensive repeated instantiations (implicitly called by toLocaleDateString) inside the render loop.
 const dateFormatter = new Intl.DateTimeFormat(undefined);
-const safeFormatCorrectionDate = (dateVal: any) => {
+const safeFormatCorrectionDate = (dateVal: unknown): string => {
+  if (!dateVal || (typeof dateVal !== 'string' && typeof dateVal !== 'number' && !(dateVal instanceof Date))) {
+    return '—';
+  }
   const d = new Date(dateVal);
-  return isNaN(d.getTime()) ? 'Invalid Date' : dateFormatter.format(d);
+  return isNaN(d.getTime()) ? '—' : dateFormatter.format(d);
 };
 
 export const AdminCorrectionAnalytics: React.FC = () => {

@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from ..auth.dependencies import verify_admin_role
+from ..auth.dependencies import verify_admin_role, verify_manager_role
 from ..services.auth_service import AuthService
 from ..utils import get_supabase_client
 
@@ -93,7 +93,7 @@ class PermissionsResponse(BaseModel):
 
 
 @router.get("/auth/permissions", response_model=PermissionsResponse)
-async def list_permissions(_: bool = Depends(verify_admin_role)) -> PermissionsResponse:
+async def list_permissions(_: bool = Depends(verify_manager_role)) -> PermissionsResponse:
     from ..auth.permissions import ALL_PERMISSIONS
 
     return PermissionsResponse(permissions=ALL_PERMISSIONS)

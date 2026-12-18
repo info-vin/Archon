@@ -9,7 +9,6 @@ export const AdminSystemConfig: React.FC = () => {
 
     const groupedSettings = useMemo(() => {
         return settings
-            .filter((curr: any) => curr.key !== 'HF_TOKEN' && curr.key !== 'forced_fallback_tier')
             .reduce((acc: Record<string, any[]>, curr: any) => {
                 const cat = curr.category || 'general';
                 // Pre-calculate formatted strings to avoid O(N) regex evaluation on every render cycle

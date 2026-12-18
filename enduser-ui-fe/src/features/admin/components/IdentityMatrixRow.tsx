@@ -8,6 +8,7 @@ interface IdentityMatrixRowProps {
     onToggleSelect: () => void;
     onEdit: () => void;
     effectivePermissions: string[];
+    isReadOnly?: boolean;
 }
 
 export const IdentityMatrixRow: React.FC<IdentityMatrixRowProps> = React.memo(({
@@ -15,7 +16,8 @@ export const IdentityMatrixRow: React.FC<IdentityMatrixRowProps> = React.memo(({
     isSelected,
     onToggleSelect,
     onEdit,
-    effectivePermissions
+    effectivePermissions,
+    isReadOnly = false
 }) => {
     const statusClasses = {
         active: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
@@ -52,13 +54,18 @@ export const IdentityMatrixRow: React.FC<IdentityMatrixRowProps> = React.memo(({
                     </span>
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                    <button 
-                        onClick={(e) => { e.stopPropagation(); onEdit(); }} 
-                        className="text-primary hover:text-primary/90 font-bold transition-colors disabled:opacity-30" 
-                        disabled={emp.role === EmployeeRole.SYSTEM_ADMIN}
-                    >
-                        Edit
-                    </button>
+                    {isReadOnly ? (
+                        <span className="text-xs text-muted-foreground">Read-only</span>
+                    ) : (
+                        <button 
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); onEdit(); }} 
+                            className="text-primary hover:text-primary/90 font-bold transition-colors disabled:opacity-30" 
+                            disabled={emp.role === EmployeeRole.SYSTEM_ADMIN}
+                        >
+                            Edit
+                        </button>
+                    )}
                 </td>
             </tr>
             {isSelected && (

@@ -68,25 +68,25 @@ export const useBlogPosts = () => {
     return { posts, loading, deletePost, fetchPosts };
 };
 
-// Hook for System Settings
+// Hook for System Settings (single-request fetch + client-side category filter)
 export const useSystemSettings = (categories: string[]) => {
     const [settings, setSettings] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [isSaving, setIsSaving] = useState<string | null>(null);
+    const categoryKey = categories.join(',');
 
     const fetchSettings = useCallback(async () => {
         setLoading(true);
         try {
-            const promises = categories.map(category => api.getSystemSettings(category));
-            const results = await Promise.all(promises);
-            const allSettings = results.flat();
-            setSettings(allSettings);
+            const allowed = new Set(categories);
+            const allSettings = await api.getSystemSettings();
+            setSettings(allowed.size > 0 ? allSettings.filter((s: any) => allowed.has(s.category)) : allSettings);
         } catch (err: any) {
             alert("Failed to load settings: " + err.message);
         } finally {
             setLoading(false);
         }
-    }, [categories.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [categoryKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         fetchSettings();

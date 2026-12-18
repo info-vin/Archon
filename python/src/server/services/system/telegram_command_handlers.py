@@ -46,8 +46,15 @@ def parse_task_command(text: str) -> tuple[str, str, str]:
     return AgentUUIDs.SUPERVISOR, AgentNames.SUPERVISOR, ""
 
 
-async def create_inbound_task(instruction: str, assignee_id: str, assignee_name: str) -> str:
+async def create_inbound_task(
+    instruction: str, assignee_id: str, assignee_name: str, feature: str | None = None
+) -> str:
     """Persist an inbound Telegram task in archon_tasks and return its ID."""
+    from src.server.services.shared_constants import TaskFeatureEnum
+
+    resolved_feature = feature or (
+        TaskFeatureEnum.SALES_FOLLOWUP.value if assignee_id == AgentUUIDs.MARKET_BOT else TaskFeatureEnum.GENERAL.value
+    )
 
     def _insert() -> str:
         sb = get_supabase_client()
@@ -58,6 +65,7 @@ async def create_inbound_task(instruction: str, assignee_id: str, assignee_name:
             "description": instruction,
             "assignee": assignee_name,
             "assignee_id": assignee_id,
+            "feature": resolved_feature,
             "status": "todo",
         }
         success, res = repo.execute_query(sb.table("archon_tasks").insert(payload), "Create Telegram inbound task")

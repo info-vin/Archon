@@ -180,24 +180,38 @@ async def run_business_sentinel() -> bool:
                     "Insert log payloads",
                 )
 
-        # 2. Content Bottlenecks: Auto-Publish after 24h if ai_score >= 80, eliminating false bottleneck alerts
+        # 2. Content Bottlenecks: Auto-Publish after 24h only when passing live BlogQualityConfig gate + cover image
+        from src.server.schemas.blog_quality_settings import BlogQualityConfig
+        from src.server.services.guardrail_service import GuardrailService
+        from src.server.services.settings_service import load_settings_model
+
+        blog_cfg = load_settings_model(BlogQualityConfig, supabase)
         twenty_four_hours_ago = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
         suc_post, post_res = repo.execute_query(
             supabase.table("blog_posts")  # 合法
-            .select("id, title, updated_at, ai_score")
+            .select("id, title, content, image_url, updated_at, ai_score")
             .eq("status", "review")
             .lt("updated_at", twenty_four_hours_ago),
             "Fetch bottleneck posts",
         )
         posts = post_res.get("data", []) if suc_post else []
         for post in posts:
-            score = post.get("ai_score") or 0
-            if score >= 80:
-                # Auto-publish high-scoring content to unblock delivery
+            post_title = str(post.get("title") or "")
+            post_content = str(post.get("content") or "")
+            has_cover = bool(str(post.get("image_url") or "").strip())
+            if post_content:
+                score, gate_reasons = GuardrailService.score_b2b_article(post_title, post_content, config=blog_cfg)
+            else:
+                score = int(post.get("ai_score") or 0)
+                gate_reasons = ["缺少文章正文內容"]
+            if not has_cover:
+                gate_reasons = [*gate_reasons, "缺少封面圖 image_url"]
+            if score >= blog_cfg.blog_min_send_score and has_cover:
+                # Auto-publish high-scoring content to unblock delivery using SSOT publish_date
                 now_iso = datetime.now(UTC).isoformat()
                 repo.execute_query(
                     supabase.table("blog_posts")
-                    .update({"status": "published", "publish_at": now_iso})
+                    .update({"status": "published", "publish_date": now_iso, "ai_score": score})
                     .eq("id", post["id"]),  # 合法
                     f"Auto-publish post {post['id']}",
                 )
@@ -206,15 +220,15 @@ async def run_business_sentinel() -> bool:
                         {
                             "source": "sentinel",
                             "level": "INFO",
-                            "message": f"Content Auto-Published: '{post['title']}' (AI Score: {score})",
+                            "message": f"Content Auto-Published: '{post_title}' (AI Score: {score})",
                             "details": {"post_id": post["id"], "ai_score": score},
                         }
                     ),
                     "Log auto-publish",
                 )
-                logger.info(f"🛡️ Sentinel: Auto-published '{post['title']}' (Score: {score})")
+                logger.info(f"🛡️ Sentinel: Auto-published '{post_title}' (Score: {score})")
             else:
-                # Keep alert for genuine review issues
+                # Keep alert for genuine review issues (below SSOT threshold or missing cover)
                 suc_ext_p, existing_p = repo.execute_query(
                     supabase.table("archon_logs")  # 合法
                     .select("id")
@@ -230,12 +244,14 @@ async def run_business_sentinel() -> bool:
                             {
                                 "source": "sentinel",
                                 "level": "ALERT",
-                                "message": f"Content Bottleneck: '{post['title']}' stuck in review (Score: {score})",
+                                "message": f"Content Bottleneck: '{post_title}' blocked from auto-publish (Score: {score}/{blog_cfg.blog_min_send_score})",
                                 "details": {
                                     "type": "content_bottleneck",
                                     "category": "business",
                                     "post_id": post["id"],
-                                    "title": post["title"],
+                                    "title": post_title,
+                                    "ai_score": score,
+                                    "reasons": gate_reasons,
                                 },
                             }
                         ),

@@ -104,12 +104,15 @@ class AgentService:
 
     async def run_agent_task(self, task_id: str, agent_id: str, immediate: bool = False) -> None:
         from ..services.projects.task_service import task_service
+        from .shared_constants import normalize_agent_identity
 
         logger = get_logger(__name__)
+        _, display_assignee = normalize_agent_identity(agent_id)
+        assignee_label = display_assignee or agent_id
 
         if not immediate:
             logger.info(f"📥 Enqueuing task '{task_id}' for AI agent '{agent_id}'.")
-            success, result = await task_service.update_task(task_id, {"status": "dispatched", "assignee": agent_id})
+            success, result = await task_service.update_task(task_id, {"status": "dispatched", "assignee": assignee_label})
             if not success:
                 logger.error(f"Failed to enqueue task: {result.get('error')}")
             return
@@ -117,7 +120,7 @@ class AgentService:
         logger.info(f"🚀 AI agent '{agent_id}' starting physical work on task '{task_id}'.")
 
         # When immediate=True, we move to 'doing' (or it might be 'processing' from worker)
-        success, result = await task_service.update_task(task_id, {"status": "doing", "assignee": agent_id})
+        success, result = await task_service.update_task(task_id, {"status": "doing", "assignee": assignee_label})
         if not success:
             logger.error(f"Failed to update task status to doing: {result.get('error')}")
             return
