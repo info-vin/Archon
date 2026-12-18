@@ -70,6 +70,6 @@ All state transitions across Web, Telegram, and Clockwork patrols **must** route
 
 ## 6. L5 Closed-Loop Intelligence & Feedback Memory
 
-1. **Actionable Daily Briefs**: When `ReportService` dispatches `Daily`, `dispatch_daily_action_bar()` attaches inline Telegram buttons (`ed_rl:daily` to re-push stalled lead cards; `ed_rb:daily` to trigger automated rewrite of `changes_requested` blog posts).
-2. **Editorial Feedback Memory**: Recent non-generic `blog_posts.review_notes` are extracted by `fetch_recent_blog_feedback_rules()` and injected into `BlogGenerator` research context (`[L5 EDITORIAL FEEDBACK — MUST AVOID]`).
-3. **Lead Disqualification Memory**: Recent `leads.auto_archived_reason` / `lost_reason` records are surfaced by `LeadLifecycleService.fetch_recent_negative_rules()` into executive & screening context.
+1. **Actionable Daily Briefs**: When `ReportService` dispatches `Daily`, `dispatch_daily_action_bar()` attaches inline Telegram buttons (`ed_rl:daily` to re-push stalled lead cards; `ed_rb:daily` to trigger automated rewrite of `changes_requested` blog posts), and executive decisions are tracked via `MANAGEMENT_STEERING_FOCUS`.
+2. **Editorial Feedback Memory (Librarian EXP-02/03)**: Rejections trigger `LibrarianService.archive_style_critique()` (`style-lesson-*` in `archon_sources`), retrieved before drafting via `LibrarianService.get_style_constraints(category="marketing")`; human edits are tracked via `AI_CORRECTION` logs in `/admin`.
+3. **Lead Disqualification Memory**: Lost/archived leads trigger `LibrarianService.archive_failure_case()` (`fail-*` in `archon_sources`) and `JobBoardService._fetch_excluded_companies()` prevents re-recommending negatively archived companies.

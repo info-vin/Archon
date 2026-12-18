@@ -6,11 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.server.schemas.settings import NotificationConfig
-from src.server.services.marketing.blog_lifecycle_service import (
-    fetch_recent_blog_feedback_rules,
-    generate_branded_cover_url,
-)
-from src.server.services.marketing.lead_lifecycle_service import LeadLifecycleService
+from src.server.services.marketing.blog_lifecycle_service import generate_branded_cover_url
 from src.server.services.system.telegram_executive_card import (
     ExecutiveDecisionAction,
     dispatch_daily_action_bar,
@@ -33,28 +29,6 @@ def _make_query_sb(table_rows: dict[str, list[dict]]) -> MagicMock:
 
     sb.table.side_effect = _table
     return sb
-
-
-def test_l5_blog_and_lead_feedback_rules_extract_clean_avoidance_lists() -> None:
-    sb = _make_query_sb(
-        {
-            "blog_posts": [
-                {"review_notes": "Rejected via Telegram"},
-                {"review_notes": "樣板套話過多，缺乏實證數據"},
-                {"review_notes": "樣板套話過多，缺乏實證數據"},
-                {"review_notes": "標題過長且未點出 ROI"},
-            ],
-            "leads": [
-                {"company_name": "補教機構 A", "auto_archived_reason": "education_x_class"},
-                {"company_name": "微型行號 B", "lost_reason": "budget_mismatch"},
-            ],
-        }
-    )
-    blog_rules = fetch_recent_blog_feedback_rules(sb, limit=5)
-    assert blog_rules == ["樣板套話過多，缺乏實證數據", "標題過長且未點出 ROI"]
-
-    lead_rules = LeadLifecycleService(sb).fetch_recent_negative_rules(limit=5)
-    assert lead_rules == ["補教機構 A: education_x_class", "微型行號 B: budget_mismatch"]
 
 
 @pytest.mark.asyncio

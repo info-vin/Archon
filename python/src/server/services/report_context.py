@@ -187,15 +187,6 @@ def fetch_leads_context(repo: BaseRepository, cutoff_date: str) -> str:
             stalled_str = ", ".join(f"{ql.get('company_name', 'N/A')} (滯留 {d} 天)" for ql, d in stalled[: wbr_cfg.wbr_stalled_top_limit])
             leads_summary += f"\nStalled Zombie Leads (>={wbr_cfg.wbr_max_stalled_days} 天未推進): [🔴 紅燈] {len(stalled)} 家 -> {stalled_str}"
 
-    try:
-        from src.server.services.marketing.lead_lifecycle_service import LeadLifecycleService
-
-        neg_rules = LeadLifecycleService(sb).fetch_recent_negative_rules(limit=5)
-        if neg_rules:
-            leads_summary += "\n\nRecent L5 Lead Disqualification Memory:\n" + "\n".join(f"- {r}" for r in neg_rules)
-    except Exception:
-        pass
-
     return leads_summary + _fetch_blog_pipeline_context(repo, blog_cfg)
 
 

@@ -27,15 +27,6 @@ async def fetch_expert_style_context(query: str) -> str:
             context_text += f"\n[BRAND VOICE CONSTRAINTS]:\n{constraints}\n"
     except Exception as e:
         logger.warning(f"BlogGenerator: Failed to retrieve constraints: {e}")
-    try:
-        from ..client_manager import get_supabase_client
-        from .blog_lifecycle_service import fetch_recent_blog_feedback_rules
-
-        l5_rules = fetch_recent_blog_feedback_rules(get_supabase_client(), limit=5)
-        if l5_rules:
-            context_text += "\n[L5 EDITORIAL FEEDBACK — MUST AVOID]:\n" + "\n".join(f"- {r}" for r in l5_rules) + "\n"
-    except Exception:
-        pass
     return context_text
 
 

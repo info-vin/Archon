@@ -218,34 +218,6 @@ async def sync_blog_approval_to_telegram(post_id: str, action: str, notes: str |
         return False
 
 
-def fetch_recent_blog_feedback_rules(supabase_client: Any, *, limit: int = 5) -> list[str]:
-    """L5 Feedback Memory: extract recent editorial rejection notes from blog_posts.review_notes."""
-    try:
-        svc = BlogLifecycleService(supabase_client)
-        ok, res = svc.execute_query(
-            supabase_client.table("blog_posts")  # 合法
-            .select("review_notes")
-            .in_("status", [BlogStatusEnum.CHANGES_REQUESTED.value, BlogStatusEnum.ARCHIVED.value])
-            .order("updated_at", desc=True)
-            .limit(max(1, limit * 2)),
-            "Fetch recent editorial feedback rules",
-        )
-        rows = res.get("data", []) if ok and isinstance(res, dict) else []
-        seen: set[str] = set()
-        rules: list[str] = []
-        for row in rows:
-            note = str((row or {}).get("review_notes") or "").strip()
-            if not note or note == "Rejected via Telegram" or note in seen:
-                continue
-            seen.add(note)
-            rules.append(note[:160])
-            if len(rules) >= limit:
-                break
-        return rules
-    except Exception:
-        return []
-
-
 async def generate_branded_cover_url(
     supabase_client: Any,
     title: str,
