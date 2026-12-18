@@ -146,9 +146,9 @@ class ReportService(BaseRepository):
 
         from src.server.schemas.settings import NetworkConfig
         from src.server.services.report_enrichment_service import report_enrichment_service
+        from src.server.services.system.telegram_executive_card import dispatch_daily_action_bar
         from src.server.services.system.telegram_formatting import markdown_report_to_telegram_html
         from src.server.services.system.telegram_service import telegram_service
-
         frontend_url = NetworkConfig().frontend_url.rstrip("/")
         date_str = f"📅 區間: {start_date.strftime('%Y-%m-%d')} ~ {end_date.strftime('%Y-%m-%d')}\n\n" if start_date and end_date else ""
         header = escape(f"🚨 [Archon 系統通知] 星環 {title_prefix} 已產出", quote=False)
@@ -163,6 +163,7 @@ class ReportService(BaseRepository):
         )
         if title_prefix == "Daily":
             await report_enrichment_service.dispatch_dual_voice_briefings(content)
+            await dispatch_daily_action_bar(self.supabase_client)
         elif "Fallback" in title_prefix:
             await report_enrichment_service.trigger_emergency_voice_alert(content)
         return is_sent

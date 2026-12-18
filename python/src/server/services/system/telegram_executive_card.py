@@ -37,6 +37,8 @@ class ExecutiveDecisionAction(StrEnum):
     APPROVE_FOLLOWUP = "ed_f"
     APPROVE_BUDGET = "ed_b"
     APPROVE_GENERIC = "ed_a"
+    REPUSH_STALLED_LEADS = "ed_rl"
+    REVISE_STUCK_BLOGS = "ed_rb"
 
 
 _DECISION_PREFIXES = frozenset(action.value for action in ExecutiveDecisionAction)
@@ -226,7 +228,36 @@ async def handle_executive_decision_callback(
     sb = supabase_client or await asyncio.to_thread(get_supabase_client)
     created_task_id: str | None = None
 
-    if action in (ExecutiveDecisionAction.APPROVE_FOLLOWUP, ExecutiveDecisionAction.APPROVE_GENERIC):
+    if action == ExecutiveDecisionAction.REPUSH_STALLED_LEADS:
+        from src.server.services.marketing.lead_lifecycle_service import LeadLifecycleService
+        from src.server.services.system.telegram_bot_gateway import telegram_bot_gateway
+
+        _, stale_leads = await asyncio.to_thread(LeadLifecycleService(sb).fetch_stale_leads, limit=3)
+        pushed = 0
+        for lead in stale_leads:
+            if await telegram_bot_gateway.send_lead_action_card(lead):
+                pushed += 1
+        toast = f"📌 已重推 {pushed} 家滯留潛客" if pushed else "目前無滯留潛客"
+        msg = f"📌 已重新推送 {pushed} 家滯留潛客行動卡供 Alice 推進。" if pushed else "目前沒有待推進的滯留潛客。"
+    elif action == ExecutiveDecisionAction.REVISE_STUCK_BLOGS:
+        from src.server.repositories.base_repository import BaseRepository
+        from src.server.services.marketing.blog_research_audit import revise_rejected_blog_post
+        from src.server.services.shared_constants import BlogStatusEnum
+
+        ok_b, b_res = await asyncio.to_thread(
+            BaseRepository(sb).execute_query,
+            sb.table("blog_posts").select("id, review_notes").eq("status", BlogStatusEnum.CHANGES_REQUESTED.value).limit(2),  # 合法
+            "Fetch stuck blog posts for revision",
+        )
+        rows = b_res.get("data", []) if ok_b and isinstance(b_res, dict) else []
+        triggered = 0
+        for row in rows:
+            if isinstance(row, dict) and row.get("id"):
+                asyncio.create_task(revise_rejected_blog_post(sb, str(row["id"]), str(row.get("review_notes") or "Daily 觸發重寫")))
+                triggered += 1
+        toast = f"🔄 已啟動 {triggered} 篇重寫" if triggered else "目前無待修文章"
+        msg = f"🔄 已背景啟動 {triggered} 篇待修改文章的自動重寫閉環。" if triggered else "目前沒有狀態為待修改的文章。"
+    elif action in (ExecutiveDecisionAction.APPROVE_FOLLOWUP, ExecutiveDecisionAction.APPROVE_GENERIC):
         project_id = await asyncio.to_thread(get_default_project_id, sb, "Executive decision task")
         if project_id:
             title = (
@@ -278,3 +309,44 @@ async def handle_executive_decision_callback(
         "decision_id": decision_id,
         "task_id": created_task_id,
     }
+
+
+async def dispatch_daily_action_bar(sb: Any) -> bool:
+    """Send a compact actionable button bar after Daily when stalled leads or stuck blogs exist."""
+    try:
+        from src.server.repositories.base_repository import BaseRepository
+        from src.server.services.marketing.lead_lifecycle_service import LeadLifecycleService
+        from src.server.services.shared_constants import BlogStatusEnum
+        from src.server.services.system.telegram_bot_gateway import telegram_bot_gateway
+
+        _, stale_leads = await asyncio.to_thread(LeadLifecycleService(sb).fetch_stale_leads, limit=3)
+        ok_b, b_res = await asyncio.to_thread(
+            BaseRepository(sb).execute_query,
+            sb.table("blog_posts").select("id").eq("status", BlogStatusEnum.CHANGES_REQUESTED.value).limit(3),  # 合法
+            "Count stuck blog posts for Daily actions",
+        )
+        stuck_blogs = b_res.get("data", []) if ok_b and isinstance(b_res, dict) else []
+        buttons: list[dict[str, str]] = []
+        if stale_leads:
+            buttons.append({"text": f"📌 重推滯留潛客 ({len(stale_leads)})", "callback_data": f"{ExecutiveDecisionAction.REPUSH_STALLED_LEADS.value}:daily"})
+        if stuck_blogs:
+            buttons.append({"text": f"🔄 重寫待修文章 ({len(stuck_blogs)})", "callback_data": f"{ExecutiveDecisionAction.REVISE_STUCK_BLOGS.value}:daily"})
+        if not buttons:
+            return False
+        cfg = await telegram_bot_gateway.get_config()
+        if not cfg.telegram_chat_id:
+            return False
+        res = await telegram_bot_gateway._post_telegram_api(
+            "sendMessage",
+            {
+                "chat_id": str(cfg.telegram_chat_id),
+                "text": "⚡ <b>Daily 閉環快捷行動</b>（一鍵驅動狀態機）",
+                "parse_mode": "HTML",
+                "reply_markup": {"inline_keyboard": [buttons]},
+            },
+            cfg,
+        )
+        return bool(res.get("ok"))
+    except Exception as exc:
+        logger.debug(f"ExecutiveCard: Daily action bar skipped: {exc}")
+        return False

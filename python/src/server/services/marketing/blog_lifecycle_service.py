@@ -216,3 +216,81 @@ async def sync_blog_approval_to_telegram(post_id: str, action: str, notes: str |
         return True
     except Exception:
         return False
+
+
+def fetch_recent_blog_feedback_rules(supabase_client: Any, *, limit: int = 5) -> list[str]:
+    """L5 Feedback Memory: extract recent editorial rejection notes from blog_posts.review_notes."""
+    try:
+        svc = BlogLifecycleService(supabase_client)
+        ok, res = svc.execute_query(
+            supabase_client.table("blog_posts")  # 合法
+            .select("review_notes")
+            .in_("status", [BlogStatusEnum.CHANGES_REQUESTED.value, BlogStatusEnum.ARCHIVED.value])
+            .order("updated_at", desc=True)
+            .limit(max(1, limit * 2)),
+            "Fetch recent editorial feedback rules",
+        )
+        rows = res.get("data", []) if ok and isinstance(res, dict) else []
+        seen: set[str] = set()
+        rules: list[str] = []
+        for row in rows:
+            note = str((row or {}).get("review_notes") or "").strip()
+            if not note or note == "Rejected via Telegram" or note in seen:
+                continue
+            seen.add(note)
+            rules.append(note[:160])
+            if len(rules) >= limit:
+                break
+        return rules
+    except Exception:
+        return []
+
+
+async def generate_branded_cover_url(
+    supabase_client: Any,
+    title: str,
+    excerpt: str,
+    *,
+    fallback_url: str,
+) -> str:
+    """Render a branded Editorial cover PNG via briefing_renderer and upload to Supabase Storage."""
+    if not supabase_client:
+        return fallback_url
+    try:
+        import asyncio
+        import hashlib
+
+        from ...schemas.settings import NotificationConfig
+        from ..system.briefing_renderer import BriefingDeckPayload, BriefingTheme, render_briefing_assets
+
+        digest = hashlib.sha256(f"{title}:{excerpt}".encode()).hexdigest()[:12]
+        object_path = f"blog_covers/cover_{digest}.png"
+        payload: BriefingDeckPayload = {
+            "masthead_left": "ARCHON ADVISORY",
+            "masthead_right": "INDUSTRY BRIEF",
+            "kicker": "台灣企業 AI 落地與流程自動化",
+            "headline": title[:64],
+            "subtitle": excerpt[:120] or "台灣企業 AI 落地與流程自動化實戰觀察",
+            "columns": [{"index_label": "01", "title": "核心洞察", "body": excerpt[:180] or title}],
+            "footer_left": "Archon Advisory",
+            "footer_right": "B2B Research",
+        }
+        png_bytes, _ = await render_briefing_assets(payload, BriefingTheme.EDITORIAL)
+        if not png_bytes:
+            return fallback_url
+        bucket = NotificationConfig().youtube_storage_bucket
+        await asyncio.to_thread(
+            lambda: supabase_client.storage.from_(bucket).upload(
+                object_path, png_bytes, {"content-type": "image/png", "upsert": "true"}
+            )
+        )
+        public_url = await asyncio.to_thread(lambda: supabase_client.storage.from_(bucket).get_public_url(object_path))
+        if isinstance(public_url, str) and public_url.startswith("http"):
+            return public_url
+        if isinstance(public_url, dict):
+            url_val = str(public_url.get("publicUrl") or public_url.get("public_url") or "")
+            if url_val.startswith("http"):
+                return url_val
+        return fallback_url
+    except Exception:
+        return fallback_url

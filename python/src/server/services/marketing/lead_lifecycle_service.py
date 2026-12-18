@@ -132,3 +132,26 @@ class LeadLifecycleService(BaseRepository):
         )
         rows = res.get("data", []) if ok and isinstance(res, dict) else []
         return threshold_days, [r for r in rows if isinstance(r, dict)]
+
+    def fetch_recent_negative_rules(self, *, limit: int = 8) -> list[str]:
+        """L5 Feedback Memory: summarize recent archived/lost lead reasons for screening avoidance."""
+        ok, res = self.execute_query(
+            self.supabase_client.table("leads")  # 合法
+            .select("company_name, job_title, auto_archived_reason, lost_reason")
+            .eq("status", LeadStatusEnum.ARCHIVED.value)
+            .order("updated_at", desc=True)
+            .limit(max(1, limit * 2)),
+            "Fetch recent negative lead feedback",
+        )
+        rows = res.get("data", []) if ok and isinstance(res, dict) else []
+        rules: list[str] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            reason = str(row.get("lost_reason") or row.get("auto_archived_reason") or "").strip()
+            company = str(row.get("company_name") or "").strip()
+            if reason and company:
+                rules.append(f"{company}: {reason[:100]}")
+            if len(rules) >= limit:
+                break
+        return rules

@@ -253,10 +253,13 @@ class BlogGenerator(BaseRepository):
                     generate_json_fn=_gen_grounded, evaluate_judge_fn=self._evaluate_eeat_judge,
                 )
                 passes_gate = final_score >= blog_config.blog_min_send_score
+                from .blog_lifecycle_service import generate_branded_cover_url
+                cover_url = await generate_branded_cover_url(
+                    self.supabase_client, final_title, str(result.get("excerpt", "")), fallback_url=self._build_cover_image_url(final_title)
+                )
                 new_post = {
                     "title": final_title, "content": final_content, "excerpt": str(result.get("excerpt", "")),
-                    "status": "review" if passes_gate else "draft", "ai_score": final_score,
-                    "image_url": self._build_cover_image_url(final_title),
+                    "status": "review" if passes_gate else "draft", "ai_score": final_score, "image_url": cover_url,
                 }
                 ok, insert_res = self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert daily market report")  # 合法
                 if not ok:
