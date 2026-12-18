@@ -55,9 +55,9 @@ class TelegramService:
 
         await asyncio.to_thread(_insert_log)
 
+    last_sent_message_id: int | str | None = None
     @staticmethod
     def _message_id_from_response(response: httpx.Response) -> int | str | None:
-        """Returns Telegram result.message_id, or None when the body cannot be read."""
         return extract_message_id_from_response(response)
 
     async def _log_delivery_success(self, response: httpx.Response, record_delivery: bool) -> None:
@@ -289,18 +289,19 @@ class TelegramService:
                                 media_bytes=media_bytes, filename=filename, caption=short_cap,
                                 parse_mode=parse_mode, reply_markup=reply_markup, extra_fields=extra_fields,
                             )
-                            await post_with_parse_fallback(client, proxy_url, parse_mode=parse_mode, json_body=p_body)
+                            resp, _, _ = await post_with_parse_fallback(client, proxy_url, parse_mode=parse_mode, json_body=p_body)
+                            self.last_sent_message_id = self._message_id_from_response(resp)
                             return True
                         except (httpx.RequestError, httpx.HTTPStatusError) as proxy_err:
                             logger.warning(f"TelegramService: Proxy {endpoint} failed ({proxy_err}), falling back to Direct...")
-
                     form = build_media_direct_form(
                         chat_id=chat_id, caption=short_cap, parse_mode=parse_mode, reply_markup=reply_markup,
                         extra_fields=extra_fields,
                     )
-                    await post_with_parse_fallback(
+                    resp, _, _ = await post_with_parse_fallback(
                         client, direct_url, parse_mode=parse_mode, form_data=form, files={field_name: (filename, media_bytes, mime_type)},
                     )
+                    self.last_sent_message_id = self._message_id_from_response(resp)
                     return True
             except Exception as e:
                 logger.warning(f"TelegramService: Failed {endpoint} (Attempt {attempt + 1}/{config.telegram_retries}): {repr(e)}")

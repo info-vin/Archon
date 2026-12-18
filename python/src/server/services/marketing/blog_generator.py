@@ -68,13 +68,11 @@ class BlogGenerator(BaseRepository):
             if not is_safe:
                 return False, {"error_code": 422, "message": f"AI Output Blocked: {audit}"}
 
-            title_str, content_str = str(result.get("title", "Untitled")), str(result.get("content", ""))
+            title_str, content_str, excerpt_str = str(result.get("title", "Untitled")), str(result.get("content", "")), str(result.get("excerpt", ""))
             ai_score = self.calculate_ai_score(content_str, title=title_str, context_text=context_text)
             post_status = self._resolve_post_status(ai_score)
-            new_post = {
-                "title": title_str, "content": content_str, "excerpt": str(result.get("excerpt", "")),
-                "status": post_status, "ai_score": ai_score, "image_url": self._build_cover_image_url(title_str),
-            }
+            cover_url = await self._resolve_cover_url(title_str, excerpt_str)
+            new_post = {"title": title_str, "content": content_str, "excerpt": excerpt_str, "status": post_status, "ai_score": ai_score, "image_url": cover_url}
             if not preview_only:
                 self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert new post")  # 合法
             return True, {"title": title_str, "content": content_str, "excerpt": new_post["excerpt"], "status": post_status}
@@ -253,10 +251,7 @@ class BlogGenerator(BaseRepository):
                     generate_json_fn=_gen_grounded, evaluate_judge_fn=self._evaluate_eeat_judge,
                 )
                 passes_gate = final_score >= blog_config.blog_min_send_score
-                from .blog_lifecycle_service import generate_branded_cover_url
-                cover_url = await generate_branded_cover_url(
-                    self.supabase_client, final_title, str(result.get("excerpt", "")), fallback_url=self._build_cover_image_url(final_title)
-                )
+                cover_url = await self._resolve_cover_url(final_title, str(result.get("excerpt", "")))
                 new_post = {
                     "title": final_title, "content": final_content, "excerpt": str(result.get("excerpt", "")),
                     "status": "review" if passes_gate else "draft", "ai_score": final_score, "image_url": cover_url,
@@ -306,12 +301,11 @@ class BlogGenerator(BaseRepository):
                 raw_text, result = await self._generate_json_with_prompt(prompt, sys_prompt, "BlogGenerator.draft_from_leads", candidate_keys)
                 if not raw_text:
                     continue
-                title_str, content_str = str(result.get("title", f"Draft for {lead.get('company_name')}")), str(result.get("content", ""))
+                title_str, content_str, excerpt_str = str(result.get("title", f"Draft for {lead.get('company_name')}")), str(result.get("content", "")), str(result.get("excerpt", ""))
+                cover_url = await self._resolve_cover_url(title_str, excerpt_str)
                 new_posts.append({
-                    "title": title_str, "content": content_str,
-                    "excerpt": str(result.get("excerpt", "")), "status": "draft",
-                    "ai_score": self.calculate_ai_score(content_str, title=title_str, context_text=prompt), "lead_id": lead.get("id"),
-                    "image_url": self._build_cover_image_url(title_str),
+                    "title": title_str, "content": content_str, "excerpt": excerpt_str, "status": "draft",
+                    "ai_score": self.calculate_ai_score(content_str, title=title_str, context_text=prompt), "lead_id": lead.get("id"), "image_url": cover_url,
                 })
             if new_posts:
                 self.execute_query(self.supabase_client.table("blog_posts").insert(new_posts), "Insert generated posts") # 合法
@@ -348,6 +342,10 @@ class BlogGenerator(BaseRepository):
         from .blog_lifecycle_service import BlogLifecycleService
 
         return BlogLifecycleService(self.supabase_client).resolve_status_for_score(score, low_status=low_status)
+
+    async def _resolve_cover_url(self, title: str, excerpt: str = "") -> str:
+        from .blog_lifecycle_service import generate_branded_cover_url
+        return await generate_branded_cover_url(self.supabase_client, title, excerpt, fallback_url=self._build_cover_image_url(title))
 
     @staticmethod
     def _build_cover_image_url(seed_text: str) -> str:

@@ -167,13 +167,19 @@ async def send_editorial_approval_photo(
             config=config,
         )
         png_bytes, _ = await render_briefing_assets(deck, BriefingTheme.BMC, config=config)
-        return await send_photo_with_overflow_text(
+        sent = await send_photo_with_overflow_text(
             telegram_service,
             png_bytes,
             caption=str(payload.get("text") or ""),
             filename=f"bob_bmc_{post_id[:8]}.png",
             reply_markup=payload.get("reply_markup"),
         )
+        msg_id = getattr(telegram_service, "last_sent_message_id", None)
+        if sent and msg_id is not None and config.telegram_chat_id:
+            from src.server.services.marketing.blog_lifecycle_service import record_telegram_card_safe
+
+            await record_telegram_card_safe(post_id, config.telegram_chat_id, msg_id)
+        return sent
     except Exception as e:
         logger.debug(f"TelegramBlogHandlers: Internal BMC PNG preview fallback to text: {e}")
         return False

@@ -214,13 +214,15 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
     from ..shared_constants import BlogStatusEnum
     from .blog_lifecycle_service import BlogLifecycleService
 
+    excerpt_str = str(result.get("excerpt") or orig.get("excerpt") or "")
+    cover_url = str(orig.get("image_url") or "") or await gen._resolve_cover_url(final_title, excerpt_str)
     updated_post: dict[str, Any] = {
         "title": final_title,
         "content": final_content,
-        "excerpt": str(result.get("excerpt") or orig.get("excerpt") or ""),
+        "excerpt": excerpt_str,
         "status": BlogStatusEnum.REVIEW.value if passes else BlogStatusEnum.DRAFT.value,
         "ai_score": final_score,
-        "image_url": str(orig.get("image_url") or "") or gen._build_cover_image_url(final_title),
+        "image_url": cover_url,
         "generation_metadata": {**meta, "revision_count": rev_count + 1, "last_revision_notes": effective_notes[:240]},
     }
     upd_ok, _ = BlogLifecycleService(supabase_client).apply_revision_result(post_id, payload=updated_post)

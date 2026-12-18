@@ -122,8 +122,6 @@ export const handlers = [
   http.get('*/api/marketing/manager/alerts', () => HttpResponse.json([])),
   http.post('*/api/visit-logs/', () => HttpResponse.json({ summary: 'Mock AI Summary', voice_transcript: 'Mock transcript' })),
   http.get('*/api/visit-logs/attendance/status', () => HttpResponse.json({ status: 'clocked_out', logs: [] })),
-  http.post('*/api/visit-logs/attendance/clock-in', () => HttpResponse.json({ success: true })),
-  http.post('*/api/visit-logs/attendance/clock-out', () => HttpResponse.json({ success: true })),
   http.get('*/api/system/prompts', () => HttpResponse.json([])),
   
   http.get('*/api/system/health/ai', () => HttpResponse.json({
@@ -139,8 +137,6 @@ export const handlers = [
     recent_transactions: []
   })),
   
-  // 5. Fallbacks
-  http.get('*/api/system/fallback/status', () => HttpResponse.json({ active_tier: 1, internet_connected: true })),
   http.get('*/api/ethics/events', () => HttpResponse.json([])),
   http.get('*/api/changes', () => HttpResponse.json([])),
   http.get('*/api/stats/ai-usage', () => HttpResponse.json({ total_budget: 1000, total_used: 150 })),

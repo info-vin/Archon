@@ -134,3 +134,10 @@ def test_lead_lifecycle_contacted_dormant_and_stale_query() -> None:
         days, stale = svc.fetch_stale_leads(limit=3)
     assert days == 10
     assert len(stale) == 1
+
+    # Verify plain update_lead_fields({"status": "contacted"}) auto-populates last_contacted_at & next_followup_date
+    svc.update_lead_fields("lead-web", {"status": LeadStatusEnum.CONTACTED.value})
+    web_payload = captured[-1]["payload"]
+    assert web_payload["status"] == LeadStatusEnum.CONTACTED.value
+    assert web_payload["last_contacted_at"]
+    assert web_payload["next_followup_date"]

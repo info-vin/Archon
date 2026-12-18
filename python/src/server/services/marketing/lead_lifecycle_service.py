@@ -40,6 +40,15 @@ class LeadLifecycleService(BaseRepository):
         payload = dict(fields)
         if "status" in payload and payload["status"] is not None:
             payload["status"] = self.normalize_status(str(payload["status"]))
+            if payload["status"] == LeadStatusEnum.CONTACTED.value:
+                now = datetime.now(UTC)
+                if not payload.get("last_contacted_at"):
+                    payload["last_contacted_at"] = now.isoformat()
+                if not payload.get("next_followup_date"):
+                    from ...schemas.settings import CrawlerJobConfig
+
+                    followup_days = max(1, load_settings_model(CrawlerJobConfig, self.supabase_client).lead_followup_days)
+                    payload["next_followup_date"] = (now + timedelta(days=followup_days)).isoformat()
         return payload
 
     def update_lead_fields(
