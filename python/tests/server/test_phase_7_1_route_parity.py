@@ -75,13 +75,14 @@ def test_agent_approval_review_accepts_json_body_and_auto_resumes_checkpoint() -
 
     from fastapi.testclient import TestClient
 
-    from src.server.auth.dependencies import get_current_user
+    from src.server.auth.dependencies import get_current_user, verify_manager_role
     from src.server.models.auth_models import UserProfileDTO
 
     fake_user = UserProfileDTO(id="u-mgr", email="charlie@archon.com", role="manager", full_name="Charlie")
     fake_dto = SimpleNamespace(approval_id="apr-42", status="APPROVED", conversation_id="conv-42")
 
     app.dependency_overrides[get_current_user] = lambda: fake_user
+    app.dependency_overrides[verify_manager_role] = lambda: True
     try:
         with (
             patch("src.agents.approval_manager.AgentApprovalManager.review_approval", new=AsyncMock(return_value=fake_dto)) as mock_rev,
@@ -95,5 +96,16 @@ def test_agent_approval_review_accepts_json_body_and_auto_resumes_checkpoint() -
             assert "workflow resumed" in body["message"]
             mock_rev.assert_awaited_once_with(approval_id="apr-42", approved=True, reviewer_id="u-mgr", reason="LGTM")
             mock_resume.assert_awaited_once_with(conversation_id="conv-42")
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(verify_manager_role, None)
+
+    # Verify non-manager (Alice / sales) is blocked with 403 Forbidden
+    alice_user = UserProfileDTO(id="u-sales", email="alice@archon.com", role="sales", full_name="Alice")
+    app.dependency_overrides[get_current_user] = lambda: alice_user
+    try:
+        client = TestClient(app)
+        resp_forbidden = client.post("/api/agents/approvals/apr-42/review", json={"approved": True})
+        assert resp_forbidden.status_code == 403
     finally:
         app.dependency_overrides.pop(get_current_user, None)

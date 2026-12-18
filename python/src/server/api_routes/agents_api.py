@@ -12,7 +12,7 @@ from src.server.models.agent_models import (
 )
 from src.server.models.auth_models import UserProfileDTO
 
-from ..auth.dependencies import get_current_user
+from ..auth.dependencies import get_current_user, verify_manager_role
 from ..config.logfire_config import get_logger
 from ..services.agent_service import AgentService, agent_service
 
@@ -51,7 +51,7 @@ async def get_assignable_agents(
 
 # Phase 5.9.13: Agent DB State Checkpointing & HITL Endpoints
 
-@router.get("/approvals/pending", response_model=list[ApprovalRequestResponse])
+@router.get("/approvals/pending", dependencies=[Depends(verify_manager_role)], response_model=list[ApprovalRequestResponse])
 async def get_pending_approvals(
     current_user: UserProfileDTO = Depends(get_current_user),
 ) -> list[ApprovalRequestResponse]:
@@ -86,7 +86,7 @@ class ReviewApprovalRequest(BaseModel):
     reason: str | None = None
 
 
-@router.post("/approvals/{approval_id}/review", response_model=ReviewApprovalResponse)
+@router.post("/approvals/{approval_id}/review", dependencies=[Depends(verify_manager_role)], response_model=ReviewApprovalResponse)
 async def review_approval(
     approval_id: str,
     payload: ReviewApprovalRequest,
@@ -129,7 +129,7 @@ async def review_approval(
         raise HTTPException(status_code=500, detail="Failed to process approval review") from e
 
 
-@router.post("/tasks/{conversation_id}/resume", response_model=ResumeExecutionResult)
+@router.post("/tasks/{conversation_id}/resume", dependencies=[Depends(verify_manager_role)], response_model=ResumeExecutionResult)
 async def resume_agent_task(
     conversation_id: str,
     current_user: UserProfileDTO = Depends(get_current_user),
