@@ -111,38 +111,30 @@ async def run_business_sentinel() -> bool:
     logger.info("🛡️ Clockwork: Starting Business Sentinel...")
     try:
         from src.server.repositories.base_repository import BaseRepository
-        from src.server.services.scheduler.utils import load_scheduler_config
 
         supabase = get_supabase_client()
         repo = BaseRepository(supabase)
-        threshold_days = max(1, load_scheduler_config(supabase).stale_lead_threshold_days)
+        from src.server.services.marketing.blog_lifecycle_service import BlogLifecycleService
+        from src.server.services.marketing.lead_lifecycle_service import LeadLifecycleService
+        from src.server.services.shared_constants import BlogStatusEnum
 
-        cutoff_date = (datetime.now(UTC) - timedelta(days=threshold_days)).isoformat()
-        logger.info(f"🛡️ Sentinel: Scanning for leads updated before {cutoff_date} (threshold={threshold_days}d)")
+        lead_lifecycle = LeadLifecycleService(supabase)
+        blog_lifecycle = BlogLifecycleService(supabase)
+        threshold_days, stale_leads = lead_lifecycle.fetch_stale_leads(limit=3)
+        logger.info(f"🛡️ Sentinel: Scanning stale leads (threshold={threshold_days}d, matched={len(stale_leads)})")
 
         seven_days_ago = (datetime.now(UTC) - timedelta(days=7)).isoformat()
 
         # 1. Stale Leads with Proactive Intervention (Top 3 by score to prevent 429 quota exhaustion)
-        suc_leads, res = repo.execute_query(
-            supabase.table("leads")  # 合法
-            .select("id, company_name, updated_at, enrichment_score")
-            .lt("updated_at", cutoff_date)
-            .not_.in_("status", ["won", "converted", "dormant", "archived"])  # 合法
-            .order("enrichment_score", desc=True)
-            .limit(3),
-            "Fetch top stale leads",
-        )
-        stale_leads = res.get("data", []) if suc_leads else []
         if not stale_leads:
             logger.info("🛡️ Clockwork: No stale leads found.")
         else:
             log_payloads = []
+            dormant_companies: list[str] = []
             for lead in stale_leads:
-                # Proactive Action: Mark as dormant to auto-clean Alice's workbench
-                repo.execute_query(
-                    supabase.table("leads").update({"status": "dormant"}).eq("id", lead["id"]),  # 合法
-                    f"Mark lead {lead['id']} dormant",
-                )
+                # Proactive Action: Transition to dormant via LeadLifecycleService SSOT
+                lead_lifecycle.mark_dormant(str(lead["id"]), reason=f"stale_{threshold_days}d_auto_dormant")
+                dormant_companies.append(f"{lead['company_name']}（{lead.get('enrichment_score', 0)} 分）")
 
                 # Anti-spam: Check if already alerted
                 suc_ext, existing = repo.execute_query(
@@ -179,18 +171,26 @@ async def run_business_sentinel() -> bool:
                     supabase.table("archon_logs").insert(log_payloads),  # 合法
                     "Insert log payloads",
                 )
+                try:
+                    import html as _html
 
-        # 2. Content Bottlenecks: Auto-Publish after 24h only when passing live BlogQualityConfig gate + cover image
-        from src.server.schemas.blog_quality_settings import BlogQualityConfig
-        from src.server.services.guardrail_service import GuardrailService
-        from src.server.services.settings_service import load_settings_model
+                    from src.server.services.system.telegram_service import telegram_service
 
-        blog_cfg = load_settings_model(BlogQualityConfig, supabase)
+                    lines = "\n".join(f"• {_html.escape(c)}" for c in dormant_companies)
+                    await telegram_service.send_message(
+                        f"🛡️ <b>Sentinel 滯留潛客升級（&gt; {threshold_days} 天未推進）</b>\n"
+                        f"已轉為 <code>dormant</code> 避免靜默遺漏：\n{lines}",
+                        parse_mode="HTML",
+                    )
+                except Exception as tg_err:
+                    logger.debug(f"🛡️ Sentinel: Telegram stale-lead alert skipped: {tg_err}")
+
+        # 2. Content Bottlenecks: Auto-Publish after 24h only when passing live BlogLifecycleService gate
         twenty_four_hours_ago = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
         suc_post, post_res = repo.execute_query(
             supabase.table("blog_posts")  # 合法
             .select("id, title, content, image_url, updated_at, ai_score")
-            .eq("status", "review")
+            .eq("status", BlogStatusEnum.REVIEW.value)
             .lt("updated_at", twenty_four_hours_ago),
             "Fetch bottleneck posts",
         )
@@ -198,23 +198,14 @@ async def run_business_sentinel() -> bool:
         for post in posts:
             post_title = str(post.get("title") or "")
             post_content = str(post.get("content") or "")
-            has_cover = bool(str(post.get("image_url") or "").strip())
-            if post_content:
-                score, gate_reasons = GuardrailService.score_b2b_article(post_title, post_content, config=blog_cfg)
-            else:
-                score = int(post.get("ai_score") or 0)
-                gate_reasons = ["缺少文章正文內容"]
-            if not has_cover:
-                gate_reasons = [*gate_reasons, "缺少封面圖 image_url"]
-            if score >= blog_cfg.blog_min_send_score and has_cover:
-                # Auto-publish high-scoring content to unblock delivery using SSOT publish_date
-                now_iso = datetime.now(UTC).isoformat()
-                repo.execute_query(
-                    supabase.table("blog_posts")
-                    .update({"status": "published", "publish_date": now_iso, "ai_score": score})
-                    .eq("id", post["id"]),  # 合法
-                    f"Auto-publish post {post['id']}",
-                )
+            passed, score, gate_reasons, min_score = blog_lifecycle.evaluate_publish_gate(
+                title=post_title,
+                content=post_content,
+                image_url=post.get("image_url"),
+                fallback_score=int(post.get("ai_score") or 0),
+            )
+            if passed:
+                blog_lifecycle.approve_and_publish(str(post["id"]), score=score)
                 repo.execute_query(
                     supabase.table("archon_logs").insert(
                         {
@@ -244,7 +235,7 @@ async def run_business_sentinel() -> bool:
                             {
                                 "source": "sentinel",
                                 "level": "ALERT",
-                                "message": f"Content Bottleneck: '{post_title}' blocked from auto-publish (Score: {score}/{blog_cfg.blog_min_send_score})",
+                                "message": f"Content Bottleneck: '{post_title}' blocked from auto-publish (Score: {score}/{min_score})",
                                 "details": {
                                     "type": "content_bottleneck",
                                     "category": "business",

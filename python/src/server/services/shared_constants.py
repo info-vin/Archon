@@ -15,10 +15,20 @@ class RoleEnum(StrEnum):
     PM = "pm"
     ENGINEER = "engineer"
 
-class StatusEnum(StrEnum):
+class BlogStatusEnum(StrEnum):
     DRAFT = "draft"
+    REVIEW = "review"
     CHANGES_REQUESTED = "changes_requested"
     PUBLISHED = "published"
+    ARCHIVED = "archived"
+
+
+class StatusEnum(StrEnum):
+    DRAFT = "draft"
+    REVIEW = "review"
+    CHANGES_REQUESTED = "changes_requested"
+    PUBLISHED = "published"
+    ARCHIVED = "archived"
     STARTING = "starting"
     RUNNING = "running"
     CRAWLING = "crawling"
@@ -43,6 +53,7 @@ class LeadStatusEnum(StrEnum):
     CONTACTED = "contacted"
     SHORTLISTED = "shortlisted"
     CONVERTED = "converted"
+    DORMANT = "dormant"
     ARCHIVED = "archived"
 
 

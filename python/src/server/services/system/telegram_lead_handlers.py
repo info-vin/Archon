@@ -136,8 +136,8 @@ def _fetch_lead_by_id(sb: Any, lead_id: str) -> dict[str, Any] | None:
 
 
 def _update_lead_fields(sb: Any, lead_id: str, fields: dict[str, Any], context: str) -> bool:
-    repo = BaseRepository(sb)
-    ok, _ = repo.execute_query(sb.table("leads").update(fields).eq("id", lead_id), context)
+    from src.server.services.marketing.lead_lifecycle_service import LeadLifecycleService
+    ok, _ = LeadLifecycleService(sb).update_lead_fields(lead_id, fields, context=context)
     return ok
 
 

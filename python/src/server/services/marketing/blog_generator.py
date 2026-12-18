@@ -118,13 +118,13 @@ class BlogGenerator(BaseRepository):
     def _find_existing_daily_blog_post_id(self) -> str | None:
         """Return an existing non-archived blog_post id created today in system timezone, if any."""
         from ..scheduler.utils import get_system_timezone
-        from ..shared_constants import StatusEnum, TaskStatusEnum
+        from ..shared_constants import BlogStatusEnum
 
         today_start = datetime.now(get_system_timezone()).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
         ok, res = self.execute_query(
             self.supabase_client.table("blog_posts")
             .select("id")
-            .in_("status", [TaskStatusEnum.REVIEW.value, StatusEnum.PUBLISHED.value])
+            .in_("status", [BlogStatusEnum.REVIEW.value, BlogStatusEnum.PUBLISHED.value])
             .gte("created_at", today_start)
             .limit(1),
             "Check existing daily blog post",
@@ -318,13 +318,14 @@ class BlogGenerator(BaseRepository):
             raise e
 
     async def submit_blog(self, post_id: str) -> tuple[bool, dict]:
+        from .blog_lifecycle_service import BlogLifecycleService
+
         success, res = self.execute_query(self.supabase_client.table("blog_posts").select("*").eq("id", post_id), "Select post") # 合法
         post = res.get("data", [None])[0] if success and res.get("data") else None
         if not post:
             return False, {"error": "Post not found"}
         score = self.calculate_ai_score(post.get("content", ""), title=str(post.get("title", "")))
-        status = self._resolve_post_status(score, low_status="changes_requested")
-        self.execute_query(self.supabase_client.table("blog_posts").update({"status": status, "ai_score": score}).eq("id", post_id), "Update post status")  # 合法
+        _, status, _ = BlogLifecycleService(self.supabase_client).submit_for_review(post_id, score=score)
         return True, {"status": status, "ai_score": score}
 
     async def get_content_context(self, source_id: str, source_type: str) -> dict:
@@ -341,8 +342,9 @@ class BlogGenerator(BaseRepository):
         return await fetch_expert_style_context(query)
 
     def _resolve_post_status(self, score: int, *, low_status: str = "draft") -> str:
-        cfg = load_settings_model(BlogQualityConfig, self.supabase_client)
-        return low_status if score < cfg.blog_min_send_score else "review"
+        from .blog_lifecycle_service import BlogLifecycleService
+
+        return BlogLifecycleService(self.supabase_client).resolve_status_for_score(score, low_status=low_status)
 
     @staticmethod
     def _build_cover_image_url(seed_text: str) -> str:

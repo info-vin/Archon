@@ -11,7 +11,7 @@ from src.server.schemas.blog_quality_settings import BlogQualityConfig
 from src.server.schemas.settings import BudgetConfig
 from src.server.schemas.wbr_settings import WBRBenchmarkConfig
 from src.server.services.settings_service import load_settings_model
-from src.server.services.shared_constants import LeadStatusEnum, TaskStatusEnum
+from src.server.services.shared_constants import BlogStatusEnum, LeadStatusEnum, TaskStatusEnum
 
 
 class LeadRecordDTO(TypedDict):
@@ -112,7 +112,7 @@ def _fetch_paginated_tokens(
 
 
 def _fetch_blog_pipeline_context(repo: BaseRepository, blog_cfg: BlogQualityConfig) -> str:
-    b_query = repo.supabase_client.table("blog_posts").select("title, status, ai_score").neq("status", "archived").order("created_at", desc=True).limit(20)  # 合法
+    b_query = repo.supabase_client.table("blog_posts").select("title, status, ai_score").neq("status", BlogStatusEnum.ARCHIVED.value).order("created_at", desc=True).limit(20)  # 合法
     b_ok, b_res = repo.execute_query(b_query, "Failed to get blog posts context")
     raw_b = b_res.get("data") if b_ok and isinstance(b_res, dict) else None
     blogs: list[BlogRecordDTO] = cast(list[BlogRecordDTO], raw_b) if isinstance(raw_b, list) else []
@@ -126,7 +126,7 @@ def _fetch_blog_pipeline_context(repo: BaseRepository, blog_cfg: BlogQualityConf
     header = f"\n\nMarketing Content Pipeline (對標 E-E-A-T >= {blog_cfg.blog_min_send_score} 分門檻): Sampled {len(blogs)} ({b_breakdown})\n"
     recent = "\n".join(
         f"- {b.get('title', 'Untitled')} -> status: {b.get('status', 'N/A')} [AI Score: {b.get('ai_score', 'N/A')}]"
-        + (" (已退回修改，不可排程發布)" if str(b.get("status", "")) == "changes_requested" else "")
+        + (" (已退回修改，不可排程發布)" if str(b.get("status", "")) == BlogStatusEnum.CHANGES_REQUESTED.value else "")
         for b in blogs[:4]
     )
     return header + "Recent Blog Posts:\n" + recent

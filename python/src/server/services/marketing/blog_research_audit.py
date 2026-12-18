@@ -211,19 +211,19 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
         evaluate_judge_fn=gen._evaluate_eeat_judge,
     )
     passes = final_score >= blog_cfg.blog_min_send_score
+    from ..shared_constants import BlogStatusEnum
+    from .blog_lifecycle_service import BlogLifecycleService
+
     updated_post: dict[str, Any] = {
         "title": final_title,
         "content": final_content,
         "excerpt": str(result.get("excerpt") or orig.get("excerpt") or ""),
-        "status": "review" if passes else "draft",
+        "status": BlogStatusEnum.REVIEW.value if passes else BlogStatusEnum.DRAFT.value,
         "ai_score": final_score,
         "image_url": str(orig.get("image_url") or "") or gen._build_cover_image_url(final_title),
         "generation_metadata": {**meta, "revision_count": rev_count + 1, "last_revision_notes": effective_notes[:240]},
     }
-    upd_ok, _ = repo.execute_query(
-        supabase_client.table("blog_posts").update(updated_post).eq("id", post_id),  # 合法
-        "Update revised blog post",
-    )
+    upd_ok, _ = BlogLifecycleService(supabase_client).apply_revision_result(post_id, payload=updated_post)
     if not upd_ok:
         return False
     if passes:

@@ -53,11 +53,16 @@ class LeadHandler(BaseRepository):
         return False, res
 
     async def update_lead(self, lead_id: str, update_data: dict[str, Any] | Any) -> tuple[bool, dict[str, Any] | Any]:
+        from ..shared_constants import LeadStatusEnum
+        from .lead_lifecycle_service import LeadLifecycleService
 
-        success, res = self.execute_query(self.supabase_client.table("leads").update(update_data).eq("id", lead_id), f"Failed to update lead {lead_id}")  # 合法
+        raw_status = str(update_data.get("status") or "").strip().lower() if isinstance(update_data, dict) else ""
+        lifecycle = LeadLifecycleService(self.supabase_client, execute_query_fn=self.execute_query)
+        success, res = lifecycle.update_lead_fields(lead_id, dict(update_data), context=f"Failed to update lead {lead_id}")
         if success and isinstance(res, dict) and res.get("data"):
             lead_data = res["data"][0]
-            if lead_data.get("status") == "LOST":
+            returned_status = str(lead_data.get("status") or "").strip().lower()
+            if raw_status == "lost" or returned_status == "lost" or (returned_status == LeadStatusEnum.ARCHIVED.value and update_data.get("lost_reason")):
                 try:
                     from ..librarian_service import LibrarianService
 
@@ -71,7 +76,7 @@ class LeadHandler(BaseRepository):
                     # Run archiving as a background task to prevent blocking the UI
                     asyncio.create_task(
                         librarian.archive_failure_case(
-                            content=f"Lead marked as LOST. Need: {lead_data.get('identified_need')}",
+                            content=f"Lead marked as archived/lost. Need: {lead_data.get('identified_need')}",
                             reason=reason,
                             company=company,
                             job_title=job,
@@ -99,7 +104,9 @@ class LeadHandler(BaseRepository):
                 return False, {"error": "Failed to create vendor"}
 
             new_vendor_id = vendor_res["data"][0]["id"]
-            self.execute_query(self.supabase_client.table("leads").update({"status": "converted"}).eq("id", lead_id), "Update lead status")  # 合法
+            from .lead_lifecycle_service import LeadLifecycleService
+
+            LeadLifecycleService(self.supabase_client, execute_query_fn=self.execute_query).mark_converted(lead_id)
             self.execute_query(self.supabase_client.table("visit_logs").update({"customer_id": new_vendor_id}).eq("lead_id", lead_id), "Update visit logs")  # 合法
             return True, {"vendor": vendor_res["data"][0]}
         except Exception as e:

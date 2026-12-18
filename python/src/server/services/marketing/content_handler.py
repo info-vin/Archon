@@ -1,6 +1,5 @@
 import asyncio
 import base64
-from datetime import UTC, datetime
 from typing import Any, cast
 
 from google import genai
@@ -77,16 +76,13 @@ class ApprovalManager(BaseRepository):
 
     async def process_approval(self, item_type: str, item_id: str, action: str, notes: str | None) -> bool:
         if item_type == "blog":
-            new_status = "published" if action == "approve" else "changes_requested"
-            update_payload: dict[str, Any] = {"status": new_status, "review_notes": notes}
+            from .blog_lifecycle_service import BlogLifecycleService
+
+            lifecycle = BlogLifecycleService(self.supabase_client)
             if action == "approve":
-                update_payload["publish_date"] = datetime.now(UTC).isoformat()
-            success, res = self.execute_query(
-                self.supabase_client.table("blog_posts")  # 合法
-                .update(update_payload)
-                .eq("id", item_id),
-                "Update blog status",
-            )
+                success, res = lifecycle.approve_and_publish(item_id, notes=notes)
+            else:
+                success, res = lifecycle.request_changes(item_id, notes=notes)
             if action != "approve" and notes and success:
                 rows = res.get("data") if isinstance(res, dict) else None
                 post_data = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
@@ -111,10 +107,12 @@ class ApprovalManager(BaseRepository):
         return False
 
     async def get_pending_approvals(self) -> dict:
+        from ..shared_constants import BlogStatusEnum
+
         success, res = self.execute_query(
             self.supabase_client.table("blog_posts")  # 合法
             .select("*")
-            .eq("status", "review")
+            .eq("status", BlogStatusEnum.REVIEW.value)
             .order("updated_at", desc=True),
             "Get pending approvals",
         )

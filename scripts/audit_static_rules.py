@@ -233,13 +233,19 @@ def resilience_and_lock_audit() -> None:
                 if "_acquire_job_lease" not in _ast_calls(node):
                     issues.append(f"{sched_path}:{node.name} missing _acquire_job_lease AST call")
 
+    blog_update_pat = re.compile(r'table\(\s*["\']blog_posts["\']\s*\)\s*\.update\(')
+    lead_status_update_pat = re.compile(r'table\(\s*["\']leads["\']\s*\)\s*\.update\([^)]*["\']status["\']')
     for py_file in Path("python/src").rglob("*.py"):
         src_text = py_file.read_text(encoding="utf-8", errors="ignore")
-        if '"blog_posts"' in src_text and '"publish_at"' in src_text:
+        if py_file.name != "blog_lifecycle_service.py" and '"blog_posts"' in src_text and '"publish_at"' in src_text:
             issues.append(f"{py_file} writes deprecated 'publish_at' to blog_posts (SSOT column is 'publish_date')")
+        if py_file.name != "blog_lifecycle_service.py" and blog_update_pat.search(src_text):
+            issues.append(f"{py_file} updates blog_posts directly; must route through BlogLifecycleService")
+        if py_file.name != "lead_lifecycle_service.py" and lead_status_update_pat.search(src_text):
+            issues.append(f"{py_file} updates leads.status directly; must route through LeadLifecycleService")
 
     if issues:
         for item in issues:
             print(f"❌ {item}")
         sys.exit(1)
-    print("✅ Resilience, Lock & Blog SSOT audit passed (0 probe API leaks, AST-verified lease guards, 0 publish_at drift).")
+    print("✅ Resilience, Lock & Domain State-Machine SSOT audit passed (0 probe leaks, lease guards, 0 publish_at/lifecycle bypass).")

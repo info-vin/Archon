@@ -136,7 +136,10 @@ class BlogService(BaseRepository):
             update_data = self._clean_content_images(update_data)
 
 
-        success, res = await self.execute_query_async(self.supabase_client.table("blog_posts").update(update_data).eq("id", post_id), f"Error updating post {post_id}") # 合法
+        from .marketing.blog_lifecycle_service import BlogLifecycleService
+
+        lifecycle = BlogLifecycleService(self.supabase_client)
+        success, res = await lifecycle.update_post_fields_async(post_id, dict(update_data), context=f"Error updating post {post_id}")
         if success:
             data = res.get("data", [])
             return True, cast(BlogPostResultDTO, {"post": data[0] if isinstance(data, list) and data else data})
