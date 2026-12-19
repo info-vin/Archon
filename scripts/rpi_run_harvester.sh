@@ -45,21 +45,31 @@ if ! flock -n 9; then
     exit 0
 fi
 
+SPARSE_PATHS=(
+    /scripts/grok_vm_lead_harvester.py
+    /scripts/rpi_run_harvester.sh
+    /python/src/server/auth/internal_auth.py
+    /python/src/server/auth/permissions.py
+    /python/src/server/models/auth_models.py
+    /python/src/server/schemas/settings.py
+    /python/src/server/schemas/scheduler_settings.py
+    /python/src/server/config/logfire_config.py
+    /python/src/server/services/crawling/clients/job104_client.py
+)
+
+EXPECTED_SPARSE="$(printf '%s\n' "${SPARSE_PATHS[@]}")"
 if [[ ! -d "$REPO_DIR/.git" ]]; then
     git clone --depth 1 --filter=blob:none --no-checkout --branch "$BRANCH" "$REPO_URL" "$REPO_DIR" >> "$LOG_FILE" 2>&1
     git -C "$REPO_DIR" sparse-checkout init --no-cone >> "$LOG_FILE" 2>&1
+    git -C "$REPO_DIR" sparse-checkout set --no-cone "${SPARSE_PATHS[@]}" >> "$LOG_FILE" 2>&1
+else
+    CURRENT_SPARSE="$(git -C "$REPO_DIR" sparse-checkout list 2>/dev/null || true)"
+    if [[ "$CURRENT_SPARSE" != "$EXPECTED_SPARSE" ]]; then
+        if ! git -C "$REPO_DIR" sparse-checkout set --no-cone "${SPARSE_PATHS[@]}" >> "$LOG_FILE" 2>&1; then
+            echo "$(date -Iseconds) [WARN] sparse-checkout sync failed; continuing with existing checkout." >> "$LOG_FILE"
+        fi
+    fi
 fi
-
-git -C "$REPO_DIR" sparse-checkout set --no-cone \
-    /scripts/grok_vm_lead_harvester.py \
-    /scripts/rpi_run_harvester.sh \
-    /python/src/server/auth/internal_auth.py \
-    /python/src/server/auth/permissions.py \
-    /python/src/server/models/auth_models.py \
-    /python/src/server/schemas/settings.py \
-    /python/src/server/schemas/scheduler_settings.py \
-    /python/src/server/config/logfire_config.py \
-    /python/src/server/services/crawling/clients/job104_client.py >> "$LOG_FILE" 2>&1
 
 if ! (git -C "$REPO_DIR" fetch --depth 1 origin "$BRANCH" && git -C "$REPO_DIR" reset --hard "origin/$BRANCH") >> "$LOG_FILE" 2>&1; then
     echo "$(date -Iseconds) [WARN] git auto-update failed; continuing with existing checkout." >> "$LOG_FILE"
