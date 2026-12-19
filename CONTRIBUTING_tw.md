@@ -30,6 +30,8 @@
 | 18. **杜絕迴圈內單筆寫入 (Enforce Bulk Insert)** | 嚴禁在 `for` 或 `while` 迴圈內部直接呼叫 `client.table(...).insert().execute()`。必須在迴圈內收集 payload (如 `batch_data.append(row)`)，並在迴圈外一次性使用 Bulk Insert，以杜絕 Event Loop 與資料庫 I/O 阻塞。 |
 | 19. **消滅硬編碼與 Fallback 韌性** | 系統的閾值、限制與提示詞必須從資料庫 `SettingsService` 或 `archon_settings` 動態讀取，落實 Model SSOT 精神。同時，在讀取配置時必須提供安全的回退預設值 (Fallback Default, 如 `value or "default"`)，確保資料缺失時系統能 Fail-Safe，這屬於防禦性編程，不應視為硬編碼。 |
 | 20. **Dockerfile SSOT 與快取防禦** | 嚴禁為了優化「冷啟動時間 (Cold Build)」而破壞依賴的單一事實來源 (SSOT)。例如，`Dockerfile` 中 `playwright` 的安裝**必須**位在 `COPY /venv` 之後，以確保抓取的瀏覽器二進位版本與 `pyproject.toml` 絕對吻合。拒絕使用可能引發 C-extension/OS 衝突的龐大官方 Base Image (如 `mcr.microsoft.com`)。我們接受依賴變更時的較長組建時間，以換取生產環境 100% 的執行期穩定性與日常改代碼時的極速 Layer Cache。 |
+| 21. **部署與爬蟲真實性門禁** | 推送 `origin/dev/twins` 由 `.github/workflows/deploy-hf.yml` 自動部署 HF（不從本機直接推 HF）。新增 `archon_crawler_targets` 前必先實測 HTTP 狀態與內容長度（排除 `403 WAF`／空白動態頁／舊轉址）。`whitelist_crawler_patrol` 採 `wait=True` / `raise_on_error=True`，失敗或 0 chunks 禁止更新 `last_crawled_at`。 |
+| 22. **知識庫治理與 MCP 邊界** | `RagConfig`（`KNOWLEDGE_ALLOWED_CATEGORIES`、`KNOWLEDGE_TTL_DAYS`、`KNOWLEDGE_AUTO_ARCHIVE_MIN_SCORE`）為 RAG 治理 SSOT。`archon_crawled_pages` 嚴禁寫入空或全零 embedding，且決定性 `source_id` 寫入前必先清除舊 chunk。低頻靜態規範留 RAG；高頻讀寫動作才走 MCP，並以 `MCP_DISABLED_MODULES` 停載零流量模組。 |
 
 ---
 

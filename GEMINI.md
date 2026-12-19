@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-12-16，已完成 Phase 6.7–6.9 與 `gemini_client.py` 假備援清理：拔除未實測接通的 HF/Ollama 429 備援（`a6d1be91`）；升級 Bob 短片為 40 秒 5 幕 PAS＋Trade-off B2B Shorts（雙軌編碼：Telegram 1200k 預覽＋YouTube 4500k 高清），新增 `youtube_upload_service.py` 並以真實頻道 `vincent`（`UCGJ5kYHxwVq31z8bWxd2gyA`）完成私人 Shorts 上傳實測（`RNAPvyVtxAg`）與 Storage 備份。
-*   **今日目標 (Today's Goal)**: 於雲端 Supabase 執行 `migration/20261216_phase_6_9_youtube_shorts_prompt.sql`、同步 `YOUTUBE_REFRESH_TOKEN`，並持續精煉 Shorts 內容結構與觀眾留存率。
+*   **當前狀態 (Current Context)**: 2026-12-19，`dev/twins` commit `e8474704` 已由 GitHub Actions 部署至 HF Space（`chiawei6/myrmidon`，`RUNNING` / `/health` 200）。雲端 `blog_posts` 清理後留 5 篇 `published`；`archon_crawler_targets` 已實測跑完 `whitelist_crawler_patrol`（`aiec.org.tw`、`smebiz.org.tw`、`genai.owasp.org`、`airc.nist.gov` 寫入 `archon_sources` 共 32 chunks、`null_embeddings=0`）；Wave A–C 已上線（`RagConfig` SSOT、`business_archiver` 禁空向量＋冪等、`orchestrator` `raise_on_error=True`、`visit_logs` `USER_MANAGE_TEAM` RBAC＋UI、`MCP_DISABLED_MODULES` 停載 5 模組、移除 `execution_engine.py`）。
+*   **今日目標 (Today's Goal)**: 確認雲端已執行移除 `fsc.gov.tw` / `677b354ddc3bc770` 之 SQL，並待 Alice 實際寫入 `visit_logs` 使 Sales ROI 轉換分母轉正。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -114,6 +114,12 @@
 ---
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
+
+### 2026-12-19：Wave A–C 落地、HF 部署與 `whitelist_crawler_patrol` 實測（`e8474704`）
+1.  **Wave A（RAG SSOT／爬蟲 Fail-Fast）**：`RagConfig` 新增 `KNOWLEDGE_ALLOWED_CATEGORIES`、`KNOWLEDGE_TTL_DAYS`、`KNOWLEDGE_AUTO_ARCHIVE_MIN_SCORE`；`business_archiver.py` 補 `_generate_valid_embedding`（禁 `None`／全零向量）與寫入前清空舊 chunk；`blog_lifecycle_service.py` 抽共用 `schedule_verified_case_archive`（Web/Telegram/Sentinel 共用）；`orchestrator.py` 新增 `raise_on_error=True`（0-chunk 檢查移至 `complete()` 前）。
+2.  **Wave B（Sales `visit_logs`）**：`visit_log_api.py` 改以 `has_permission(..., USER_MANAGE_TEAM)` 區分團隊／個人；`ops.ts` 與 `handlers.ts` 去尾斜線；`RolePipelineBar.tsx` 補拜訪計數、「記錄拜訪」按鈕與錯誤提示。
+3.  **Wave C（MCP／Agents）**：`docker-compose.yml` 與 `deploy_to_hf.sh` 預設 `MCP_DISABLED_MODULES=notebooklm,google_drive,design,infra,feature`（保留 8052 `archon-agents` 與 `ALICE_HYDE_BASELINE`）；刪除 0 生產呼叫死碼 `python/src/agents/execution_engine.py`。
+4.  **實測與待辦**：`ruff`、`mypy`（313 檔 0 錯）、`pytest`（含 TIA 586 測項）、`tsc`、`vitest`（26 檔 84 過）、`phase_audit.py --offline` 全過。HF `whitelist_crawler_patrol` 寫入 4 個有效官方站（`aiec.org.tw` 8、`smebiz.org.tw` 11、`genai.owasp.org` 3、`airc.nist.gov` 1 chunks，0 空向量）；待雲端刪除 `fsc.gov.tw` / `677b354ddc3bc770`（3 字）並由 Alice 寫入首筆 `visit_logs`。
 
 ### 2026-12-16：Phase 6.9 B2B 40s YouTube Shorts 自動化、Storage 備份與 OAuth 實測打通
 1.  **移除未接通假備援（`a6d1be91`）**：實測確認 HF 舊端點失效／402、本機 Ollama 缺 `gemma3`、OpenAI 餘額不足後，自 `gemini_client.py` 拔除未實測接通的 HF/Ollama 429 備援，回歸 Gemini 雙 Key 輪替與真實報錯。

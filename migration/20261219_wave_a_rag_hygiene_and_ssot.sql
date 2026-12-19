@@ -8,20 +8,21 @@
 
 BEGIN;
 
--- 1. Remove '農民曆' test target, WAF-blocked sme.gov.tw/drsme/, and old redirected NIST URL
+-- 1. Remove '農民曆' test target, WAF-blocked sme.gov.tw/drsme/, old redirected NIST URL, and JS-empty fsc.gov.tw page
 DELETE FROM public.archon_crawler_targets
 WHERE id = 'be8eeb18-ee35-45d1-a9df-1202b3b2a645'
    OR target_url IN (
        'https://www.sme.gov.tw/drsme/',
-       'https://airc.nist.gov/AI_RMF_Knowledge_Base/AI_RMF'
+       'https://airc.nist.gov/AI_RMF_Knowledge_Base/AI_RMF',
+       'https://www.fsc.gov.tw/ch/home.jsp?id=478&parentpath=0,7'
    );
 
--- 2. Remove ONLY stale uploaded test PDF (preserve real architecture & integration case study sources)
+-- 2. Remove stale uploaded test PDF (a.pdf) and 3-word fsc.gov.tw stub (preserve real architecture & case study sources)
 DELETE FROM public.archon_crawled_pages
-WHERE source_id = 'file-apdf-9ff2e578';
+WHERE source_id IN ('file-apdf-9ff2e578', '677b354ddc3bc770');
 
 DELETE FROM public.archon_sources
-WHERE source_id = 'file-apdf-9ff2e578';
+WHERE source_id IN ('file-apdf-9ff2e578', '677b354ddc3bc770');
 
 -- 3. Seed authoritative Taiwan B2B & AI governance URLs (idempotent via WHERE NOT EXISTS)
 INSERT INTO public.archon_crawler_targets (target_url, max_depth, is_active, description, whitelist, update_frequency, department)
@@ -33,14 +34,6 @@ FROM (
             2,
             '數發部 AI 產品與系統評測中心（AIEC 10 大評測規範）',
             ARRAY['www.aiec.org.tw'],
-            'bi-weekly',
-            'Sales'
-        ),
-        (
-            'https://www.fsc.gov.tw/ch/home.jsp?id=478&parentpath=0,7',
-            2,
-            '金管會金融業運用人工智慧(AI)指引六大核心原則',
-            ARRAY['www.fsc.gov.tw'],
             'bi-weekly',
             'Sales'
         ),
