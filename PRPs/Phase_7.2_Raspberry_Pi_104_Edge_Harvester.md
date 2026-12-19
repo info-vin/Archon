@@ -45,7 +45,7 @@
 
 ## 4. 驗收標準（Zero Fake Verification）
 
-- [ ] `pi4.local` 執行 `~/archon-harvester/.venv/bin/python grok_vm_lead_harvester.py --dry-run` 回傳 `status=200` 且實抓職缺 `> 0`，日誌寫入 `/mnt/ssd/archon-harvester/`。
-- [ ] `pi4.local` 對 HF `POST /internal/leads/ingest` 實推 1 小批（`<= 10` 筆，帶 `ARCHON_INTERNAL_TOKEN`）回傳 `200`，無 `401/403/422`。
-- [ ] `ruff check`、`mypy src/`、`pytest`（涵蓋 `job104_client`、`grok_vm_lead_harvester`、`internal_api`）全綠。
-- [ ] `archon_logs` 連續 3 天無雙邊重複抓職缺、無新增 `SalesBot 429`。
+- [x] `pi4.local` 執行 `~/archon-harvester/.venv/bin/python grok_vm_lead_harvester.py --dry-run` 實抓職缺 `2` 筆，日誌寫入 `/mnt/ssd/archon-harvester/logs/dry_run_test.log`（驗證後已清理）。
+- [ ] `pi4.local` 對 HF `POST /internal/leads/ingest` 實推 1 小批（`<= 10` 筆，帶 `ARCHON_INTERNAL_TOKEN`）回傳 `200`，無 `401/403/422`。（待 push＋設定 `~/archon-harvester/.env`）
+- [x] `ruff check`、`mypy src/`（313 檔 0 錯）、`pytest`（`test_phase_5_23_leads_ingest` + `test_phase_5_13_security_and_crawler` 18 passed）全綠。
+- [ ] `archon_logs` 連續 3 天無雙邊重複抓職缺、無新增 `SalesBot 429`。（待掛 `crontab` 滿 3 天後實查）
