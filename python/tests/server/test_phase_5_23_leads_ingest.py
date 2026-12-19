@@ -202,3 +202,54 @@ class TestGrokVmLeadHarvester:
         assert call_args.args[0] == "https://archon.example.com/internal/leads/ingest"
         assert call_args.kwargs["headers"] == {INTERNAL_HEADER: "grok-secret-123"}
         assert call_args.kwargs["json"]["jobs"][0]["company"] == "Ingest Co"
+
+    def test_load_config_uses_crawler_ssot_defaults_and_env_keywords(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("GROK_HARVESTER_KEYWORDS", raising=False)
+        monkeypatch.setenv("CRAWLER_JOB_KEYWORDS", "AI Agent, RPA")
+        monkeypatch.delenv("CRAWLER_104_AREA_CODES", raising=False)
+        monkeypatch.delenv("CRAWLER_WAF_DELAY_MIN", raising=False)
+        monkeypatch.delenv("CRAWLER_WAF_DELAY_MAX", raising=False)
+
+        cfg = load_harvester_config(dry_run=True)
+
+        assert cfg.keywords == ["AI Agent", "RPA"]
+        assert cfg.area_codes == "6001001000,6001002000"
+        assert cfg.delay_min == 6.0
+        assert cfg.delay_max == 17.0
+        assert cfg.max_total == 150
+
+    @pytest.mark.asyncio
+    async def test_run_harvester_enforces_max_total_and_stops_on_block(self) -> None:
+        from src.server.services.crawling.clients.job104_client import CrawlerBlockedException
+
+        jobs = [
+            JobData(title=f"Role {i}", company=f"Co {i}", url=f"https://www.104.com.tw/job/{i}", description="d")
+            for i in range(5)
+        ]
+        mock_crawler = MagicMock()
+        mock_crawler.create_session.return_value = nullcontext(object())
+        mock_crawler.search_jobs = AsyncMock(return_value=jobs)
+
+        cfg = load_harvester_config(dry_run=True, keywords_arg="AI", limit=5, max_pages=2, max_total=3)
+        res = await run_harvester(cfg, crawler=mock_crawler)
+        assert res["harvested"] == 3
+
+        blocked_crawler = MagicMock()
+        blocked_crawler.create_session.return_value = nullcontext(object())
+        blocked_crawler.search_jobs = AsyncMock(side_effect=CrawlerBlockedException("HTTP 403"))
+        with pytest.raises(CrawlerBlockedException, match="HTTP 403"):
+            await run_harvester(cfg, crawler=blocked_crawler)
+
+    def test_job104_create_session_skips_db_when_disabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from src.server.services.crawling.clients.job104_client import Job104Crawler
+
+        monkeypatch.delenv("CRAWLER_PROXY_URL", raising=False)
+        with (
+            patch("src.server.services.settings_service.SettingsService") as mock_settings_cls,
+            patch("curl_cffi.requests.Session") as mock_session_cls,
+        ):
+            Job104Crawler().create_session(use_db_settings=False)
+            mock_settings_cls.assert_not_called()
+            mock_session_cls.assert_called_once_with(impersonate="chrome120", timeout=20.0, proxies=None)

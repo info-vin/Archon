@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Stateless Grok Cloud VM edge-sensor harvester for 104 Job Board leads.
+"""Stateless edge-sensor harvester for 104 Job Board leads (Grok VM / Raspberry Pi).
 
-Fetches job postings via Job104Crawler and pushes structured JobData batches
-to Archon's authenticated ``POST /internal/leads/ingest`` endpoint.
+Reuses Job104Crawler (chrome120 TLS fingerprint) and pushes structured JobData
+batches to Archon's authenticated ``POST /internal/leads/ingest`` endpoint.
+Defaults are read directly from ``CrawlerJobConfig`` (SSOT) or env vars.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-from dataclasses import dataclass
 import logging
 import os
-from pathlib import Path
+import random
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -24,35 +26,63 @@ if str(_PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(_PYTHON_DIR))
 
 from src.server.auth.internal_auth import INTERNAL_HEADER  # noqa: E402
-from src.server.services.crawling.clients.job104_client import Job104Crawler, JobData  # noqa: E402
+from src.server.schemas.settings import CrawlerJobConfig  # noqa: E402
+from src.server.services.crawling.clients.job104_client import (  # noqa: E402
+    CrawlerBlockedException,
+    Job104Crawler,
+    JobData,
+)
 
 logger = logging.getLogger("grok_vm_lead_harvester")
 
 MAX_INGEST_BATCH_SIZE = 100
+DEFAULT_INGEST_BATCH_SIZE = 25
+DEFAULT_MAX_TOTAL_JOBS = 150
 
 
 @dataclass(frozen=True)
 class HarvesterConfig:
-    """Validated runtime configuration for the Grok VM edge harvester."""
+    """Validated runtime configuration for the stateless 104 edge harvester."""
 
     api_url: str
     internal_token: str
     keywords: list[str]
+    area_codes: str
     limit: int
     max_pages: int
+    max_total: int
     batch_size: int
+    delay_min: float
+    delay_max: float
     dry_run: bool
+    log_file: str | None = None
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = (os.getenv(name) or "").strip()
+    return float(raw) if raw else default
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = (os.getenv(name) or "").strip()
+    return int(raw) if raw else default
 
 
 def load_harvester_config(
     *,
     dry_run: bool = False,
     keywords_arg: str | None = None,
+    area_codes_arg: str | None = None,
     limit: int = 10,
     max_pages: int = 1,
-    batch_size: int = 50,
+    max_total: int | None = None,
+    batch_size: int = DEFAULT_INGEST_BATCH_SIZE,
+    delay_min: float | None = None,
+    delay_max: float | None = None,
+    log_file: str | None = None,
 ) -> HarvesterConfig:
-    """Load and validate harvester settings from CLI args and environment."""
+    """Load and validate harvester settings from CLI args, env vars, and CrawlerJobConfig SSOT."""
+    ssot = CrawlerJobConfig()
     api_url = (os.getenv("ARCHON_API_URL") or "").strip()
     internal_token = (os.getenv("ARCHON_INTERNAL_TOKEN") or "").strip()
 
@@ -61,22 +91,49 @@ def load_harvester_config(
             "ARCHON_API_URL and ARCHON_INTERNAL_TOKEN must be set unless --dry-run is enabled."
         )
 
-    raw_keywords = keywords_arg if keywords_arg is not None else (os.getenv("GROK_HARVESTER_KEYWORDS") or "")
+    raw_keywords = (
+        keywords_arg
+        if keywords_arg is not None
+        else (os.getenv("GROK_HARVESTER_KEYWORDS") or os.getenv("CRAWLER_JOB_KEYWORDS") or "")
+    )
     keywords = [kw.strip() for kw in raw_keywords.split(",") if kw.strip()]
     if not keywords:
-        raise RuntimeError("No keywords provided via --keywords or GROK_HARVESTER_KEYWORDS.")
+        raise RuntimeError(
+            "No keywords provided via --keywords, GROK_HARVESTER_KEYWORDS, or CRAWLER_JOB_KEYWORDS."
+        )
 
     if batch_size < 1 or batch_size > MAX_INGEST_BATCH_SIZE:
         raise ValueError(f"batch_size must be between 1 and {MAX_INGEST_BATCH_SIZE}")
+
+    area_codes = (
+        area_codes_arg
+        if area_codes_arg is not None
+        else (os.getenv("CRAWLER_104_AREA_CODES") or ssot.crawler_104_area_codes)
+    ).strip()
+    eff_delay_min = (
+        delay_min if delay_min is not None else _env_float("CRAWLER_WAF_DELAY_MIN", ssot.crawler_waf_delay_min)
+    )
+    eff_delay_max = (
+        delay_max if delay_max is not None else _env_float("CRAWLER_WAF_DELAY_MAX", ssot.crawler_waf_delay_max)
+    )
+    if eff_delay_min < 0 or eff_delay_max < eff_delay_min:
+        raise ValueError("delay_min must be >= 0 and delay_max must be >= delay_min")
+
+    eff_max_total = max_total if max_total is not None else _env_int("HARVESTER_MAX_TOTAL_JOBS", DEFAULT_MAX_TOTAL_JOBS)
 
     return HarvesterConfig(
         api_url=api_url,
         internal_token=internal_token,
         keywords=keywords,
+        area_codes=area_codes,
         limit=max(1, limit),
         max_pages=max(1, max_pages),
+        max_total=max(1, eff_max_total),
         batch_size=batch_size,
+        delay_min=eff_delay_min,
+        delay_max=eff_delay_max,
         dry_run=dry_run,
+        log_file=log_file,
     )
 
 
@@ -85,17 +142,34 @@ async def harvest_jobs(
     limit: int,
     max_pages: int,
     crawler: Job104Crawler | None = None,
+    *,
+    area_codes: str = "",
+    max_total: int | None = None,
+    delay_min: float = 0.0,
+    delay_max: float = 0.0,
 ) -> list[JobData]:
-    """Crawl 104 job postings for the configured keywords and deduplicate."""
-    client_crawler = crawler or Job104Crawler()
+    """Crawl 104 job postings with WAF delay, dedup, max_total cap, and fail-fast block stop."""
+    client_crawler = crawler or Job104Crawler(area_codes=area_codes)
     collected: list[JobData] = []
     seen_keys: set[str] = set()
+    first_request = True
 
-    with client_crawler.create_session() as session:
+    session_ctx = (
+        client_crawler.create_session(proxy_url=os.getenv("CRAWLER_PROXY_URL"), use_db_settings=False)
+        if isinstance(client_crawler, Job104Crawler)
+        else client_crawler.create_session()
+    )
+    with session_ctx as session:
         for keyword in keywords:
             for page in range(1, max_pages + 1):
+                if max_total is not None and len(collected) >= max_total:
+                    return collected
+                if not first_request and delay_max > 0:
+                    await asyncio.sleep(random.uniform(delay_min, delay_max))
+                first_request = False
+
                 jobs = await client_crawler.search_jobs(
-                    keyword, limit=limit, client=session, page=page
+                    keyword, limit=limit, client=session, page=page, area_codes=area_codes or None
                 )
                 if not jobs:
                     break
@@ -107,6 +181,8 @@ async def harvest_jobs(
                         continue
                     seen_keys.add(dedup_key)
                     collected.append(job)
+                    if max_total is not None and len(collected) >= max_total:
+                        return collected
 
     return collected
 
@@ -116,7 +192,7 @@ async def push_leads_to_archon(
     api_url: str,
     internal_token: str,
     *,
-    batch_size: int = 50,
+    batch_size: int = DEFAULT_INGEST_BATCH_SIZE,
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, int]:
     """Push harvested JobData batches to Archon POST /internal/leads/ingest."""
@@ -162,6 +238,10 @@ async def run_harvester(
         limit=config.limit,
         max_pages=config.max_pages,
         crawler=crawler,
+        area_codes=config.area_codes,
+        max_total=config.max_total,
+        delay_min=config.delay_min,
+        delay_max=config.delay_max,
     )
     logger.info("Harvested %d unique jobs across %d keywords.", len(jobs), len(config.keywords))
 
@@ -189,16 +269,31 @@ async def run_harvester(
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Grok VM 104 Lead Edge Harvester")
+    parser = argparse.ArgumentParser(description="Stateless 104 Lead Edge Harvester")
     parser.add_argument(
         "--keywords",
         type=str,
         default=None,
-        help="Comma-separated search keywords (defaults to GROK_HARVESTER_KEYWORDS).",
+        help="Comma-separated search keywords (defaults to GROK_HARVESTER_KEYWORDS / CRAWLER_JOB_KEYWORDS).",
+    )
+    parser.add_argument(
+        "--area-codes",
+        type=str,
+        default=None,
+        help="Comma-separated 104 area codes (defaults to CRAWLER_104_AREA_CODES / CrawlerJobConfig SSOT).",
     )
     parser.add_argument("--limit", type=int, default=10, help="Max jobs per keyword page.")
     parser.add_argument("--max-pages", type=int, default=1, help="Pages to fetch per keyword.")
-    parser.add_argument("--batch-size", type=int, default=50, help="Jobs per ingest POST (1-100).")
+    parser.add_argument(
+        "--max-total",
+        type=int,
+        default=None,
+        help="Total job cap per run (defaults to HARVESTER_MAX_TOTAL_JOBS or 150).",
+    )
+    parser.add_argument("--batch-size", type=int, default=DEFAULT_INGEST_BATCH_SIZE, help="Jobs per ingest POST (1-100).")
+    parser.add_argument("--delay-min", type=float, default=None, help="Min WAF delay seconds between requests.")
+    parser.add_argument("--delay-max", type=float, default=None, help="Max WAF delay seconds between requests.")
+    parser.add_argument("--log-file", type=str, default=None, help="Optional file path for persistent logs.")
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -208,19 +303,34 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    args = _build_arg_parser().parse_args()
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if args.log_file:
+        log_path = Path(args.log_file)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(log_path, encoding="utf-8"))
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=handlers,
     )
-    args = _build_arg_parser().parse_args()
     config = load_harvester_config(
         dry_run=args.dry_run,
         keywords_arg=args.keywords,
+        area_codes_arg=args.area_codes,
         limit=args.limit,
         max_pages=args.max_pages,
+        max_total=args.max_total,
         batch_size=args.batch_size,
+        delay_min=args.delay_min,
+        delay_max=args.delay_max,
+        log_file=args.log_file,
     )
-    result = asyncio.run(run_harvester(config))
+    try:
+        result = asyncio.run(run_harvester(config))
+    except CrawlerBlockedException as exc:
+        logger.error("Stopped immediately due to 104 WAF/Rate-Limit block: %s", exc)
+        return 2
     logger.info("Harvester finished: %s", result)
     return 0
 

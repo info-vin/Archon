@@ -239,12 +239,17 @@ class Job104Crawler:
 
         return await asyncio.to_thread(_with_session)
 
-    def create_session(self) -> curl_requests.Session:
+    def create_session(
+        self, proxy_url: str | None = None, *, use_db_settings: bool = True
+    ) -> curl_requests.Session:
         from curl_cffi import requests as curl_requests
 
-        from ....services.settings_service import SettingsService
-        proxy_url = SettingsService().get_setting("CRAWLER_PROXY_URL")
-        proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
+        effective_proxy = proxy_url
+        if effective_proxy is None and use_db_settings:
+            from ....services.settings_service import SettingsService
+
+            effective_proxy = SettingsService().get_setting("CRAWLER_PROXY_URL")
+        proxies = {"http": effective_proxy, "https": effective_proxy} if effective_proxy else None
         # Use chrome120 TLS fingerprint to match Chrome Sec-Fetch-* CORS headers (avoids Cloudflare 403)
         return curl_requests.Session(
             impersonate="chrome120", timeout=20.0, proxies=proxies  # type: ignore
