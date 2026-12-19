@@ -31,9 +31,11 @@
 
 - **複用既有資產**：不新造爬蟲、不新造接收 API，沿用 `scripts/grok_vm_lead_harvester.py` + `Job104Crawler` + `POST /internal/leads/ingest`（`ARCHON_INTERNAL_TOKEN`）。
 - **樹莓派部署配置（無 Docker）**：
-  - `venv`：`~/archon-harvester/.venv`（`ext4`，裝最小依賴 `curl_cffi`, `httpx`, `pydantic`）
-  - 程式 / 日誌 / 暫存快照：`/mnt/ssd/archon-harvester/`（`239G exfat`，保護 SD 卡）
-  - 排程：`crontab` 錯開 HF 尖峰（避開週一 `10:15`、平日 `16:18`、`16:48`），每日總量 `<= 150` 筆
+  - `venv`：`~/archon-harvester/.venv`（`ext4`, `69M`，僅裝 `curl_cffi`, `httpx`, `pydantic`）
+  - 程式（自動 `git pull`）：`~/archon-harvester/repo`（`ext4`, `4.3M` sparse checkout，由 `scripts/rpi_run_harvester.sh` 每次執行前自動 `fetch + reset --hard`）
+  - 機密設定：`~/archon-harvester/.env`（`ext4`, `chmod 600`；嚴禁放 `exfat` SSD）
+  - 日誌：`/mnt/ssd/archon-harvester/logs/harvester.log`（`239G exfat`，保護 SD 卡）
+  - 排程：`crontab` 呼叫 `bash ~/archon-harvester/repo/scripts/rpi_run_harvester.sh`（內建 `flock` 防重疊），錯開 HF 尖峰（避開週一 `10:15`、平日 `16:18`、`16:48`），每日總量 `<= 150` 筆
 - **後端與腳本最小調整**：
   1. `job104_client.py`：`create_session(proxy_url: str | None = ...)` 支援無 DB 模式。
   2. `grok_vm_lead_harvester.py`：補齊 `--area-codes`、`--delay-min/max`、HTTP `403/429/503` 立即停抓與日誌落盤至指定目錄。
