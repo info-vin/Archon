@@ -46,12 +46,23 @@ if ! flock -n 9; then
 fi
 
 if [[ ! -d "$REPO_DIR/.git" ]]; then
-    git clone --depth 1 --filter=blob:none --sparse --branch "$BRANCH" "$REPO_URL" "$REPO_DIR" >> "$LOG_FILE" 2>&1
-    git -C "$REPO_DIR" sparse-checkout set scripts python/src/server/auth python/src/server/models python/src/server/schemas python/src/server/config python/src/server/services/crawling/clients >> "$LOG_FILE" 2>&1
-else
-    if ! (git -C "$REPO_DIR" fetch --depth 1 origin "$BRANCH" && git -C "$REPO_DIR" reset --hard "origin/$BRANCH") >> "$LOG_FILE" 2>&1; then
-        echo "$(date -Iseconds) [WARN] git auto-update failed; continuing with existing checkout." >> "$LOG_FILE"
-    fi
+    git clone --depth 1 --filter=blob:none --no-checkout --branch "$BRANCH" "$REPO_URL" "$REPO_DIR" >> "$LOG_FILE" 2>&1
+    git -C "$REPO_DIR" sparse-checkout init --no-cone >> "$LOG_FILE" 2>&1
+fi
+
+git -C "$REPO_DIR" sparse-checkout set --no-cone \
+    /scripts/grok_vm_lead_harvester.py \
+    /scripts/rpi_run_harvester.sh \
+    /python/src/server/auth/internal_auth.py \
+    /python/src/server/auth/permissions.py \
+    /python/src/server/models/auth_models.py \
+    /python/src/server/schemas/settings.py \
+    /python/src/server/schemas/scheduler_settings.py \
+    /python/src/server/config/logfire_config.py \
+    /python/src/server/services/crawling/clients/job104_client.py >> "$LOG_FILE" 2>&1
+
+if ! (git -C "$REPO_DIR" fetch --depth 1 origin "$BRANCH" && git -C "$REPO_DIR" reset --hard "origin/$BRANCH") >> "$LOG_FILE" 2>&1; then
+    echo "$(date -Iseconds) [WARN] git auto-update failed; continuing with existing checkout." >> "$LOG_FILE"
 fi
 
 if [[ ! -x "$VENV_PY" ]]; then
