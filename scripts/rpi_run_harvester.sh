@@ -1,35 +1,48 @@
 #!/usr/bin/env bash
 # scripts/rpi_run_harvester.sh
 # Stateless Raspberry Pi runner for the 104 Lead Edge Harvester (no Docker).
-# - Loads secrets from ext4 ~/archon-harvester/.env (chmod 600; never store on exfat SSD).
-# - Auto-updates tracked sparse checkout via git pull before each run.
+# - Loads secrets/overrides from ext4 ~/archon-harvester/.env (chmod 600; never store on exfat SSD).
+# - Verifies /mnt/ssd mountpoint before writing logs there (avoids writing into SD card on nofail boot).
+# - Auto-updates tracked sparse checkout via git fetch/reset before each run.
 # - Uses flock to prevent overlapping cron executions.
-# - Writes persistent logs to /mnt/ssd/archon-harvester/logs (configurable via HARVESTER_LOG_FILE).
 
 set -euo pipefail
 
 BASE_DIR="${HARVESTER_BASE_DIR:-$HOME/archon-harvester}"
 ENV_FILE="${HARVESTER_ENV_FILE:-$BASE_DIR/.env}"
-REPO_DIR="${HARVESTER_REPO_DIR:-$BASE_DIR/repo}"
-VENV_PY="${HARVESTER_VENV_PY:-$BASE_DIR/.venv/bin/python}"
-REPO_URL="${HARVESTER_REPO_URL:-https://github.com/info-vin/Archon.git}"
-BRANCH="${HARVESTER_BRANCH:-dev/twins}"
-LOG_FILE="${HARVESTER_LOG_FILE:-/mnt/ssd/archon-harvester/logs/harvester.log}"
-LOCK_FILE="${HARVESTER_LOCK_FILE:-/tmp/archon_harvester.lock}"
 
-mkdir -p "$BASE_DIR" "$(dirname "$LOG_FILE")"
+mkdir -p "$BASE_DIR"
 
-exec 9>"$LOCK_FILE"
-if ! flock -n 9; then
-    echo "$(date -Iseconds) [WARN] Previous harvester run still active; skipping." >> "$LOG_FILE"
-    exit 0
-fi
-
+# Load .env before expanding repo/branch/log defaults so overrides inside .env take effect.
 if [[ -f "$ENV_FILE" ]]; then
     set -a
     # shellcheck disable=SC1090
     source "$ENV_FILE"
     set +a
+fi
+
+REPO_DIR="${HARVESTER_REPO_DIR:-$BASE_DIR/repo}"
+VENV_PY="${HARVESTER_VENV_PY:-$BASE_DIR/.venv/bin/python}"
+REPO_URL="${HARVESTER_REPO_URL:-https://github.com/info-vin/Archon.git}"
+BRANCH="${HARVESTER_BRANCH:-dev/twins}"
+LOCK_FILE="${HARVESTER_LOCK_FILE:-/tmp/archon_harvester.lock}"
+LOG_FILE="${HARVESTER_LOG_FILE:-/mnt/ssd/archon-harvester/logs/harvester.log}"
+
+MOUNT_WARN=""
+if [[ "$LOG_FILE" == /mnt/ssd/* ]] && ! mountpoint -q /mnt/ssd; then
+    LOG_FILE="$BASE_DIR/logs/harvester.log"
+    MOUNT_WARN="$(date -Iseconds) [WARN] /mnt/ssd not mounted; falling back log to $LOG_FILE"
+fi
+
+mkdir -p "$(dirname "$LOG_FILE")"
+if [[ -n "$MOUNT_WARN" ]]; then
+    echo "$MOUNT_WARN" >> "$LOG_FILE"
+fi
+
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+    echo "$(date -Iseconds) [WARN] Previous harvester run still active; skipping." >> "$LOG_FILE"
+    exit 0
 fi
 
 if [[ ! -d "$REPO_DIR/.git" ]]; then
