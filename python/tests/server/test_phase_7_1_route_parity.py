@@ -109,3 +109,42 @@ def test_agent_approval_review_accepts_json_body_and_auto_resumes_checkpoint() -
         assert resp_forbidden.status_code == 403
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_visit_logs_rbac_scoping_and_summary_form_field() -> None:
+    """Verify sales reads own visit logs (scoped user_id), manager reads all, and POST accepts summary Form."""
+    from unittest.mock import AsyncMock, patch
+
+    from fastapi.testclient import TestClient
+
+    from src.server.auth.dependencies import get_current_user
+    from src.server.models.auth_models import UserProfileDTO
+
+    alice = UserProfileDTO(id="u-sales", email="alice@archon.com", role="sales", full_name="Alice")
+    charlie = UserProfileDTO(id="u-mgr", email="charlie@archon.com", role="manager", full_name="Charlie")
+    client = TestClient(app)
+
+    app.dependency_overrides[get_current_user] = lambda: alice
+    try:
+        with patch("src.server.api_routes.visit_log_api.visit_log_service.list_logs", new=AsyncMock(return_value=(True, []))) as mock_list:
+            resp = client.get("/api/visit-logs?lead_id=l1")
+            assert resp.status_code == 200
+            mock_list.assert_awaited_once_with(lead_id="l1", user_id="u-sales")
+
+        with patch("src.server.api_routes.visit_log_api.visit_log_service.create_log", new=AsyncMock(return_value=(True, {"id": "v1"}))) as mock_create:
+            resp_post = client.post("/api/visit-logs", data={"lead_id": "l1", "company_name": "Acme", "summary": "Intro meeting"})
+            assert resp_post.status_code == 201
+            sent_data = mock_create.call_args.kwargs["data"]
+            assert sent_data["summary"] == "Intro meeting"
+            assert sent_data["user_id"] == "u-sales"
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    app.dependency_overrides[get_current_user] = lambda: charlie
+    try:
+        with patch("src.server.api_routes.visit_log_api.visit_log_service.list_logs", new=AsyncMock(return_value=(True, []))) as mock_list:
+            resp_mgr = client.get("/api/visit-logs")
+            assert resp_mgr.status_code == 200
+            mock_list.assert_awaited_once_with(lead_id=None, user_id=None)
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

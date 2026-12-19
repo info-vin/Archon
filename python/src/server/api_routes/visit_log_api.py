@@ -12,17 +12,19 @@ from src.server.schemas.api_common import AttendanceStatusResponse, VisitLogResp
 from src.server.services.visit_log_service import visit_log_service
 
 from ..auth.dependencies import get_current_user, requires_permission
-from ..auth.permissions import TASK_CREATE, TASK_READ_TEAM
+from ..auth.permissions import TASK_CREATE, USER_MANAGE_TEAM, has_permission
 
 router = APIRouter(prefix="/api/visit-logs", tags=["visit-logs"])
 
 
 @router.get("", response_model=list[VisitLogResponse])
 async def list_visit_logs(
-    lead_id: str | None = None, current_user: UserProfileDTO = Depends(requires_permission(TASK_READ_TEAM))
+    lead_id: str | None = None, current_user: UserProfileDTO = Depends(requires_permission(TASK_CREATE))
 ) -> list[VisitLogResponse]:
-    """Lists visit logs, optionally filtered by lead. Restricted to Manager/Admin."""
-    success, res = await visit_log_service.list_logs(lead_id=lead_id)
+    """Lists visit logs. Users with USER_MANAGE_TEAM view team logs; others view their own logs."""
+    can_read_team = has_permission(current_user.model_dump(), USER_MANAGE_TEAM)
+    scoped_user_id = None if can_read_team else current_user.id
+    success, res = await visit_log_service.list_logs(lead_id=lead_id, user_id=scoped_user_id)
     if not success:
         raise HTTPException(status_code=500, detail=str(res))
     return cast(list[VisitLogResponse], res if isinstance(res, list) else [])
@@ -36,6 +38,7 @@ async def create_visit_log(
     latitude: float | None = Form(None),
     longitude: float | None = Form(None),
     location_address: str | None = Form(None),
+    summary: str | None = Form(None),
     audio_file: UploadFile | None = File(None),
     current_user: UserProfileDTO = Depends(requires_permission(TASK_CREATE)),
 ) -> VisitLogResponse:
@@ -52,6 +55,7 @@ async def create_visit_log(
         "latitude": latitude,
         "longitude": longitude,
         "location_address": location_address or company_name,
+        "summary": summary,
     }
 
     from src.server.services.visit_log_service import VisitLogDataDict

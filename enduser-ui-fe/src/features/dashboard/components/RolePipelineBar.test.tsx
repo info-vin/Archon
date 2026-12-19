@@ -6,12 +6,16 @@ import { RolePipelineBar } from './RolePipelineBar';
 const mockGetLeads = vi.fn();
 const mockUpdateLead = vi.fn();
 const mockGetBlogPosts = vi.fn();
+const mockGetVisitLogs = vi.fn();
+const mockCreateVisitLog = vi.fn();
 
 vi.mock('@/services/api', () => ({
   api: {
     getLeads: (...args: unknown[]) => mockGetLeads(...args),
     updateLead: (...args: unknown[]) => mockUpdateLead(...args),
     getBlogPosts: (...args: unknown[]) => mockGetBlogPosts(...args),
+    getVisitLogs: (...args: unknown[]) => mockGetVisitLogs(...args),
+    createVisitLog: (...args: unknown[]) => mockCreateVisitLog(...args),
   },
 }));
 
@@ -19,6 +23,8 @@ describe('RolePipelineBar (Phase 7.1 Wave 4)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUpdateLead.mockResolvedValue({ lead: { id: 'l1', status: 'contacted' } });
+    mockGetVisitLogs.mockResolvedValue([{ id: 'v0', lead_id: 'l2' }]);
+    mockCreateVisitLog.mockResolvedValue({ id: 'v1', lead_id: 'l1' });
   });
 
   it('uses backend SSOT stalled threshold and lets Alice mark a stalled lead contacted', async () => {
@@ -53,6 +59,13 @@ describe('RolePipelineBar (Phase 7.1 Wave 4)', () => {
     fireEvent.click(screen.getByRole('button', { name: '標記 靜安健康 已聯絡' }));
     await waitFor(() => {
       expect(mockUpdateLead).toHaveBeenCalledWith('l1', { status: 'contacted' });
+    });
+
+    expect(screen.getByTestId('visit-logs-count')).toHaveTextContent('拜訪/會議 1');
+    fireEvent.click(screen.getByRole('button', { name: '記錄 靜安健康 拜訪' }));
+    await waitFor(() => {
+      expect(mockCreateVisitLog).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('visit-logs-count')).toHaveTextContent('拜訪/會議 2');
     });
   });
 

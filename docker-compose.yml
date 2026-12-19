@@ -133,7 +133,7 @@ services:
       - ARCHON_SERVER_PORT=${ARCHON_SERVER_PORT:-8181}
       - ARCHON_AGENTS_PORT=${ARCHON_AGENTS_PORT:-8052}
       - MCP_ENABLED_MODULES=${MCP_ENABLED_MODULES:-}
-      - MCP_DISABLED_MODULES=${MCP_DISABLED_MODULES:-}
+      - MCP_DISABLED_MODULES=${MCP_DISABLED_MODULES:-notebooklm,google_drive,design,infra,feature}
     networks:
       - app-network
     extra_hosts:

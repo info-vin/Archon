@@ -287,7 +287,7 @@ class CrawlingService(BaseRepository):
             register_orchestration(self.progress_id, self)
 
         if wait:
-            await self.orchestrator.run(cast(dict[str, Any], request), task_id)
+            await self.orchestrator.run(cast(dict[str, Any], request), task_id, raise_on_error=True)
             return {
                 "task_id": task_id,
                 "status": "completed",

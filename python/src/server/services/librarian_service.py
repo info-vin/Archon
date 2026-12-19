@@ -136,3 +136,8 @@ class LibrarianService:
 
     async def archive_style_critique(self, post_title: str, original_content: str, review_notes: str) -> str:
         return await self.business_archiver.archive_style_critique(post_title, original_content, review_notes)
+
+    async def archive_verified_case_study(
+        self, post_id: str, title: str, content: str, excerpt: str = ""
+    ) -> str:
+        return await self.business_archiver.archive_verified_case_study(post_id, title, content, excerpt)

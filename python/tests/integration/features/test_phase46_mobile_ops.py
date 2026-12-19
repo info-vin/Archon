@@ -45,3 +45,17 @@ def test_visit_log_fetch_user(mock_admin):
         mock_list.return_value = (True, [])
         res = client.get("/api/visit-logs?lead_id=l1")
         assert res.status_code == 200
+        mock_list.assert_called_once_with(lead_id="l1", user_id=None)
+
+
+def test_visit_log_fetch_sales_scoped_to_own_user():
+    sales_user = UserProfileDTO(id="alice-id", role="sales", department="Sales")
+    app.dependency_overrides[get_current_user] = lambda: sales_user
+    try:
+        with patch("src.server.api_routes.visit_log_api.visit_log_service.list_logs") as mock_list:
+            mock_list.return_value = (True, [{"id": "v1", "user_id": "alice-id", "lead_id": "l1"}])
+            res = client.get("/api/visit-logs?lead_id=l1")
+            assert res.status_code == 200
+            mock_list.assert_called_once_with(lead_id="l1", user_id="alice-id")
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

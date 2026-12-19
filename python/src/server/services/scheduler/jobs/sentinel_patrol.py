@@ -205,7 +205,11 @@ async def run_business_sentinel() -> bool:
                 fallback_score=int(post.get("ai_score") or 0),
             )
             if passed:
-                blog_lifecycle.approve_and_publish(str(post["id"]), score=score)
+                pub_ok, _ = blog_lifecycle.approve_and_publish(str(post["id"]), score=score)
+                if pub_ok:
+                    from ...marketing.blog_lifecycle_service import schedule_verified_case_archive
+
+                    schedule_verified_case_archive(supabase, str(post["id"]), post, score=score)
                 repo.execute_query(
                     supabase.table("archon_logs").insert(
                         {

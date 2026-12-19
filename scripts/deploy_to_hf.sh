@@ -66,6 +66,7 @@ cp Dockerfile.server Dockerfile
 echo "4.5 Enabling MCP and Agents in Dockerfile for Hugging Face..."
 echo "" >> Dockerfile
 echo "ENV START_MCP=true" >> Dockerfile
+echo "ENV MCP_DISABLED_MODULES=notebooklm,google_drive,design,infra,feature" >> Dockerfile
 echo "ENV START_AGENTS=true" >> Dockerfile
 echo "ENV AGENTS_SERVICE_URL=http://127.0.0.1:8052" >> Dockerfile
 

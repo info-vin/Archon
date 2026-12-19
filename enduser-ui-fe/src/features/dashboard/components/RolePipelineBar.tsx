@@ -34,6 +34,8 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
 
   const [leads, setLeads] = useState<LeadRow[] | null>(null);
   const [blogs, setBlogs] = useState<BlogRow[] | null>(null);
+  const [visitCount, setVisitCount] = useState<number>(0);
+  const [visitError, setVisitError] = useState<string | null>(null);
   const [expandSales, setExpandSales] = useState(false);
   const [expandBlogs, setExpandBlogs] = useState(false);
   const [updatingLeadId, setUpdatingLeadId] = useState<string | null>(null);
@@ -47,6 +49,13 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
         tasks.push(
           api.getLeads().then((rows) => {
             if (active && Array.isArray(rows)) setLeads(rows as LeadRow[]);
+          }).catch(() => undefined)
+        );
+      }
+      if (showSales && typeof api.getVisitLogs === 'function') {
+        tasks.push(
+          api.getVisitLogs().then((rows) => {
+            if (active && Array.isArray(rows)) setVisitCount(rows.length);
           }).catch(() => undefined)
         );
       }
@@ -83,14 +92,34 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
     }
   };
 
+  const handleLogVisit = async (lead: LeadRow) => {
+    if (typeof api.createVisitLog !== 'function') return;
+    setUpdatingLeadId(lead.id);
+    setVisitError(null);
+    try {
+      const formData = new FormData();
+      formData.append('lead_id', lead.id);
+      if (lead.company_name) formData.append('company_name', lead.company_name);
+      formData.append('summary', `與 ${lead.company_name || lead.id} 進行商務拜訪／線上會議跟進`);
+      await api.createVisitLog(formData);
+      setVisitCount((c) => c + 1);
+    } catch {
+      setVisitError('拜訪紀錄寫入失敗，請稍後再試。');
+    } finally {
+      setUpdatingLeadId(null);
+    }
+  };
+
   if ((!showSales || !leads) && (!showMarketing || !blogs)) {
     return null;
   }
 
   const qualifiedLeads = (leads || []).filter((r) => String(r.status || '').toLowerCase() === 'qualified');
   const stalledLeads = qualifiedLeads.filter((r) => Boolean(r.is_stalled));
-  const contactedCount = (leads || []).filter((r) => String(r.status || '').toLowerCase() === 'contacted').length;
+  const contactedLeads = (leads || []).filter((r) => String(r.status || '').toLowerCase() === 'contacted');
+  const contactedCount = contactedLeads.length;
   const dormantCount = (leads || []).filter((r) => String(r.status || '').toLowerCase() === 'dormant').length;
+  const actionableSalesLeads = [...stalledLeads, ...contactedLeads];
   const thresholdDays = leads?.find((r) => typeof r.stalled_threshold_days === 'number')?.stalled_threshold_days;
 
   const reviewBlogs = (blogs || []).filter((b) => String(b.status || '').toLowerCase() === 'review');
@@ -121,6 +150,9 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
                 {thresholdDays ? `滯留 ≥${thresholdDays}天` : '滯留'} {stalledLeads.length}
               </button>
               <span className="px-2 py-0.5 rounded bg-muted text-muted-foreground">跟進中 {contactedCount}</span>
+              <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300" data-testid="visit-logs-count">
+                拜訪/會議 {visitCount}
+              </span>
               {dormantCount > 0 && (
                 <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
                   休眠 {dormantCount}
@@ -131,40 +163,57 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
 
           {expandSales && (
             <div className="pt-2 border-t border-border space-y-2" data-testid="stalled-leads-drawer">
-              {stalledLeads.length === 0 ? (
-                <p className="text-xs text-muted-foreground">目前無滯留高意向潛客。</p>
+              {visitError && (
+                <p role="alert" className="text-xs text-red-700 dark:text-red-300">{visitError}</p>
+              )}
+              {actionableSalesLeads.length === 0 ? (
+                <p className="text-xs text-muted-foreground">目前無滯留或跟進中高意向潛客。</p>
               ) : (
-                stalledLeads.slice(0, 5).map((lead) => (
-                  <div key={lead.id} className="flex flex-wrap items-center justify-between gap-2 text-xs bg-muted/40 rounded px-2.5 py-1.5">
-                    <div className="min-w-0">
-                      <span className="font-medium text-foreground">{lead.company_name || '未命名企業'}</span>
-                      {lead.job_title && <span className="text-muted-foreground ml-1.5">{lead.job_title}</span>}
-                      {typeof lead.stalled_days === 'number' && (
-                        <span className="text-red-700 dark:text-red-300 ml-1.5">({lead.stalled_days}天)</span>
-                      )}
+                actionableSalesLeads.slice(0, 5).map((lead) => {
+                  const isContacted = String(lead.status || '').toLowerCase() === 'contacted';
+                  return (
+                    <div key={lead.id} className="flex flex-wrap items-center justify-between gap-2 text-xs bg-muted/40 rounded px-2.5 py-1.5">
+                      <div className="min-w-0 truncate">
+                        <span className="font-medium text-foreground">{lead.company_name || '未命名企業'}</span>
+                        {lead.job_title && <span className="text-muted-foreground ml-1.5">{lead.job_title}</span>}
+                        {typeof lead.stalled_days === 'number' && !isContacted && (
+                          <span className="text-red-700 dark:text-red-300 ml-1.5">({lead.stalled_days}天)</span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {!isContacted && (
+                          <button
+                            type="button"
+                            disabled={updatingLeadId === lead.id}
+                            aria-label={`標記 ${lead.company_name || lead.id} 已聯絡`}
+                            onClick={() => void handleLeadTransition(lead.id, 'contacted')}
+                            className="px-2 py-0.5 rounded bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                          >
+                            已聯絡
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={updatingLeadId === lead.id}
+                          aria-label={`記錄 ${lead.company_name || lead.id} 拜訪`}
+                          onClick={() => void handleLogVisit(lead)}
+                          className="px-2 py-0.5 rounded bg-blue-600 text-white hover:opacity-90 disabled:opacity-50"
+                        >
+                          記錄拜訪
+                        </button>
+                        <button
+                          type="button"
+                          disabled={updatingLeadId === lead.id}
+                          aria-label={`封存 ${lead.company_name || lead.id}`}
+                          onClick={() => void handleLeadTransition(lead.id, 'archived')}
+                          className="px-2 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground disabled:opacity-50"
+                        >
+                          封存
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={updatingLeadId === lead.id}
-                        aria-label={`標記 ${lead.company_name || lead.id} 已聯絡`}
-                        onClick={() => void handleLeadTransition(lead.id, 'contacted')}
-                        className="px-2 py-0.5 rounded bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                      >
-                        已聯絡
-                      </button>
-                      <button
-                        type="button"
-                        disabled={updatingLeadId === lead.id}
-                        aria-label={`封存 ${lead.company_name || lead.id}`}
-                        onClick={() => void handleLeadTransition(lead.id, 'archived')}
-                        className="px-2 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground disabled:opacity-50"
-                      >
-                        封存
-                      </button>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

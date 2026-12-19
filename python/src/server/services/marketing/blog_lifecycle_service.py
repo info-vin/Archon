@@ -266,3 +266,36 @@ async def generate_branded_cover_url(
         return fallback_url
     except Exception:
         return fallback_url
+
+
+def schedule_verified_case_archive(
+    supabase_client: Any,
+    post_id: str,
+    post_data: dict[str, Any] | None = None,
+    *,
+    score: int | None = None,
+) -> bool:
+    """DRY SSOT helper: schedule RAG verified_case_study archival for published posts meeting RagConfig threshold."""
+    try:
+        import asyncio
+
+        from ...schemas.settings import RagConfig
+        from ..librarian_service import LibrarianService
+        from ..settings_service import load_settings_model
+
+        data = post_data if isinstance(post_data, dict) else {}
+        rag_cfg = load_settings_model(RagConfig, supabase_client)
+        effective_score = score if score is not None else data.get("ai_score")
+        if effective_score is not None and int(effective_score) < rag_cfg.knowledge_auto_archive_min_score:
+            return False
+        asyncio.create_task(
+            LibrarianService(supabase_client).archive_verified_case_study(
+                post_id=post_id,
+                title=str(data.get("title") or "Untitled"),
+                content=str(data.get("content") or ""),
+                excerpt=str(data.get("excerpt") or ""),
+            )
+        )
+        return True
+    except Exception:
+        return False

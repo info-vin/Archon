@@ -120,7 +120,8 @@ export const handlers = [
       { key: 'SCORING_RELEVANCE', value: '30', category: 'lead_scoring', description: 'Relevance weight' }
   ])),
   http.get('*/api/marketing/manager/alerts', () => HttpResponse.json([])),
-  http.post('*/api/visit-logs/', () => HttpResponse.json({ summary: 'Mock AI Summary', voice_transcript: 'Mock transcript' })),
+  http.get('*/api/visit-logs', () => HttpResponse.json([])),
+  http.post('*/api/visit-logs', () => HttpResponse.json({ summary: 'Mock AI Summary', voice_transcript: 'Mock transcript' })),
   http.get('*/api/visit-logs/attendance/status', () => HttpResponse.json({ status: 'clocked_out', logs: [] })),
   http.get('*/api/system/prompts', () => HttpResponse.json([])),
   

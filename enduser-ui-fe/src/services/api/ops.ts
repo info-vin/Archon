@@ -83,13 +83,13 @@ export const opsApi = {
     return { indexed_count: 0, total_files: 0 };
   },
 
-  async getVisitLogs(userId?: string): Promise<any[]> {
-    const query = userId ? `?user_id=${userId}` : '';
-    return await callAPI<any[]>(`/api/visit-logs/${query}`);
+  async getVisitLogs(leadId?: string): Promise<any[]> {
+    const query = leadId ? `?lead_id=${encodeURIComponent(leadId)}` : '';
+    return await callAPI<any[]>(`/api/visit-logs${query}`);
   },
 
   async createVisitLog(formData: FormData): Promise<any> {
-    return await callAPI('/api/visit-logs/', {
+    return await callAPI('/api/visit-logs', {
         method: 'POST',
         body: formData
     });

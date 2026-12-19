@@ -291,6 +291,27 @@ class SalesPitchGenerator:
             except Exception as log_err:
                 logger.warning(f"SalesPitchGenerator: Failed to log pitch tokens: {log_err}")
 
+            # Archive high-scoring pitches into RAG sales_playbook (SSOT threshold, fail-open)
+            try:
+                from ...schemas.settings import RagConfig
+                from ..librarian_service import LibrarianService
+                from ..settings_service import load_settings_model
+
+                rag_cfg = load_settings_model(RagConfig, self.supabase_client)
+                if (
+                    bool(pitch_text and pitch_text.strip())
+                    and pitch_text != "AI Error"
+                    and ai_score is not None
+                    and ai_score >= rag_cfg.knowledge_auto_archive_min_score
+                ):
+                    asyncio.create_task(
+                        LibrarianService(self.supabase_client).archive_sales_pitch(
+                            company=company, job_title=job_title, content=pitch_text, references=[]
+                        )
+                    )
+            except Exception as arch_err:
+                logger.warning(f"SalesPitchGenerator: Failed to schedule pitch archive: {arch_err}")
+
             return {
                 "content": pitch_text,
                 "ai_score": ai_score,

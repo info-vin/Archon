@@ -79,10 +79,14 @@ class VisitLogService(BaseRepository):
     def __init__(self, supabase_client: Client | None = None) -> None:
         super().__init__(supabase_client or get_supabase_client())
 
-    async def list_logs(self, lead_id: str | None = None) -> tuple[bool, list[VisitLogReturnDict] | str]:
+    async def list_logs(
+        self, lead_id: str | None = None, user_id: str | None = None
+    ) -> tuple[bool, list[VisitLogReturnDict] | str]:
         q = self.supabase_client.table("visit_logs").select("*")
         if lead_id:
             q = q.eq("lead_id", lead_id)
+        if user_id:
+            q = q.eq("user_id", user_id)
         query = q.order("created_at", desc=True)
 
         success, res = self.execute_query(query, "Failed to list logs")

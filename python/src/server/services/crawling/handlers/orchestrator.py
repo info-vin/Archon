@@ -36,7 +36,9 @@ class CrawlOrchestrator:
     def __init__(self, service: "CrawlingService") -> None:
         self.service = service
 
-    async def run(self, request: dict[str, Any], task_id: str) -> None:
+    async def run(
+        self, request: dict[str, Any], task_id: str, *, raise_on_error: bool = False
+    ) -> dict[str, Any]:
         """
         Async orchestration that runs in the main event loop.
         """
@@ -171,6 +173,9 @@ class CrawlOrchestrator:
                 code_examples_found=code_examples_count,
             )
 
+            if raise_on_error and actual_chunks_stored <= 0:
+                raise RuntimeError(f"Crawl completed with 0 stored chunks for {url}")
+
             await update_mapped_progress(
                 "completed",
                 100,
@@ -196,6 +201,12 @@ class CrawlOrchestrator:
             if self.service.progress_id:
                 unregister_orchestration(self.service.progress_id)
 
+            return {
+                "status": "completed",
+                "chunks_stored": actual_chunks_stored,
+                "source_id": storage_results.get("source_id", ""),
+            }
+
         except asyncio.CancelledError:
             safe_logfire_info(f"Crawl operation cancelled | progress_id={self.service.progress_id}")
             await self.service._handle_progress_update(
@@ -208,6 +219,9 @@ class CrawlOrchestrator:
             )
             if self.service.progress_id:
                 unregister_orchestration(self.service.progress_id)
+            if raise_on_error:
+                raise
+            return {"status": "cancelled", "chunks_stored": 0}
         except Exception as e:
             logger.error("Async crawl orchestration failed", exc_info=True)
             safe_logfire_error(f"Async crawl orchestration failed | error={str(e)}")
@@ -219,3 +233,6 @@ class CrawlOrchestrator:
                 await self.service.progress_tracker.error(error_message)
             if self.service.progress_id:
                 unregister_orchestration(self.service.progress_id)
+            if raise_on_error:
+                raise
+            return {"status": "error", "chunks_stored": 0, "error": str(e)}

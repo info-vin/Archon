@@ -90,6 +90,12 @@ class ApprovalManager(BaseRepository):
                     asyncio.create_task(sync_blog_approval_to_telegram(item_id, action, notes))
                 except Exception as sync_err:
                     logger.debug(f"ApprovalManager: Telegram sync schedule skipped for {item_id}: {sync_err}")
+            if action == "approve" and success:
+                rows = res.get("data") if isinstance(res, dict) else None
+                post_data = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+                from .blog_lifecycle_service import schedule_verified_case_archive
+
+                schedule_verified_case_archive(self.supabase_client, item_id, post_data)
             if action != "approve" and notes and success:
                 rows = res.get("data") if isinstance(res, dict) else None
                 post_data = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}

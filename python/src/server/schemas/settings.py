@@ -267,6 +267,15 @@ class RagConfig(BaseModel):
     agents_enabled: bool = Field(default=False, alias="AGENTS_ENABLED")
     use_reranking: bool = Field(default=False, alias="USE_RERANKING")
     sentinel_rag_match_count: int = Field(default=2, alias="SENTINEL_RAG_MATCH_COUNT")
+    knowledge_allowed_categories: str = Field(
+        default="offering_architecture,verified_case_study,sales_playbook,editorial_constraint",
+        alias="KNOWLEDGE_ALLOWED_CATEGORIES",
+    )
+    knowledge_ttl_days: int = Field(default=90, alias="KNOWLEDGE_TTL_DAYS")
+    knowledge_auto_archive_min_score: int = Field(default=85, alias="KNOWLEDGE_AUTO_ARCHIVE_MIN_SCORE")
+
+    def allowed_category_list(self) -> list[str]:
+        return [c.strip() for c in self.knowledge_allowed_categories.split(",") if c.strip()]
 
 
 class ProjectConfig(BaseModel):

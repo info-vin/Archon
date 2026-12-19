@@ -33,6 +33,13 @@ class BusinessArchiver:
         self.supabase = supabase or get_supabase_client()
         self.repo = repo or KnowledgeRepository(self.supabase)
 
+    async def _generate_valid_embedding(self, text: str, context: str) -> list[float]:
+        """Generate a non-empty, non-zero embedding vector; fail fast to avoid storing null/corrupted embeddings."""
+        vector = await create_embedding((text or "")[:8000])
+        if not vector or not any(v != 0 for v in vector):
+            raise ValueError(f"Invalid or empty embedding generated for {context}")
+        return vector
+
     async def archive_sales_pitch(self, company: str, job_title: str, content: str, references: list[str]) -> str:
         """
         Archives a generated sales pitch into the knowledge base.
@@ -64,34 +71,35 @@ class BusinessArchiver:
 
             logger.info(f"Librarian: Archiving pitch | source_id={source_id} | company={company}")
 
-            # 3. Create Source Info (archon_sources)
+            # 3. Generate valid embedding BEFORE writing source/page (fail-fast: never store null/zero embeddings)
+            embedding_vector = await self._generate_valid_embedding(content, f"pitch:{source_id}")
+
+            # 4. Create Source Info (archon_sources)
             await update_source_info(
                 client=self.supabase,
                 source_id=source_id,
                 summary=summary,
                 word_count=word_count,
                 content=content,
-                knowledge_type="sales_pitch",
+                knowledge_type="sales_playbook",
                 tags=tags,
                 source_display_name=title,
             )
 
-            # 4. Insert Content (archon_crawled_pages)
-            try:
-                embedding_vector = await create_embedding(content)
-            except Exception as e:
-                logger.error(f"Librarian: Failed to generate embedding for pitch {source_id} | error={str(e)}")
-                embedding_vector = None
-
+            # 5. Insert Content (archon_crawled_pages)
             page_data = {
                 "source_id": source_id,
                 "url": f"generated://pitch/{source_id}",
                 "chunk_number": 0,
                 "content": content,
                 "embedding": embedding_vector,
-                "metadata": {**metadata, "title": title},
+                "metadata": {**metadata, "title": title, "category": "sales_playbook", "department": "Sales"},
             }
 
+            self.repo.execute_query(
+                self.supabase.table("archon_crawled_pages").delete().eq("source_id", source_id),  # 合法
+                f"Clear prior chunks for {source_id}",
+            )
             self.repo.insert_crawled_page(page_data)
 
             # 5. Record version
@@ -164,18 +172,18 @@ class BusinessArchiver:
                 f"## Full Context\n{content}"
             )
 
+            embedding_vector = await self._generate_valid_embedding(full_content, f"failure:{source_id}")
             await update_source_info(
                 client=self.supabase,
                 source_id=source_id,
                 summary=summary,
                 word_count=len(full_content.split()),
                 content=full_content,
-                knowledge_type="failure_analysis",
+                knowledge_type="sales_playbook",
                 tags=tags,
                 source_display_name=title,
             )
 
-            embedding_vector = await create_embedding(full_content[:8000])
             page_data = {
                 "source_id": source_id,
                 "url": f"analysis://failure/{source_id}",
@@ -190,6 +198,10 @@ class BusinessArchiver:
                     **(metadata or {}),
                 },
             }
+            self.repo.execute_query(
+                self.supabase.table("archon_crawled_pages").delete().eq("source_id", source_id),  # 合法
+                f"Clear prior chunks for {source_id}",
+            )
             self.repo.insert_crawled_page(page_data)
 
             return source_id
@@ -235,30 +247,88 @@ class BusinessArchiver:
                 f"## Extracted Constraints\n{extracted_rules}\n"
             )
 
+            embedding_vector = await self._generate_valid_embedding(full_lesson, f"style:{source_id}")
             await update_source_info(
                 client=self.supabase,
                 source_id=source_id,
                 summary=summary,
                 word_count=len(full_lesson.split()),
                 content=full_lesson,
-                knowledge_type="brand_voice",
+                knowledge_type="editorial_constraint",
                 tags=tags,
                 source_display_name=f"Style Lesson: {post_title}",
             )
 
-            embedding_vector = await create_embedding(full_lesson[:8000])
             page_data = {
                 "source_id": source_id,
                 "url": f"lesson://style/{source_id}",
                 "chunk_number": 0,
                 "content": full_lesson,
                 "embedding": embedding_vector,
-                "metadata": {"type": "style_constraint", "tags": tags, "post_title": post_title},
+                "metadata": {
+                    "type": "style_constraint",
+                    "category": "editorial_constraint",
+                    "department": "Marketing",
+                    "tags": tags,
+                    "post_title": post_title,
+                },
             }
+            self.repo.execute_query(
+                self.supabase.table("archon_crawled_pages").delete().eq("source_id", source_id),  # 合法
+                f"Clear prior chunks for {source_id}",
+            )
             self.repo.insert_crawled_page(page_data)
 
             return source_id
 
         except Exception as e:
             logger.error(f"Librarian: Failed to archive style critique: {e}")
+            return ""
+
+    async def archive_verified_case_study(
+        self, post_id: str, title: str, content: str, excerpt: str = ""
+    ) -> str:
+        """Archive an approved published blog post into RAG as a verified B2B case study."""
+        try:
+            safe_id = "".join(c for c in post_id if c.isalnum() or c == "-")[:24]
+            source_id = f"case-{safe_id}"
+            summary = (excerpt or title)[:240]
+            tags = ["verified_case_study", "published_blog", "b2b_case"]  # 合法
+            full_text = f"# {title}\n\n{content}".strip()
+
+            embedding_vector = await self._generate_valid_embedding(full_text, f"case:{source_id}")
+            await update_source_info(
+                client=self.supabase,
+                source_id=source_id,
+                summary=summary,
+                word_count=len(full_text.split()),
+                content=full_text,
+                knowledge_type="verified_case_study",
+                tags=tags,
+                source_display_name=title,
+            )
+            self.repo.execute_query(
+                self.supabase.table("archon_crawled_pages").delete().eq("source_id", source_id),  # 合法
+                f"Clear prior chunks for {source_id}",
+            )
+            self.repo.insert_crawled_page(
+                {
+                    "source_id": source_id,
+                    "url": f"blog://verified/{post_id}",
+                    "chunk_number": 0,
+                    "content": full_text,
+                    "embedding": embedding_vector,
+                    "metadata": {
+                        "category": "verified_case_study",
+                        "department": "Marketing",
+                        "post_id": post_id,
+                        "title": title,
+                        "tags": tags,
+                        "verified": True,
+                    },
+                }
+            )
+            return source_id
+        except Exception as e:
+            logger.error(f"Librarian: Failed to archive verified case study {post_id}: {e}")
             return ""

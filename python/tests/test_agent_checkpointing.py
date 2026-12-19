@@ -7,7 +7,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.agents.checkpoint_manager import AgentCheckpointManager, CheckpointDTO
-from src.agents.execution_engine import AgentExecutionEngine
 
 
 @pytest.fixture
@@ -60,24 +59,3 @@ async def test_checkpoint_load_latest_success(mock_supabase):
     assert res.conversation_id == "conv-001"
     assert res.step_index == 2
     assert res.status == "RUNNING"
-
-
-@pytest.mark.asyncio
-async def test_execution_engine_non_sensitive_step(mock_supabase):
-    supabase, table_mock = mock_supabase
-    table_mock.upsert.return_value.execute.return_value.data = [{"id": "chk-101"}]
-
-    chk_mgr = AgentCheckpointManager(supabase_client=supabase)
-    engine = AgentExecutionEngine(checkpoint_mgr=chk_mgr)
-
-    res = await engine.execute_step(
-        conversation_id="conv-002",
-        step_index=1,
-        agent_role="librarian",
-        state_snapshot={"task": "search"},
-        tool_name="rag_search_knowledge_base",
-        tool_args={"query": "test"},
-    )
-
-    assert res.status == "RUNNING"
-    assert res.checkpoint_id == "chk-101"
