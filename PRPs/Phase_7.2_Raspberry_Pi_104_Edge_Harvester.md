@@ -1,6 +1,6 @@
 # Phase 7.2: Raspberry Pi 4 無 Docker 104 邊緣爬蟲與 HF 單一入口收斂 PRP
 
-**Status**: Implemented (Pending final Pi live push & commit) — 已完成 SSH 探針、`env/YAML/Supabase/HF log` 稽核與雙次 Code Review  
+**Status**: Live on `pi4` (`e83ce9f3`, 每日 `09:30 CST` 排程運行中；僅剩連續 3 天 `archon_logs` 觀察待完成)  
 **Date**: 2026-12-19  
 **Evidence Base**: `pi4.local` SSH 實機探針 × `git log`（`6de5da00`, `14008af3`, `d63cfc7b`, `eb911d96`, `c775390b`, `7075b1ba`, `a6d1be91`, `8661ecc2`）× Cloud Supabase 14 天遙測
 
@@ -20,9 +20,9 @@
 
 ## 2. 既有代碼斷層（動手前已抓出的 4 個坑）
 
-1. **`job104_client.py:245-246` 隱性 DB 依賴**：`create_session()` 內直接呼叫 `SettingsService().get_setting("CRAWLER_PROXY_URL")`。樹莓派為無狀態邊緣節點（不配 Supabase 金鑰），直接呼叫會引發不必要的 DB 查詢／警告；需改為可選注入（預設走 `os.getenv("CRAWLER_PROXY_URL")` 或參數傳入）。
+1. **`job104_client.py:245-246` 隱性 DB 依賴**：`create_session()` 內直接呼叫 `SettingsService().get_setting("CRAWLER_PROXY_URL")`。樹莓派為無狀態邊緣節點（不配 Supabase 金鑰），需改為可選注入（由外層腳本 `grok_vm_lead_harvester.py` 讀取 `os.getenv("CRAWLER_PROXY_URL")` 後傳入，符合 `phase_audit` Step 9）。
 2. **關鍵字與 SSOT 脫鉤**：`scripts/grok_vm_lead_harvester.py:64-67` 只讀 `--keywords` / `GROK_HARVESTER_KEYWORDS`，不會讀取 DB SSOT 的 `CRAWLER_JOB_KEYWORDS`（`8661ecc2`）與 `CRAWLER_104_AREA_CODES`。
-3. **缺少單次節流與停抓保護**：樹莓派抓回後若一次 POST `50–100` 筆進 `/internal/leads/ingest`，HF `JobBoardService.identify_leads_and_save()` 會瞬間連續打 Gemini 觸發 `429`/`503`；需限制 `--batch-size 15~25`、維持 `6~17s` 隨機延遲，並遇 HTTP `403/429/503` 立即停止當次排程（對齊 `eb911d96`）。
+3. **缺少單次節流與停抓保護**：樹莓派抓回後若一次 POST `50–100` 筆進 `/internal/leads/ingest`，HF `JobBoardService.identify_leads_and_save()` 會同步連續打 Gemini 造成逾時與 `429`/`503`；實測固定 `--batch-size 10`、`timeout=180s`、維持 `6~17s` 隨機延遲，並遇 HTTP `403/429/503` 立即停止當次排程（對齊 `eb911d96`）。
 4. **雙邊重複抓職缺（已驗證既有保護）**：經查 HF run log 與 [utils.py#L214-L215](file:///Users/vincenta/GoogleKwok022/Archon/python/src/server/services/scheduler/utils.py#L214-L215)，HF Space 已內建 `Skipped in remote cloud environment` 自動跳過 `alice_auto_fetch`，無須另造開關。
 
 ---
@@ -47,7 +47,7 @@
 
 - [x] `pi4.local` 執行 `~/archon-harvester/.venv/bin/python grok_vm_lead_harvester.py --dry-run` 實抓職缺 `2` 筆，日誌寫入 `/mnt/ssd/archon-harvester/logs/dry_run_test.log`（驗證後已清理）。
 - [x] `pi4.local` 對 HF `POST /internal/leads/ingest` 實推 1 小批（`2` 筆，帶 `ARCHON_INTERNAL_TOKEN`）回傳 **`200 OK`**（`received: 2, saved: 0`，無 `401/403/422`；`e45765c8` 自動 `git pull` 驗證通過）。
-- [ ] `pi4.local` 實推 **多批／中批量（`batch_size=10`, `timeout=180s`）** 完整送完，無 `ReadTimeout`、無 stderr 遺失。
+- [x] `pi4.local` 實推 **多批／中批量（`20` 筆 = `2×10`, `timeout=180s`）** 完整送完：`Batch 1/2` `57.0s`、`Batch 2/2` `58.8s`（均值 `5.79s/筆`，推導 `30s` 上限 `5.18` 筆、`150` 筆約 `30–35` 分鐘於 `10:05` 前結束）；雲端實查 `token_usage` 新增 `17` 筆（`ALICE_LEAD_DECISION: 15`, `ALICE_HYDE_BASELINE: 2`）、`archon_logs` 新增 `19` 筆真實篩選紀錄，零 `ReadTimeout`、零 `429`、零 stderr 遺失。
 - [x] `ruff check`、`mypy src/`（313 檔 0 錯）、`pytest`（`test_phase_5_23_leads_ingest` + `test_phase_5_13_security_and_crawler`）全綠。
 - [ ] `archon_logs` 連續 3 天無雙邊重複抓職缺、無新增 `SalesBot 429`。（`crontab` 已掛每日 `09:30 CST`，待滿 3 天後實查）
 
