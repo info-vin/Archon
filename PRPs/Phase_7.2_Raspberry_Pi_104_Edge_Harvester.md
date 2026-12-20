@@ -63,3 +63,60 @@
 3. **修復（SSOT / DRY / 零硬編碼）**：
    - `grok_vm_lead_harvester.py`：`limit`/`max_pages` 預設改讀 `CrawlerJobConfig` SSOT；新增 `DEFAULT_INGEST_TIMEOUT_SECS = 180.0`（可由 `HARVESTER_INGEST_TIMEOUT_SECS` 覆寫）、`DEFAULT_INGEST_BATCH_SIZE = 10` 與逐批成功／失敗日誌。
    - `rpi_run_harvester.sh`：移除重複預設值 `10`/`1`/`25`（交由 Python SSOT），並將 `exec` 的 stdout/stderr 全部導向 `$LOG_FILE`。
+
+---
+
+## 6. 存活回檢閉環、分數回測實證與「閉環 vs 飛輪」邊界（`2026-12-20` 唯讀稽核）
+
+> **核心判定**：本階段補上 104 職缺存活回檢後，達成的是 **「資料衛生閉環（Closed Loop）」**，**尚非「飛輪（Flywheel）」**。飛輪需要真實業務結果（`contacted` / `visit_logs` / `won` / `lost`）持續回寫並校準篩選與評分；目前 `contacted=0`、`visit_logs=0`，飛輪仍缺燃料。
+
+### 6.1 實測證據（Zero Guessing）
+1. **104 下架訊號實測（`pi4` 住宅 IP + `Job104Crawler.get_headers()`）**：
+   - 104 關掉職缺**不是回 `404`**，而是回 **`HTTP 200` + `data.switch == "off"`**（`header.appearDate == None`）。
+   - `6` 筆現行 `qualified` 實測：`94ovx`（靜安健康股份有限公司／智慧AI照顧專案人員）為 **`switch=off`**（已下架但 DB 仍留 `qualified`）；其餘 `5` 筆（`98h4x`, `98d91`, `95nqv`, `98it7`, `978ow`）均為 `switch=on`。
+2. **`leads.enrichment_score` 回測實證（`n=107`：`QUALIFIED n=6` vs `REJECTED_REAL n=44`）**：
+   - 現有 `enrichment_score`：經歷 Phase 4.6（完整度）→ Phase 5.11.25（RAG 相似度）→ Phase 5.14（LLM 信心度）→ Phase 5.29（去前綴不拆欄）→ Phase 6.10（`fdc67845` 通勤加減分）共 **5 次改定義、0 次拆欄**；實測 `QUALIFIED` 均值 `68.3` vs `REJECTED_REAL` 均值 `70.2`，**Rank `AUC = 0.449`**（比擲硬幣差）。
+   - `EnrichmentService` 完整度公式（`base=20 + contact=20 + url=15 + web=10 + sal=10`）：實測 `unique=[35, 75]`、`mean=74.3`，`QUALIFIED` 與 `REJECTED_REAL` 均為 `75.0`，**`AUC = 0.500`**（零鑑別力，**不拆出 `completeness_score`**）。
+   - Phase 6.10 通勤加權（`compute_commute_adjusted_score`）：`AUC = 0.523`（趨近隨機）。
+   - **狀態字串不一致**：DB `107/107` 筆 `enrichment_status` 為 `"completed"`，但 `enrichment_service.py:54` 檢查 `"success"`（`0/107` 命中）。
+3. **「沒有窗口」實測根因（Cloud Supabase `n=107` + `pi4` 104 公開頁 + Gemini grounding 探針）**：
+   - DB 實測：`contact_email = 0/107`、`contact_phone = 0/107`、`email = 0/107`；`company_website = 105/107` 但 `6/6 qualified` 存的全是 `104.com.tw/company/...`（源自 `job104_client.py:76` 直接寫入 `header.custUrl`），`contact_name` 多為 HR 統稱（`人力資源部` / `人資部`）。
+   - `pi4` 實測 104 公開公司端點（`/company/{code}` SPA 殼、`/company/ajax/*` HTML fallback、`/api/companies/{code}` `404`、`/company/ajax/list` 無網址/電話/信箱、`/job/ajax/content/{jcode}` 5/5 皆 `contact.phone=[]` / `other=''`）：**`0/5` 可取得真實官網或窗口**。
+   - 複用既有 `SYSTEM_MODELS["GROUNDING_TEXT"]`（`models/gemini-2.5-flash-lite`）＋ `GoogleSearch()` 實測 5 家 `qualified`：總耗時 `~34s`（均速 `4.8s/家`、`in=942 / out=1,636` tokens），**`5/5` 找到候選真實官網與電話／信箱**；但 HTTP 實體核對揪出幻覺風險（`3/5` 無 `grounding_chunks`、`拓緯` `contact_page_url` 出現壞編碼 `%E聯絡我們`、`衛利` 缺 `https://`、`福又達` email 首頁未出現、`士盟` timeout、`衛利` `RemoteDisconnected`）。
+
+### 6.2 規格範圍（複用既有閉環，零新表、零新腳本、零新排程）
+- **Part A｜104 存活回檢契約（待實作）**
+  1. `python/src/server/services/crawling/clients/job104_client.py`：`JobDetailPayload` 新增 `is_open: bool | None`；`parse_job_detail_payload()` 解析 `data.switch`（`"on" -> True`、`"off" -> False`、其餘 `-> None`，fail-safe 不誤殺）；新增 `check_job_is_open_sync(session, job_url)` 複用既有 `_fetch_job_detail_payload_sync()`；**停止將 `104.com.tw/company/...` 寫入 `company_website`**。
+  2. `python/src/server/api_routes/internal_api.py`（複用 `_require_internal_token`）：
+     - `GET /internal/leads/active-urls`：回傳 `status = 'qualified'` 之 104 URL（`limit` 預設 `50`、上限 `100`）。
+     - `POST /internal/leads/mark-closed`：僅將 `status = 'qualified'` 且命中 `closed_urls` 者更新為 `status = 'archived'`、`auto_archived_reason = 'job_closed_104'`（**絕不覆蓋** `contacted` / `won` / `lost` / 已 `archived`），並複用 `log_patrol_event("leads_liveness_sync", "completed", ...)`。
+  3. `scripts/grok_vm_lead_harvester.py`：於既有 `run_harvester()` 尾端（非 `--dry-run`）回檢 active URLs（間隔 `1.5–3.0s`，遇 `CrawlerBlockedException` 立即中止且不誤封存）；`scripts/rpi_run_harvester.sh` 之 `SPARSE_PATHS` 已涵蓋，無須更動。
+- **Part B｜狀態與評分止血（不猜權重，誠實移除假訊號）**
+  1. `python/src/server/services/enrichment_service.py:54`：對齊 `"success"` 與 `"completed"`（統一常數）。
+  2. **停止用 `AUC=0.449` 的分數誤導業務**：在尚未累積真實 `contacted` / `visit_logs` / `won` / `lost` 標籤（`n >= 20`）前，**不臆測新權重**（避免製造第 6 套任意尺規），並禁止 `enrich_lead()` 以常數 `75`（`AUC=0.500`）覆蓋既有 `enrichment_score`。
+  3. **飛輪啟動前置條件（Human-in-the-Loop）**：待 Alice 寫入真實 `contacted` / `visit_logs` 與成敗結果後，再依實測標籤重新校準並回寫 `LeadTriage` 權重（對接 `Phase 7.1` Wave 3 L5 回饋記憶迴路）。
+- **Part C｜真官網與公開窗口驗證寫回規則（複用既有 SSOT，零造輪子、零硬編碼）**
+  1. **復用既有 SSOT 與 helper（嚴禁重造黑名單或驗證器）**：
+     - 網域黑名單唯一真理：`CrawlerJobConfig.non_official_website_domains`（`python/src/server/schemas/settings.py:190`）。
+     - 安全與官方網址判斷：`is_official_company_website(url, config)`（`python/src/server/services/marketing/sales_pitch.py:55`，已內建 `_is_safe_public_url` SSRF 防護）。
+     - 既有 0-Token 解析器：`resolve_official_website(company, current_url, config)`（`sales_pitch.py:75`，`telegram_lead_handlers.py:241` 已在呼叫）。
+  2. **觸發時機與兩段式查詢（省額度）**：
+     - 僅在 `status = 'qualified'` 且缺少 `is_official_company_website()` 合法官網／`contact_phone`／`contact_email` 時觸發（嚴禁對全量 104 職缺觸發）。
+     - 第一優先呼叫既有 `resolve_official_website()`（0 LLM token）；僅在其無法取得合法官網或需要補公開 `phone`/`email` 時，才呼叫既有 `SYSTEM_MODELS["GROUNDING_TEXT"]` ＋ `types.Tool(google_search=types.GoogleSearch())`。
+  3. **官網 URL 驗證門禁（Fail-Closed）**：
+     - 缺 scheme 時自動補 `https://`；跟隨轉址後仍須通過 `is_official_company_website(final_url, crawler_config)` 與 HTTP `200`。
+     - 逾時／斷線／非 `200`／命中黑名單者**不得寫入** `company_website`（亦不得將壞編碼 `contact_page_url` 寫入 DB）。
+  4. **電話／Email 實體核對門禁（Zero Hallucination）**：
+     - **禁止盲信 LLM JSON 直接入庫**：回傳之 `public_email`（大小寫不敏感）與 `public_phone`（取末 7 碼純數字比對）**必須在已驗證 `200` 之官網首頁或同網域聯絡頁 HTML/文字中實際出現**，方可寫入 `contact_email` / `contact_phone`。
+     - 無法在頁面實體核對者一律留 `null`（寧可空白，絕不寫假窗口）。
+  5. **連動影響已對帳（防改 A 漏 B）**：
+     - 停寫 `104.com.tw/company/...` 進 `company_website` 後：`sales_radar_patrol.py:133` 已安全 fallback 至 `source_job_url`；`sales_radar_patrol.py:189` 與 `telegram_lead_handlers.py:228` 之 `if not lead.get("company_website")` 將終於正確觸發補抓；`enrichment_service.py:118` 同步改用 `is_official_company_website()` 計分。
+
+### 6.3 驗收標準（待實作後逐項物理公證）
+- [ ] `job104_client` 單測涵蓋 `switch="on" -> True`、`"off" -> False`、缺失 `-> None`、`403` 拋 `CrawlerBlockedException`，且不將 `104.com.tw/company/...` 寫入 `company_website`。
+- [ ] `internal_api` 單測涵蓋 `401` / `403`、`active-urls` 過濾、`mark-closed` 僅封存 `qualified`（不動 `contacted`）且冪等。
+- [ ] `grok_vm_lead_harvester` 單測涵蓋僅送出明確 `False` 之 URL，遇 `CrawlerBlockedException` 立即中止且不送出封存。
+- [ ] `enrichment_service` 單測涵蓋 `"completed"` 正確早退，且不以常數完整度分數覆蓋既有 `enrichment_score`。
+- [ ] 真實官網／窗口驗證單測涵蓋：自動補 `https://`、拒絕人力銀行網域、非 `200`/逾時不寫入、`email`/`phone` 未在頁面比對到時一律留 `null`（對齊 `拓緯` 雙重命中通過、`福又達` 未命中 email 留空）。
+- [ ] `ruff check`、`mypy src/`、`pytest`、`preflight_cross_container.py`、`phase_audit.py --offline` 全綠。
+- [ ] 推送 `dev/twins` 並部署 HF 後，於 `pi4` 實跑一次回檢，驗證雲端 `94ovx`（靜安健康）自動轉為 `archived` + `job_closed_104`，其餘 `5` 筆保持 `qualified`。
