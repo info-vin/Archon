@@ -190,13 +190,24 @@ class TestGrokVmLeadHarvester:
         mock_response.raise_for_status = MagicMock()
         mock_response.json.return_value = {"status": "success", "received": 1, "saved": 1}
 
+        mock_active_response = MagicMock()
+        mock_active_response.raise_for_status = MagicMock()
+        mock_active_response.json.return_value = {"urls": []}
+
         mock_http = MagicMock(spec=httpx.AsyncClient)
         mock_http.post = AsyncMock(return_value=mock_response)
+        mock_http.get = AsyncMock(return_value=mock_active_response)
 
         cfg = load_harvester_config(dry_run=False, keywords_arg="RAG", limit=5, max_pages=1)
         result = await run_harvester(cfg, crawler=mock_crawler, http_client=mock_http)
 
-        assert result == {"status": "success", "harvested": 1, "received": 1, "saved": 1}
+        assert result == {
+            "status": "success",
+            "harvested": 1,
+            "received": 1,
+            "saved": 1,
+            "liveness": {"checked": 0, "closed": 0, "archived": 0},
+        }
         mock_http.post.assert_awaited_once()
         call_args = mock_http.post.call_args
         assert call_args.args[0] == "https://archon.example.com/internal/leads/ingest"
@@ -273,3 +284,117 @@ class TestGrokVmLeadHarvester:
             Job104Crawler().create_session(use_db_settings=False)
             mock_settings_cls.assert_not_called()
             mock_session_cls.assert_called_once_with(impersonate="chrome120", timeout=20.0, proxies=None)
+
+
+class TestPhase72LivenessLoop:
+    """Tests for 104 switch parsing, active-urls/mark-closed internal API, and harvester sync."""
+
+    def test_parse_job_detail_switch_and_filters_104_company_url(self) -> None:
+        from src.server.services.crawling.clients.job104_client import parse_job_detail_payload
+
+        p_on = parse_job_detail_payload({"data": {"switch": "on", "header": {"custUrl": "https://www.104.com.tw/company/abc"}}})
+        assert p_on["is_open"] is True
+        assert p_on["company_website"] is None
+
+        p_off = parse_job_detail_payload({"data": {"switch": "off", "header": {"custUrl": "https://www.relay.com.tw/"}}})
+        assert p_off["is_open"] is False
+        assert p_off["company_website"] == "https://www.relay.com.tw/"
+
+        p_none = parse_job_detail_payload({"data": {}})
+        assert p_none["is_open"] is None
+
+    def test_check_job_is_open_sync_raises_on_403(self) -> None:
+        from src.server.services.crawling.clients.job104_client import CrawlerBlockedException, Job104Crawler
+
+        mock_session = MagicMock()
+        mock_resp = MagicMock(status_code=403, headers={})
+        mock_session.get.return_value = mock_resp
+        with pytest.raises(CrawlerBlockedException):
+            Job104Crawler().check_job_is_open_sync(mock_session, "https://www.104.com.tw/job/94ovx")
+
+    def test_active_urls_and_mark_closed_auth_and_filter(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("ARCHON_INTERNAL_TOKEN", "secret-tok")
+        client = _create_test_client()
+
+        assert client.get("/internal/leads/active-urls").status_code == 401
+        assert client.post("/internal/leads/mark-closed", json={"closed_urls": []}).status_code == 401
+        assert (
+            client.get("/internal/leads/active-urls", headers={INTERNAL_HEADER: "bad"}).status_code == 403
+        )
+
+        mock_sb = MagicMock()
+        with (
+            patch("src.server.utils.get_supabase_client", return_value=mock_sb),
+            patch(
+                "src.server.repositories.base_repository.BaseRepository.execute_query",
+                return_value=(True, {"data": [{"source_job_url": "https://www.104.com.tw/job/94ovx"}]}),
+            ),
+            patch("src.server.services.scheduler.utils.log_patrol_event") as mock_log,
+        ):
+            r_get = client.get("/internal/leads/active-urls", headers={INTERNAL_HEADER: "secret-tok"})
+            assert r_get.status_code == 200
+            assert r_get.json() == {"urls": ["https://www.104.com.tw/job/94ovx"]}
+
+            r_post = client.post(
+                "/internal/leads/mark-closed",
+                headers={INTERNAL_HEADER: "secret-tok"},
+                json={"closed_urls": ["https://www.104.com.tw/job/94ovx", "https://www.104.com.tw/job/94ovx"]},
+            )
+            assert r_post.status_code == 200
+            assert r_post.json() == {"archived": 1}
+            mock_log.assert_called_once()
+            # Ensure update only targets status='qualified'
+            mock_sb.table().update().eq.assert_called_with("status", "qualified")
+
+    @pytest.mark.asyncio
+    async def test_sync_closed_qualified_leads_only_archives_explicit_false_and_stops_on_block(self) -> None:
+        from scripts.grok_vm_lead_harvester import sync_closed_qualified_leads
+
+        from src.server.services.crawling.clients.job104_client import CrawlerBlockedException
+
+        mock_http = MagicMock()
+        r_active = MagicMock()
+        r_active.raise_for_status.return_value = None
+        r_active.json.return_value = {
+            "urls": [
+                "https://www.104.com.tw/job/open1",
+                "https://www.104.com.tw/job/unknown1",
+                "https://www.104.com.tw/job/closed1",
+            ]
+        }
+        r_mark = MagicMock()
+        r_mark.raise_for_status.return_value = None
+        r_mark.json.return_value = {"archived": 1}
+        mock_http.get = AsyncMock(return_value=r_active)
+        mock_http.post = AsyncMock(return_value=r_mark)
+
+        mock_crawler = MagicMock()
+        mock_crawler.create_session.return_value = nullcontext(object())
+        mock_crawler.check_job_is_open_sync.side_effect = [True, None, False]
+
+        res = await sync_closed_qualified_leads(
+            "https://hf.example.com",
+            "tok",
+            crawler=mock_crawler,
+            http_client=mock_http,
+            delay_min=0.0,
+            delay_max=0.0,
+        )
+        assert res == {"checked": 3, "closed": 1, "archived": 1}
+        mock_http.post.assert_awaited_once()
+        sent_urls = mock_http.post.call_args.kwargs["json"]["closed_urls"]
+        assert sent_urls == ["https://www.104.com.tw/job/closed1"]
+
+        # On WAF block, abort immediately without calling mark-closed
+        mock_http.post.reset_mock()
+        mock_crawler.check_job_is_open_sync.side_effect = CrawlerBlockedException("HTTP 403")
+        res_blk = await sync_closed_qualified_leads(
+            "https://hf.example.com",
+            "tok",
+            crawler=mock_crawler,
+            http_client=mock_http,
+            delay_min=0.0,
+            delay_max=0.0,
+        )
+        assert res_blk == {"checked": 0, "closed": 0, "archived": 0}
+        mock_http.post.assert_not_awaited()

@@ -3,8 +3,23 @@ from typing import Any, NotRequired, TypedDict, cast
 
 from ..config.logfire_config import get_logger
 from ..utils import get_supabase_client
+from .contact_verifier import (
+    fetch_and_verify_website,
+    lookup_contact_via_grounding,
+    normalize_website_candidate,
+    verify_contact_fields_against_page,
+)
 
 logger = get_logger(__name__)
+
+ENRICHMENT_DONE_STATUSES = ("success", "completed")
+__all__ = [
+    "ENRICHMENT_DONE_STATUSES",
+    "EnrichmentService",
+    "LeadDTO",
+    "normalize_website_candidate",
+    "verify_contact_fields_against_page",
+]
 
 
 class LeadDTO(TypedDict):
@@ -16,6 +31,7 @@ class LeadDTO(TypedDict):
     enrichment_score: NotRequired[int | None]
     contact_name: NotRequired[str | None]
     contact_email: NotRequired[str | None]
+    contact_phone: NotRequired[str | None]
     company_website: NotRequired[str | None]
     location: NotRequired[str | None]
     salary: NotRequired[str | None]
@@ -51,24 +67,20 @@ class EnrichmentService:
                 return False
 
             lead = cast(LeadDTO, res_dict["data"][0])
-            if lead.get("enrichment_status") == "success":
+            if lead.get("enrichment_status") in ENRICHMENT_DONE_STATUSES:
                 return True
 
             logger.info(f"Enrichment: Starting | id={lead_id} | company={lead.get('company_name')}")
 
-            from ..schemas.settings import CrawlerJobConfig, EnrichmentConfig
-            from ..services.crawling.helpers.lead_triage import compute_commute_adjusted_score
+            from ..schemas.settings import CrawlerJobConfig
             from ..services.settings_service import SettingsService
-            from ..services.shared_constants import LeadTrackEnum
 
             settings_service = SettingsService(supabase)
             raw_settings = settings_service.get_all_settings()
             try:
-                config = EnrichmentConfig.model_validate(raw_settings)
                 crawler_config = CrawlerJobConfig.model_validate(raw_settings)
             except Exception as e:
-                logger.warning(f"Failed to parse EnrichmentConfig, using defaults: {e}")
-                config = EnrichmentConfig()
+                logger.warning(f"Failed to parse CrawlerJobConfig, using defaults: {e}")
                 crawler_config = CrawlerJobConfig()
 
             source_job_url = lead.get("source_job_url")
@@ -101,35 +113,20 @@ class EnrichmentService:
                 )
                 return False
 
+            from .marketing.sales_pitch import is_official_company_website
+
             contact_name = payload.get("contact_name") or lead.get("contact_name")
-            contact_email = lead.get("contact_email")
-            company_website = payload.get("company_website") or lead.get("company_website")
+            raw_website = payload.get("company_website") or lead.get("company_website")
+            company_website = raw_website if is_official_company_website(raw_website, crawler_config) else None
             location = payload.get("location") or lead.get("location")
             salary = payload.get("salary") or lead.get("salary")
             company_employees = payload.get("company_employees") or lead.get("company_employees")
             industry = payload.get("industry") or lead.get("industry")
             appear_date = payload.get("appear_date") or lead.get("appear_date")
 
-            score = config.scoring_base
-            if contact_name or contact_email:
-                score += config.scoring_vital_contact
-            if source_job_url:
-                score += config.scoring_has_job_url
-            if company_website:
-                score += config.scoring_has_website
-            if salary:
-                score += config.scoring_has_salary
-            score = min(100, score)
-            score = compute_commute_adjusted_score(
-                raw_score=score,
-                location=location,
-                track=str(lead.get("track") or LeadTrackEnum.BOTH.value),
-                config=crawler_config,
-            )
-
+            # Preserve existing enrichment_score (do not overwrite with constant-75 completeness formula, AUC=0.500).
             enrichment_data: dict[str, Any] = {
-                "enrichment_status": "success",
-                "enrichment_score": score,
+                "enrichment_status": "completed",
                 "last_enriched_at": datetime.now().isoformat(),
                 "contact_name": contact_name,
                 "company_website": company_website,
@@ -144,7 +141,7 @@ class EnrichmentService:
                 supabase.table("leads").update(enrichment_data).eq("id", lead_id),  # 合法
                 error_context="Failed to update lead enrichment data",
             )
-            logger.info(f"Enrichment: Success | id={lead_id} | score={score}")
+            logger.info(f"Enrichment: Success | id={lead_id} | website_verified={bool(company_website)}")
             return True
 
         except Exception as e:
@@ -208,3 +205,80 @@ class EnrichmentService:
         except Exception as e:
             logger.error(f"Pruning failed | error={str(e)}")
             return 0
+
+    @staticmethod
+    async def verify_and_enrich_contact(
+        lead_id: str,
+        *,
+        supabase_client: Any = None,
+    ) -> dict[str, str | None]:
+        """Resolve verified official website and public phone/email for a qualified lead (fail-closed)."""
+        from ..repositories.base_repository import BaseRepository
+        from ..schemas.settings import CrawlerJobConfig
+        from ..services.settings_service import SettingsService
+        from .marketing.sales_pitch import is_official_company_website, resolve_official_website
+
+        supabase = supabase_client or get_supabase_client()
+        base_repo = BaseRepository(supabase)
+        ok, res = base_repo.execute_query(
+            supabase.table("leads").select("*").eq("id", lead_id).limit(1),  # 合法
+            error_context="Fetch lead for contact verification",
+        )
+        rows = res.get("data", []) if ok and isinstance(res, dict) else []
+        if not rows:
+            return {"company_website": None, "contact_phone": None, "contact_email": None}
+
+        lead = cast(LeadDTO, rows[0])
+        crawler_cfg = CrawlerJobConfig.model_validate(SettingsService(supabase).get_all_settings())
+        company = str(lead.get("company_name") or "").strip()
+        location = str(lead.get("location") or "").strip()
+        existing_site = lead.get("company_website")
+        existing_phone = lead.get("contact_phone")
+        existing_email = lead.get("contact_email")
+
+        # Skip redundant HTTP/LLM calls when official website + phone + email are already verified.
+        if (
+            is_official_company_website(existing_site, crawler_cfg)
+            and existing_phone
+            and existing_email
+        ):
+            return {
+                "company_website": existing_site,
+                "contact_phone": existing_phone,
+                "contact_email": existing_email,
+            }
+
+        candidate_site: str | None = (
+            existing_site if is_official_company_website(existing_site, crawler_cfg) else None
+        )
+        if not candidate_site and company:
+            candidate_site = await resolve_official_website(company, existing_site, crawler_cfg)
+
+        candidate_phone: str | None = None
+        candidate_email: str | None = None
+        if not candidate_site or not existing_phone or not existing_email:
+            g_site, candidate_phone, candidate_email = await lookup_contact_via_grounding(company, location)
+            candidate_site = candidate_site or g_site
+
+        final_site, verified_phone, verified_email = await fetch_and_verify_website(
+            candidate_site, crawler_cfg, candidate_phone, candidate_email
+        )
+        updates: dict[str, Any] = {
+            k: v
+            for k, v in (
+                ("company_website", final_site),
+                ("contact_phone", verified_phone),
+                ("contact_email", verified_email),
+            )
+            if v
+        }
+        if updates:
+            base_repo.execute_query(
+                supabase.table("leads").update(updates).eq("id", lead_id),  # 合法
+                error_context="Persist verified official website/contact",
+            )
+        return {
+            "company_website": final_site,
+            "contact_phone": verified_phone,
+            "contact_email": verified_email,
+        }

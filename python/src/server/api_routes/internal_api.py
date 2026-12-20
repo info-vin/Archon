@@ -11,17 +11,17 @@ from typing import Any
 
 import aiofiles
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from ..auth.internal_auth import INTERNAL_HEADER, internal_header_decision
-from ..schemas.api_common import LeadsIngestRequest, LeadsIngestResponse
 from ..services.credential_service import credential_service
+from .internal_leads_api import router as internal_leads_router
 
 logger = logging.getLogger(__name__)
 
 # Create router with internal prefix
 router = APIRouter(prefix="/internal", tags=["internal"])
+router.include_router(internal_leads_router)
 
 
 def is_internal_request(request: Request) -> bool:
@@ -320,24 +320,3 @@ async def proxy_gemini_v1beta(path: str, request: Request) -> Response:
             except httpx.RequestError as exc:
                 logger.error(f"LLM Gateway Network Error: {exc}")
                 raise HTTPException(status_code=502, detail=f"Bad Gateway: {str(exc)}") from exc
-
-
-def _require_internal_token(request: Request) -> None:
-    """Fail-closed dependency verifying X-Archon-Internal-Token before body parsing."""
-    decision = internal_header_decision(request.headers.get(INTERNAL_HEADER))
-    if decision == "absent":
-        raise HTTPException(status_code=401, detail="Missing internal authentication token")
-    if decision != "accepted":
-        raise HTTPException(status_code=403, detail="Invalid internal authentication token")
-
-
-@router.post("/leads/ingest", response_model=LeadsIngestResponse)
-async def ingest_external_leads(
-    payload: LeadsIngestRequest,
-    _: None = Depends(_require_internal_token),
-) -> LeadsIngestResponse:
-    """Receive raw job listings from an edge harvester (e.g. Grok Cloud VM) and run Gemini lead triage."""
-    from ..services.job_board_service import JobBoardService
-
-    saved_count = await JobBoardService().identify_leads_and_save(payload.jobs)
-    return LeadsIngestResponse(status="success", received=len(payload.jobs), saved=saved_count)

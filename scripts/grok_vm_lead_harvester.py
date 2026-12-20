@@ -265,6 +265,61 @@ async def push_leads_to_archon(
     return {"received": total_received, "saved": total_saved}
 
 
+async def sync_closed_qualified_leads(
+    api_url: str,
+    internal_token: str,
+    *,
+    crawler: Job104Crawler | None = None,
+    timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
+    http_client: httpx.AsyncClient | None = None,
+    delay_min: float = 1.5,
+    delay_max: float = 3.0,
+) -> dict[str, int]:
+    """Check qualified 104 URLs from Archon and archive only those explicitly returning switch=='off'."""
+    base_url = api_url.rstrip("/")
+    headers = {INTERNAL_HEADER: internal_token}
+    active_crawler = crawler or Job104Crawler()
+
+    async def _run(client: httpx.AsyncClient) -> dict[str, int]:
+        resp = await client.get(f"{base_url}/internal/leads/active-urls", headers=headers)
+        resp.raise_for_status()
+        urls = [str(u).strip() for u in (resp.json().get("urls") or []) if u]
+        if not urls:
+            return {"checked": 0, "closed": 0, "archived": 0}
+
+        closed_urls: list[str] = []
+        with active_crawler.create_session(use_db_settings=False) as session:
+            for idx, url in enumerate(urls):
+                if idx > 0 and delay_max > 0:
+                    await asyncio.sleep(random.uniform(delay_min, delay_max))
+                try:
+                    is_open = await asyncio.to_thread(active_crawler.check_job_is_open_sync, session, url)
+                except CrawlerBlockedException as exc:
+                    logger.warning("Liveness check aborted on WAF/rate-limit (no archive sent): %s", exc)
+                    return {"checked": idx, "closed": 0, "archived": 0}
+                if is_open is False:
+                    closed_urls.append(url)
+
+        if not closed_urls:
+            logger.info("Liveness check completed: checked=%d closed=0", len(urls))
+            return {"checked": len(urls), "closed": 0, "archived": 0}
+
+        mark_resp = await client.post(
+            f"{base_url}/internal/leads/mark-closed",
+            json={"closed_urls": closed_urls},
+            headers=headers,
+        )
+        mark_resp.raise_for_status()
+        archived = int(mark_resp.json().get("archived", 0))
+        logger.info("Liveness check completed: checked=%d closed=%d archived=%d", len(urls), len(closed_urls), archived)
+        return {"checked": len(urls), "closed": len(closed_urls), "archived": archived}
+
+    if http_client is not None:
+        return await _run(http_client)
+    async with httpx.AsyncClient(timeout=timeout_secs) as client:
+        return await _run(client)
+
+
 async def run_harvester(
     config: HarvesterConfig,
     *,
@@ -300,11 +355,19 @@ async def run_harvester(
         timeout_secs=config.ingest_timeout_secs,
         http_client=http_client,
     )
+    liveness_result = await sync_closed_qualified_leads(
+        api_url=config.api_url,
+        internal_token=config.internal_token,
+        crawler=crawler,
+        timeout_secs=config.ingest_timeout_secs,
+        http_client=http_client,
+    )
     return {
         "status": "success",
         "harvested": len(jobs),
         "received": ingest_result["received"],
         "saved": ingest_result["saved"],
+        "liveness": liveness_result,
     }
 
 

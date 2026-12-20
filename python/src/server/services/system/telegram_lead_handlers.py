@@ -16,7 +16,6 @@ from src.server.services.marketing.sales_pitch import (
     SalesPitchGenerator,
     build_linkedin_xray_url,
     is_official_company_website,
-    resolve_official_website,
 )
 from src.server.services.shared_constants import LeadStatusEnum, LeadTrackEnum
 from src.server.utils import get_supabase_client
@@ -234,14 +233,19 @@ async def _handle_pitch_generation_action(
                 lead = fetched_lead
 
     if action == TelegramLeadAction.ALICE_PITCH:
+        from src.server.services.enrichment_service import EnrichmentService
         from src.server.services.settings_service import load_settings_model
 
         crawler_cfg = await asyncio.to_thread(load_settings_model, CrawlerJobConfig, sb)
-        if not is_official_company_website(lead.get("company_website"), crawler_cfg):
-            resolved_site = await resolve_official_website(company, lead.get("company_website"), crawler_cfg)
-            if resolved_site:
-                await asyncio.to_thread(_update_lead_fields, sb, lead_id, {"company_website": resolved_site}, "Resolve official website")
-                lead["company_website"] = resolved_site
+        if (
+            not is_official_company_website(lead.get("company_website"), crawler_cfg)
+            or not lead.get("contact_phone")
+            or not lead.get("contact_email")
+        ):
+            verified = await EnrichmentService.verify_and_enrich_contact(lead_id, supabase_client=sb)
+            for field, val in verified.items():
+                if val:
+                    lead[field] = val
     track = LeadTrackEnum.DAVID.value if action == TelegramLeadAction.DAVID_PITCH else LeadTrackEnum.ALICE.value
     context = {
         k: lead.get(k)

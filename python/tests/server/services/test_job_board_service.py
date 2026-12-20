@@ -355,7 +355,7 @@ def test_parse_job_detail_payload_extracts_all_verified_fields():
     assert parsed["location"] == "台北市松山區 南京東路四段100號"
     assert parsed["salary"] == "月薪80,000~120,000元"
     assert parsed["contact_name"] == "謝志彥"
-    assert parsed["company_website"] == "https://www.104.com.tw/company/testco"
+    assert parsed["company_website"] is None
     assert parsed["appear_date"] == "2026/11/26"
     assert parsed["company_employees"] == "150人"
     assert parsed["industry"] == "電腦軟體服務業"

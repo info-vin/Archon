@@ -4,7 +4,7 @@ import asyncio
 import random
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypedDict
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from pydantic import BaseModel
 
@@ -30,6 +30,25 @@ class JobDetailPayload(TypedDict, total=False):
     appear_date: str | None
     company_employees: str | None
     industry: str | None
+    is_open: bool | None
+
+
+def _filter_non_jobboard_website(url: str | None, non_official_domains: str | None = None) -> str | None:
+    """Return url only if it is not a job-board/directory host from CrawlerJobConfig SSOT."""
+    cleaned = _clean_text(url)
+    if not cleaned:
+        return None
+    host = (urlparse(cleaned).hostname or "").lower()
+    if not host:
+        return None
+    if non_official_domains is None:
+        from ....schemas.settings import CrawlerJobConfig
+
+        non_official_domains = CrawlerJobConfig().non_official_website_domains
+    blocked = [d.strip().lower() for d in non_official_domains.split(",") if d.strip()]
+    if any(host == dom or host.endswith(f".{dom}") for dom in blocked):
+        return None
+    return cleaned
 
 
 def extract_job_id_from_url(job_url: str | None) -> str | None:
@@ -47,7 +66,11 @@ def _clean_text(value: Any) -> str | None:
     return cleaned or None
 
 
-def parse_job_detail_payload(raw_json: dict[str, Any]) -> JobDetailPayload:
+def parse_job_detail_payload(
+    raw_json: dict[str, Any],
+    *,
+    non_official_domains: str | None = None,
+) -> JobDetailPayload:
     """Extract structured job, salary, location, and HR contact fields from 104 detail JSON."""
     data = raw_json.get("data")
     if not isinstance(data, dict):
@@ -68,15 +91,19 @@ def parse_job_detail_payload(raw_json: dict[str, Any]) -> JobDetailPayload:
     else:
         location = region or detail
 
+    raw_switch = data.get("switch")
+    is_open: bool | None = True if raw_switch == "on" else False if raw_switch == "off" else None
+
     return JobDetailPayload(
         description=_clean_text(job_detail.get("jobDescription")),
         location=location,
         salary=_clean_text(job_detail.get("salary")),
         contact_name=_clean_text(contact.get("hrName")),
-        company_website=_clean_text(header.get("custUrl")),
+        company_website=_filter_non_jobboard_website(header.get("custUrl"), non_official_domains),
         appear_date=_clean_text(header.get("appearDate")),
         company_employees=_clean_text(data.get("employees")),
         industry=_clean_text(data.get("industry")),
+        is_open=is_open,
     )
 
 
@@ -189,17 +216,23 @@ class Job104Crawler:
             return []
 
     def _fetch_job_detail_payload_sync(
-        self, client: curl_requests.Session, job_id: str, job_url: str | None
+        self,
+        client: curl_requests.Session,
+        job_id: str,
+        job_url: str | None,
+        *,
+        raise_on_block: bool = False,
     ) -> JobDetailPayload | None:
         try:
             url = f"{self.detail_base_url}{job_id}"
             headers = self.get_headers(referer=job_url) if job_url else self.get_headers()
             response = client.get(url, headers=headers)
-            if response.status_code == 429:
-                logger.warning("429 Too Many Requests detected during detail fetch. Backing off.")
-                return None
-            if response.status_code == 503:
-                logger.warning("503 Service Unavailable during detail fetch.")
+            if response.status_code in (403, 429, 503):
+                logger.warning(f"104 WAF/Rate-Limit on detail fetch | job_id={job_id} | status={response.status_code}")
+                if raise_on_block:
+                    raise CrawlerBlockedException(
+                        f"104 WAF/Rate-Limit detected on detail fetch (HTTP {response.status_code})."
+                    )
                 return None
             content_type = response.headers.get("content-type", "")
             if response.status_code != 200 or "application/json" not in content_type:
@@ -211,9 +244,19 @@ class Job104Crawler:
             if not isinstance(raw_json, dict):
                 return None
             return parse_job_detail_payload(raw_json)
+        except CrawlerBlockedException:
+            raise
         except Exception as e:
             logger.exception(f"Error fetching job detail: {e}")
             return None
+
+    def check_job_is_open_sync(self, client: curl_requests.Session, job_url: str) -> bool | None:
+        """Check whether a 104 job posting is still open via data.switch; fail-safe None on unknown."""
+        job_id = extract_job_id_from_url(job_url)
+        if not job_id:
+            return None
+        payload = self._fetch_job_detail_payload_sync(client, job_id, job_url, raise_on_block=True)
+        return payload.get("is_open") if payload else None
 
     def _fetch_job_detail_sync(self, client: curl_requests.Session, job_id: str, job_url: str | None) -> str | None:
         payload = self._fetch_job_detail_payload_sync(client, job_id, job_url)

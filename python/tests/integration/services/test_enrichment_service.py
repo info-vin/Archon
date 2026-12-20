@@ -43,16 +43,15 @@ async def test_enrich_lead_success():
         mock_supabase.table().update.assert_called()
         args, _ = mock_supabase.table().update.call_args
         updated = args[0]
-        assert updated["enrichment_status"] == "success"
+        assert updated["enrichment_status"] == "completed"
         assert updated["contact_name"] == "謝志彥"
         assert updated["location"] == "台北市松山區 南京東路四段"
         assert updated["salary"] == "月薪80,000~120,000元"
-        assert updated["company_website"] == "https://www.104.com.tw/company/test123"
+        assert updated["company_website"] is None
         assert "contact_email" not in updated
         assert "last_enriched_at" in updated
         assert "data_last_verified_at" not in updated
-        # Score: 20 (base) + 20 (contact_name) + 15 (source_job_url default) + 10 (website) + 10 (salary) = 75
-        assert updated["enrichment_score"] == 75
+        assert "enrichment_score" not in updated
 
 
 @pytest.mark.asyncio

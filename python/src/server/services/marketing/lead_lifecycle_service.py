@@ -141,3 +141,42 @@ class LeadLifecycleService(BaseRepository):
         )
         rows = res.get("data", []) if ok and isinstance(res, dict) else []
         return threshold_days, [r for r in rows if isinstance(r, dict)]
+
+    def fetch_active_104_urls(self, *, limit: int = 50) -> list[str]:
+        """Return qualified 104 job URLs for edge liveness verification."""
+        ok, res = self.execute_query(
+            self.supabase_client.table("leads")  # 合法
+            .select("source_job_url")
+            .eq("status", LeadStatusEnum.QUALIFIED.value)
+            .ilike("source_job_url", "%104.com.tw/job/%")
+            .order("created_at", desc=True)
+            .limit(max(1, limit)),
+            "Fetch active qualified 104 lead URLs",
+        )
+        rows = res.get("data", []) if ok and isinstance(res, dict) else []
+        return [str(r["source_job_url"]).strip() for r in rows if isinstance(r, dict) and r.get("source_job_url")]
+
+    def archive_closed_104_urls(
+        self,
+        closed_urls: list[str],
+        *,
+        reason: str = "job_closed_104",
+    ) -> int:
+        """Archive qualified leads whose 104 postings are confirmed closed (switch == off)."""
+        cleaned = list(dict.fromkeys(u.strip() for u in closed_urls if isinstance(u, str) and u.strip()))
+        if not cleaned:
+            return 0
+        ok, res = self._exec(
+            self.supabase_client.table("leads")  # 合法
+            .update(
+                {
+                    "status": LeadStatusEnum.ARCHIVED.value,
+                    "auto_archived_reason": reason,
+                    "updated_at": datetime.now(UTC).isoformat(),
+                }
+            )
+            .eq("status", LeadStatusEnum.QUALIFIED.value)
+            .in_("source_job_url", cleaned),
+            "Archive closed 104 qualified leads",
+        )
+        return len(res.get("data", [])) if ok and isinstance(res, dict) and isinstance(res.get("data"), list) else 0
