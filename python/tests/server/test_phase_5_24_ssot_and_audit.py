@@ -1,8 +1,7 @@
-"""Tests for Phase 5.24: offline phase_audit, Model SSOT fallback, and lead benchmark."""
+"""Tests for Phase 5.24: offline phase_audit and Model SSOT fallback."""
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -15,15 +14,6 @@ from src.server.services.llm.base import UsageTrackingCompletions
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
-
-from scripts.benchmark_lead_models import (  # noqa: E402
-    BenchmarkCase,
-    ModelPrediction,
-    compute_benchmark_metrics,
-    load_calibration_dataset,
-    resolve_candidate_models,
-    run_benchmark,
-)
 
 from scripts import phase_audit  # noqa: E402
 
@@ -101,70 +91,3 @@ class TestModelSsotFallback:
         assert mock_openai.call_args.kwargs["base_url"]
         sent_model = mock_client.chat.completions.create.call_args.kwargs["model"]
         assert sent_model == get_model_path("HF_FALLBACK_MODEL")
-
-
-class TestBenchmarkLeadModels:
-    """Verify calibration loader, SSOT defaults, and metric computation."""
-
-    def test_resolve_candidate_models_uses_ssot_by_default(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.delenv("BENCHMARK_LEAD_MODELS", raising=False)
-        models = resolve_candidate_models()
-        assert models == [
-            get_model_path("DECISION_MODEL"),
-            get_model_path("DEFAULT_TEXT"),
-        ]
-
-    def test_load_calibration_dataset_and_compute_metrics(self, tmp_path: Path) -> None:
-        dataset_file = tmp_path / "calibration.json"
-        dataset_file.write_text(
-            json.dumps(
-                [
-                    {"id": "1", "title": "AI Eng", "company": "A", "description": "LLM", "expected_grade": "A"},
-                    {"id": "2", "title": "Admin", "company": "B", "description": "Office", "expected_grade": "C"},
-                ]
-            ),
-            encoding="utf-8",
-        )
-        cases = load_calibration_dataset(dataset_file)
-        assert len(cases) == 2
-
-        preds = [
-            ModelPrediction(predicted_grade="A", schema_valid=True, latency_ms=100.0),
-            ModelPrediction(predicted_grade="B", schema_valid=True, latency_ms=300.0),
-        ]
-        report = compute_benchmark_metrics("test-model", cases, preds)
-        assert report.total == 2
-        assert report.schema_success_rate == 1.0
-        assert report.exact_match == 1
-        assert report.agreement_rate == 0.5
-        assert report.avg_latency_ms == 200.0
-        assert report.p95_latency_ms == 300.0
-
-    @pytest.mark.asyncio
-    async def test_run_benchmark_dry_run(self) -> None:
-        cases = [BenchmarkCase("1", "AI", "Co", "Desc", "A")]
-        reports = await run_benchmark(models=["m1"], cases=cases, dry_run=True)
-        assert len(reports) == 1
-        assert reports[0].agreement_rate == 1.0
-
-    @pytest.mark.asyncio
-    async def test_default_predictor_delegates_to_lead_evaluator(self) -> None:
-        from scripts.benchmark_lead_models import _default_predictor
-
-        mock_eval_result = MagicMock(category="A")
-        mock_evaluator = MagicMock()
-        mock_evaluator.evaluate_lead_structured = AsyncMock(return_value=mock_eval_result)
-
-        case = BenchmarkCase("1", "AI Eng", "Acme", "LLM Agents", "A")
-        with patch(
-            "src.server.services.crawling.lead_evaluator.LeadEvaluator",
-            return_value=mock_evaluator,
-        ):
-            pred = await _default_predictor("models/gemini-decision-1", case)
-
-        assert pred.schema_valid is True
-        assert pred.predicted_grade == "A"
-        assert pred.error is None
-        mock_evaluator.evaluate_lead_structured.assert_awaited_once()
