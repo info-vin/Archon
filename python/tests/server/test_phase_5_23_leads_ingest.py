@@ -216,9 +216,29 @@ class TestGrokVmLeadHarvester:
 
         assert cfg.keywords == ["AI Agent", "RPA"]
         assert cfg.area_codes == "6001001000,6001002000"
+        assert cfg.limit == 32
+        assert cfg.max_pages == 3
+        assert cfg.batch_size == 10
+        assert cfg.ingest_timeout_secs == 180.0
         assert cfg.delay_min == 6.0
         assert cfg.delay_max == 17.0
         assert cfg.max_total == 150
+
+    @pytest.mark.asyncio
+    async def test_push_leads_uses_configured_timeout_and_logs_batch_error(self) -> None:
+        from scripts.grok_vm_lead_harvester import push_leads_to_archon
+
+        job = JobData(title="AI Eng", company="Co", url="https://www.104.com.tw/job/9", description="d")
+        mock_client = MagicMock()
+        mock_client.post = AsyncMock(side_effect=httpx.ReadTimeout("timed out"))
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__.return_value = mock_client
+        mock_cm.__aexit__.return_value = False
+
+        with patch("scripts.grok_vm_lead_harvester.httpx.AsyncClient", return_value=mock_cm) as mock_cls:
+            with pytest.raises(httpx.ReadTimeout):
+                await push_leads_to_archon([job], "https://hf.example.com", "tok", batch_size=5, timeout_secs=180.0)
+            mock_cls.assert_called_once_with(timeout=180.0)
 
     @pytest.mark.asyncio
     async def test_run_harvester_enforces_max_total_and_stops_on_block(self) -> None:

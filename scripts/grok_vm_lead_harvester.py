@@ -36,8 +36,9 @@ from src.server.services.crawling.clients.job104_client import (  # noqa: E402
 logger = logging.getLogger("grok_vm_lead_harvester")
 
 MAX_INGEST_BATCH_SIZE = 100
-DEFAULT_INGEST_BATCH_SIZE = 25
+DEFAULT_INGEST_BATCH_SIZE = 10
 DEFAULT_MAX_TOTAL_JOBS = 150
+DEFAULT_INGEST_TIMEOUT_SECS = 180.0
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ class HarvesterConfig:
     max_pages: int
     max_total: int
     batch_size: int
+    ingest_timeout_secs: float
     delay_min: float
     delay_max: float
     dry_run: bool
@@ -73,10 +75,11 @@ def load_harvester_config(
     dry_run: bool = False,
     keywords_arg: str | None = None,
     area_codes_arg: str | None = None,
-    limit: int = 10,
-    max_pages: int = 1,
+    limit: int | None = None,
+    max_pages: int | None = None,
     max_total: int | None = None,
-    batch_size: int = DEFAULT_INGEST_BATCH_SIZE,
+    batch_size: int | None = None,
+    ingest_timeout_secs: float | None = None,
     delay_min: float | None = None,
     delay_max: float | None = None,
     log_file: str | None = None,
@@ -102,8 +105,21 @@ def load_harvester_config(
             "No keywords provided via --keywords, GROK_HARVESTER_KEYWORDS, or CRAWLER_JOB_KEYWORDS."
         )
 
-    if batch_size < 1 or batch_size > MAX_INGEST_BATCH_SIZE:
+    eff_batch_size = (
+        batch_size if batch_size is not None else _env_int("HARVESTER_BATCH_SIZE", DEFAULT_INGEST_BATCH_SIZE)
+    )
+    if eff_batch_size < 1 or eff_batch_size > MAX_INGEST_BATCH_SIZE:
         raise ValueError(f"batch_size must be between 1 and {MAX_INGEST_BATCH_SIZE}")
+
+    eff_limit = limit if limit is not None else _env_int("HARVESTER_LIMIT", ssot.crawler_job_limit)
+    eff_max_pages = max_pages if max_pages is not None else _env_int("HARVESTER_MAX_PAGES", ssot.crawler_max_pages)
+    eff_ingest_timeout = (
+        ingest_timeout_secs
+        if ingest_timeout_secs is not None
+        else _env_float("HARVESTER_INGEST_TIMEOUT_SECS", DEFAULT_INGEST_TIMEOUT_SECS)
+    )
+    if eff_ingest_timeout <= 0:
+        raise ValueError("ingest_timeout_secs must be > 0")
 
     area_codes = (
         area_codes_arg
@@ -126,10 +142,11 @@ def load_harvester_config(
         internal_token=internal_token,
         keywords=keywords,
         area_codes=area_codes,
-        limit=max(1, limit),
-        max_pages=max(1, max_pages),
+        limit=max(1, eff_limit),
+        max_pages=max(1, eff_max_pages),
         max_total=max(1, eff_max_total),
-        batch_size=batch_size,
+        batch_size=eff_batch_size,
+        ingest_timeout_secs=eff_ingest_timeout,
         delay_min=eff_delay_min,
         delay_max=eff_delay_max,
         dry_run=dry_run,
@@ -193,6 +210,7 @@ async def push_leads_to_archon(
     internal_token: str,
     *,
     batch_size: int = DEFAULT_INGEST_BATCH_SIZE,
+    timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, int]:
     """Push harvested JobData batches to Archon POST /internal/leads/ingest."""
@@ -203,24 +221,45 @@ async def push_leads_to_archon(
     headers = {INTERNAL_HEADER: internal_token}
     total_received = 0
     total_saved = 0
+    total_batches = (len(jobs) + batch_size - 1) // batch_size
 
     async def _send_batches(client: httpx.AsyncClient) -> None:
         nonlocal total_received, total_saved
-        for idx in range(0, len(jobs), batch_size):
+        for batch_num, idx in enumerate(range(0, len(jobs), batch_size), start=1):
             batch = jobs[idx : idx + batch_size]
             payload: dict[str, Any] = {
                 "jobs": [job.model_dump(mode="json") for job in batch]
             }
-            response = await client.post(endpoint, json=payload, headers=headers)
-            response.raise_for_status()
+            try:
+                response = await client.post(endpoint, json=payload, headers=headers)
+                response.raise_for_status()
+            except httpx.HTTPError as exc:
+                logger.error(
+                    "Ingest batch %d/%d failed (%d jobs, timeout=%.1fs): %s",
+                    batch_num,
+                    total_batches,
+                    len(batch),
+                    timeout_secs,
+                    exc,
+                )
+                raise
             body = response.json()
-            total_received += int(body.get("received", len(batch)))
-            total_saved += int(body.get("saved", 0))
+            received = int(body.get("received", len(batch)))
+            saved = int(body.get("saved", 0))
+            total_received += received
+            total_saved += saved
+            logger.info(
+                "Ingest batch %d/%d ok: received=%d saved=%d",
+                batch_num,
+                total_batches,
+                received,
+                saved,
+            )
 
     if http_client is not None:
         await _send_batches(http_client)
     else:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=timeout_secs) as client:
             await _send_batches(client)
 
     return {"received": total_received, "saved": total_saved}
@@ -258,6 +297,7 @@ async def run_harvester(
         api_url=config.api_url,
         internal_token=config.internal_token,
         batch_size=config.batch_size,
+        timeout_secs=config.ingest_timeout_secs,
         http_client=http_client,
     )
     return {
@@ -282,15 +322,26 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Comma-separated 104 area codes (defaults to CRAWLER_104_AREA_CODES / CrawlerJobConfig SSOT).",
     )
-    parser.add_argument("--limit", type=int, default=10, help="Max jobs per keyword page.")
-    parser.add_argument("--max-pages", type=int, default=1, help="Pages to fetch per keyword.")
+    parser.add_argument("--limit", type=int, default=None, help="Max jobs per keyword page (defaults to CrawlerJobConfig SSOT).")
+    parser.add_argument("--max-pages", type=int, default=None, help="Pages to fetch per keyword (defaults to CrawlerJobConfig SSOT).")
     parser.add_argument(
         "--max-total",
         type=int,
         default=None,
         help="Total job cap per run (defaults to HARVESTER_MAX_TOTAL_JOBS or 150).",
     )
-    parser.add_argument("--batch-size", type=int, default=DEFAULT_INGEST_BATCH_SIZE, help="Jobs per ingest POST (1-100).")
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=None,
+        help="Jobs per ingest POST (1-100; defaults to HARVESTER_BATCH_SIZE or 10).",
+    )
+    parser.add_argument(
+        "--ingest-timeout",
+        type=float,
+        default=None,
+        help="HTTP timeout seconds per ingest batch (defaults to HARVESTER_INGEST_TIMEOUT_SECS or 180.0).",
+    )
     parser.add_argument("--delay-min", type=float, default=None, help="Min WAF delay seconds between requests.")
     parser.add_argument("--delay-max", type=float, default=None, help="Max WAF delay seconds between requests.")
     parser.add_argument("--log-file", type=str, default=None, help="Optional file path for persistent logs.")
@@ -322,6 +373,7 @@ def main() -> int:
         max_pages=args.max_pages,
         max_total=args.max_total,
         batch_size=args.batch_size,
+        ingest_timeout_secs=args.ingest_timeout,
         delay_min=args.delay_min,
         delay_max=args.delay_max,
         log_file=args.log_file,

@@ -82,14 +82,23 @@ fi
 
 ARGS=(
     "$REPO_DIR/scripts/grok_vm_lead_harvester.py"
-    "--limit" "${HARVESTER_LIMIT:-10}"
-    "--max-pages" "${HARVESTER_MAX_PAGES:-1}"
-    "--batch-size" "${HARVESTER_BATCH_SIZE:-25}"
     "--log-file" "$LOG_FILE"
 )
 
+if [[ -n "${HARVESTER_LIMIT:-}" ]]; then
+    ARGS+=("--limit" "$HARVESTER_LIMIT")
+fi
+if [[ -n "${HARVESTER_MAX_PAGES:-}" ]]; then
+    ARGS+=("--max-pages" "$HARVESTER_MAX_PAGES")
+fi
+if [[ -n "${HARVESTER_BATCH_SIZE:-}" ]]; then
+    ARGS+=("--batch-size" "$HARVESTER_BATCH_SIZE")
+fi
 if [[ -n "${HARVESTER_MAX_TOTAL_JOBS:-}" ]]; then
     ARGS+=("--max-total" "$HARVESTER_MAX_TOTAL_JOBS")
+fi
+if [[ -n "${HARVESTER_INGEST_TIMEOUT_SECS:-}" ]]; then
+    ARGS+=("--ingest-timeout" "$HARVESTER_INGEST_TIMEOUT_SECS")
 fi
 
 # Pass through extra CLI flags (e.g. --dry-run)
@@ -97,4 +106,4 @@ if [[ $# -gt 0 ]]; then
     ARGS+=("$@")
 fi
 
-exec "$VENV_PY" "${ARGS[@]}"
+exec "$VENV_PY" "${ARGS[@]}" >> "$LOG_FILE" 2>&1

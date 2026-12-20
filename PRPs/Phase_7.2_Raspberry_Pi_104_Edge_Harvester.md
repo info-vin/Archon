@@ -47,5 +47,19 @@
 
 - [x] `pi4.local` 執行 `~/archon-harvester/.venv/bin/python grok_vm_lead_harvester.py --dry-run` 實抓職缺 `2` 筆，日誌寫入 `/mnt/ssd/archon-harvester/logs/dry_run_test.log`（驗證後已清理）。
 - [x] `pi4.local` 對 HF `POST /internal/leads/ingest` 實推 1 小批（`2` 筆，帶 `ARCHON_INTERNAL_TOKEN`）回傳 **`200 OK`**（`received: 2, saved: 0`，無 `401/403/422`；`e45765c8` 自動 `git pull` 驗證通過）。
-- [x] `ruff check`、`mypy src/`（313 檔 0 錯）、`pytest`（`test_phase_5_23_leads_ingest` + `test_phase_5_13_security_and_crawler` 18 passed）全綠。
+- [ ] `pi4.local` 實推 **多批／中批量（`batch_size=10`, `timeout=180s`）** 完整送完，無 `ReadTimeout`、無 stderr 遺失。
+- [x] `ruff check`、`mypy src/`（313 檔 0 錯）、`pytest`（`test_phase_5_23_leads_ingest` + `test_phase_5_13_security_and_crawler`）全綠。
 - [ ] `archon_logs` 連續 3 天無雙邊重複抓職缺、無新增 `SalesBot 429`。（`crontab` 已掛每日 `09:30 CST`，待滿 3 天後實查）
+
+---
+
+## 5. `2026-12-20 09:30` 首跑實測覆盤（真實事故紀錄）
+
+1. **現象**：`09:30:01 CST` cron 準時啟動並抓回 `75` 筆職缺（`09:37:50`），但 **`09:38:21`（30s 後）** 退出，cron 丟棄 stderr（`No MTA installed, discarding output`）；雲端 `token_usage` 確認第 1 批（20 筆）已有 `12` 筆進 `ALICE_LEAD_DECISION`。
+2. **根因**：
+   - 昨日只測過 `2` 筆（耗時 `23s`），未測真實 `20` 筆批次；`POST /internal/leads/ingest` 採同步處理 `identify_leads_and_save`，`timeout=30.0` 註定逾時。
+   - `pi4` `.env` 手設 `HARVESTER_LIMIT=10, HARVESTER_MAX_PAGES=2` 壓低了抓取上限（對比 `CrawlerJobConfig` SSOT `32 / 3`）。
+   - `rpi_run_harvester.sh` 最後 `exec` 未導向 `>> "$LOG_FILE" 2>&1`，導致未捕捉 traceback 消失。
+3. **修復（SSOT / DRY / 零硬編碼）**：
+   - `grok_vm_lead_harvester.py`：`limit`/`max_pages` 預設改讀 `CrawlerJobConfig` SSOT；新增 `DEFAULT_INGEST_TIMEOUT_SECS = 180.0`（可由 `HARVESTER_INGEST_TIMEOUT_SECS` 覆寫）、`DEFAULT_INGEST_BATCH_SIZE = 10` 與逐批成功／失敗日誌。
+   - `rpi_run_harvester.sh`：移除重複預設值 `10`/`1`/`25`（交由 Python SSOT），並將 `exec` 的 stdout/stderr 全部導向 `$LOG_FILE`。
