@@ -154,6 +154,12 @@ async def run_alice_sales_radar() -> bool:
         await run_lead_followup_reminders(supabase_client=supabase)
         leads = fetch_qualified_leads_since(supabase, last_run_time, limit=5)
         if not leads:
+            log_patrol_event(
+                "alice_sales_radar",
+                "completed",
+                "Alice sales radar completed (no new qualified leads).",
+                details={"leads_count": 0},
+            )
             logger.info("🎯 Clockwork: No new qualified leads for sales radar.")
             return False
 

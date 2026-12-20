@@ -73,13 +73,12 @@ async def run_prune_stale_leads() -> bool:
 
         pruned_count = await EnrichmentService.prune_stale_leads()
 
-        if pruned_count > 0:
-            log_patrol_event(
-                "prune_stale_leads",
-                "completed",
-                f"Stale leads pruning completed. {pruned_count} leads archived.",
-                details={"pruned_count": pruned_count},
-            )
+        log_patrol_event(
+            "prune_stale_leads",
+            "completed",
+            f"Stale leads pruning completed. {pruned_count} leads archived.",
+            details={"pruned_count": pruned_count},
+        )
         logger.info(f"✅ Clockwork: Stale leads pruning finished ({pruned_count} leads archived).")
         return True
     except Exception as e:
@@ -149,6 +148,12 @@ async def run_market_report() -> bool:
         candidate_limit = max(1, blog_config.blog_candidate_fallback_limit)
         leads = fetch_qualified_leads_since(supabase, last_run_time, limit=max(5, candidate_limit))
         if not leads:
+            log_patrol_event(
+                "bob_market_report",
+                "completed",
+                "Bob market report completed (no new qualified leads).",
+                details={"leads_count": 0, "task_created": False},
+            )
             logger.info("✍️ Clockwork: No new qualified leads to report on. (Cycle logged)")
             return False
 
@@ -162,6 +167,13 @@ async def run_market_report() -> bool:
         project_id = get_default_project_id(supabase, "Failed to find project for marketing task")
         if not project_id:
             logger.warning("Clockwork: No projects found to attach marketing task.")
+            log_patrol_event(
+                "bob_market_report",
+                "error",
+                "Bob market report failed: no project found.",
+                details={"leads_count": len(focused_leads), "reason": "missing_project"},
+                level="ERROR",
+            )
             return False
 
         from src.server.services.shared_constants import TaskFeatureEnum
@@ -192,9 +204,23 @@ async def run_market_report() -> bool:
                     )
                 except Exception as meta_err:
                     logger.debug(f"Clockwork: Could not attach candidate_leads metadata: {meta_err}")
+            log_patrol_event(
+                "bob_market_report",
+                "completed",
+                f"Bob market report completed. Task {task_id} created.",
+                details={"leads_count": len(focused_leads), "task_created": True, "task_id": task_id},
+            )
             logger.info(f"✍️ Clockwork: Created Market Report task {task_id} (auto-enqueued).")
             return True
-        logger.warning(f"Clockwork: Failed to create market report task: {tr.get('error') if isinstance(tr, dict) else tr}")
+        err_msg = tr.get("error") if isinstance(tr, dict) else tr
+        logger.warning(f"Clockwork: Failed to create market report task: {err_msg}")
+        log_patrol_event(
+            "bob_market_report",
+            "error",
+            "Bob market report failed to create task.",
+            details={"leads_count": len(focused_leads), "reason": "task_create_failed"},
+            level="ERROR",
+        )
         return False
     except Exception as e:
         err_type = type(e).__name__

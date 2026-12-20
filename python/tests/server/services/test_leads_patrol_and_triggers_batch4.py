@@ -50,6 +50,12 @@ class TestLeadsPatrol:
         with patch("src.server.services.enrichment_service.EnrichmentService.prune_stale_leads", AsyncMock(return_value=3)):
             await leads_patrol.run_prune_stale_leads()
         assert events[-1][0][1] == "completed"
+        assert events[-1][1]["details"] == {"pruned_count": 3}
+
+        with patch("src.server.services.enrichment_service.EnrichmentService.prune_stale_leads", AsyncMock(return_value=0)):
+            await leads_patrol.run_prune_stale_leads()
+        assert events[-1][0][1] == "completed"
+        assert events[-1][1]["details"] == {"pruned_count": 0}
 
         with (
             patch(
@@ -130,10 +136,21 @@ class TestLeadsPatrol:
         ]
         with patch(
             "src.server.repositories.base_repository.BaseRepository.execute_query",
+            return_value=(True, {"data": []}),
+        ):
+            ok_empty = await leads_patrol.run_market_report()
+        assert ok_empty is False
+        assert events[-1][0][:2] == ("bob_market_report", "completed")
+        assert events[-1][1]["details"] == {"leads_count": 0, "task_created": False}
+
+        with patch(
+            "src.server.repositories.base_repository.BaseRepository.execute_query",
             return_value=(True, {"data": lead_rows}),
         ):
             ok = await leads_patrol.run_market_report()
         assert ok is True
+        assert events[-1][0][:2] == ("bob_market_report", "completed")
+        assert events[-1][1]["details"] == {"leads_count": 1, "task_created": True, "task_id": "t-1"}
         assert task_svc_mock.create_task.await_count == 1
         agent_svc_mock.run_agent_task.assert_not_awaited()
 
@@ -143,6 +160,14 @@ class TestLeadsPatrol:
         monkeypatch.setattr(sales_radar_patrol, "get_supabase_client", lambda: MagicMock())
         monkeypatch.setattr(sales_radar_patrol, "run_lead_followup_reminders", AsyncMock(return_value=0))
         monkeypatch.setattr(sales_radar_patrol, "get_default_project_id", lambda *_a, **_kw: "proj-1")
+        with patch(
+            "src.server.repositories.base_repository.BaseRepository.execute_query",
+            return_value=(True, {"data": []}),
+        ):
+            ok_radar_empty = await sales_radar_patrol.run_alice_sales_radar()
+        assert ok_radar_empty is False
+        assert events[-1][0][:2] == ("alice_sales_radar", "completed")
+        assert events[-1][1]["details"] == {"leads_count": 0}
         with patch(
             "src.server.repositories.base_repository.BaseRepository.execute_query",
             return_value=(True, {"data": lead_rows}),
