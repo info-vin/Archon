@@ -112,11 +112,11 @@
   5. **連動影響已對帳（防改 A 漏 B）**：
      - 停寫 `104.com.tw/company/...` 進 `company_website` 後：`sales_radar_patrol.py:133` 已安全 fallback 至 `source_job_url`；`sales_radar_patrol.py:189` 與 `telegram_lead_handlers.py:228` 之 `if not lead.get("company_website")` 將終於正確觸發補抓；`enrichment_service.py:118` 同步改用 `is_official_company_website()` 計分。
 
-### 6.3 驗收標準（待實作後逐項物理公證）
-- [ ] `job104_client` 單測涵蓋 `switch="on" -> True`、`"off" -> False`、缺失 `-> None`、`403` 拋 `CrawlerBlockedException`，且不將 `104.com.tw/company/...` 寫入 `company_website`。
-- [ ] `internal_api` 單測涵蓋 `401` / `403`、`active-urls` 過濾、`mark-closed` 僅封存 `qualified`（不動 `contacted`）且冪等。
-- [ ] `grok_vm_lead_harvester` 單測涵蓋僅送出明確 `False` 之 URL，遇 `CrawlerBlockedException` 立即中止且不送出封存。
-- [ ] `enrichment_service` 單測涵蓋 `"completed"` 正確早退，且不以常數完整度分數覆蓋既有 `enrichment_score`。
-- [ ] 真實官網／窗口驗證單測涵蓋：自動補 `https://`、拒絕人力銀行網域、非 `200`/逾時不寫入、`email`/`phone` 未在頁面比對到時一律留 `null`（對齊 `拓緯` 雙重命中通過、`福又達` 未命中 email 留空）。
-- [ ] `ruff check`、`mypy src/`、`pytest`、`preflight_cross_container.py`、`phase_audit.py --offline` 全綠。
-- [ ] 推送 `dev/twins` 並部署 HF 後，於 `pi4` 實跑一次回檢，驗證雲端 `94ovx`（靜安健康）自動轉為 `archived` + `job_closed_104`，其餘 `5` 筆保持 `qualified`。
+### 6.3 驗收標準（已實證通過，2026-12-20）
+- [x] `job104_client` 單測涵蓋 `switch="on" -> True`、`"off" -> False`、缺失 `-> None`、`403` 拋 `CrawlerBlockedException`，且不將 `104.com.tw/company/...` 寫入 `company_website`。
+- [x] `internal_api` 單測涵蓋 `401` / `403`、`active-urls` 過濾、`mark-closed` 僅封存 `qualified`（不動 `contacted`）且冪等。
+- [x] `grok_vm_lead_harvester` 單測涵蓋僅送出明確 `False` 之 URL，遇 `CrawlerBlockedException` 立即中止且不送出封存。
+- [x] `enrichment_service` 單測涵蓋 `"completed"` 正確早退，且不以常數完整度分數覆蓋既有 `enrichment_score`。
+- [x] 真實官網／窗口驗證單測涵蓋：自動補 `https://`、拒絕人力銀行網域、非 `200`/逾時不寫入、`email`/`phone` 未在頁面比對到時一律留 `null`（對齊 `拓緯` 雙重命中通過、`福又達` 未命中 email 留空）。
+- [x] `ruff check`、`mypy src/`（315 檔 0 錯）、`pytest`（`61 passed`）、`preflight_cross_container.py`、`phase_audit.py --offline`（Exit 0）全綠。
+- [x] 推送 `dev/twins`（`bc906a22`）並部署 HF 後，於 `pi4` 實跑 `sync_closed_qualified_leads`（`{'checked': 6, 'closed': 1, 'archived': 1}`），雲端實查 `94ovx`（靜安健康）轉為 `archived` + `job_closed_104`，其餘 `5` 筆保持 `qualified`，`archon_logs` 寫入 `leads_liveness_sync: completed`。
