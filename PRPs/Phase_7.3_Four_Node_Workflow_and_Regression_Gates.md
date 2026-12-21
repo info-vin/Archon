@@ -63,6 +63,24 @@
   - `AGENT`（`/auth`）：`stage=login_submit`；**`supabase_auth:POST 400 /auth/v1/token (201ms)`**，確認為 Supabase Auth 回傳 HTTP 400（而非前端導頁逾時）。
 - **結論**：前次報告 `api_seen=[]` 的根因是請求仍在 `PENDING` 尚未回應。所有密碼、Token、Cookie 與 query string 均已去敏，未延長任何 Timeout 或降低斷言。
 
+#### P0.1-B 根因分流結果（`2026-12-21 18:53–18:57 CST`，`report_20261221_185709_207440.md`，`Exit 1`）
+- **版本證據**：`scout=a980706a dirty=true digest=c349a80877bb frontend=UNKNOWN (https://archon-enduser.vercel.app) api=UNKNOWN (https://chiawei6-myrmidon.hf.space) status=UNVERIFIED`。
+- **HF 運行狀態與排程落差（未自動喚醒、未硬編碼時段）**：
+  - `2026-12-21 18:53:28 CST`（`10:53:28 UTC`）實查 HF API：`chiawei6/myrmidon` 為 **`RUNNING`**（`domains: READY`，`sha: 4f1e7db8bc1875efabd48992ac315c4bf5932c6a`），`/health` 回 `200`（`0.671s`）。
+  - GitHub Actions（`info-vin/Archon`）：`hf-restart.yml` 今日於 `2026-12-21T02:12:51Z`（`10:12:51 CST`）執行成功；**`hf-pause.yml` 最近一次排程停在 `2026-11-19T18:18:21Z`**。
+  - **排程設定不一致**：`hf-pause.yml` 為 `17:19 CST`、`hf-restart.yml` 為 `07:21 CST`；`python/src/server/services/scheduler/jobs/patrol.py` 的 `is_hf_awake()` 預設為 `17:58 ~ 07:20 CST`。
+  - 結論：**連續失敗並非 HF 休眠造成**，而是 HF `RUNNING` 狀態下受測 `/api/*` REST 端點於 5s 內均未回應。
+- **前端載入依賴確認（未修改業務邏輯）**：
+  - `DashboardPage.tsx`（L64–L73）在 `isLoading && sortedTasks.length === 0` 時提前回傳 Loading，`<RolePipelineBar />`（L205）要等 `useDashboardLogic.ts`（L59）的 `Promise.all([getTasks, getProjects, getEmployees])` 全部完成才會掛載，因此 `SALES` / `MARKETING` 的 `/api/marketing/leads` 與 `/api/blogs` 維持 `NOT_SENT`。
+  - `RolePipelineBar.tsx`（L69）內部使用 `Promise.allSettled(tasks)`（但 `.catch(() => undefined)` 靜默吞錯，留待 P0.1-E）。
+  - `SystemHealthDashboard.tsx`（L42–L48）使用 `Promise.all` 包覆 5 個 `safeFetch`（`overview`, `ai`, `logs`, `xp`, `recent`），全部完成後才關閉 Loading 顯示 `registered system entities`。
+- **`elapsed_ms` 實測耗時（沿用 `PageObserver.pending_summary()` `started_at`）**：
+  - `MANAGER`（`/admin`）：`/api/tasks (5035ms)`、`/api/projects (5034ms)`、`/api/admin/users (5034ms, 5027ms)`、`/api/admin/rbac/matrix (5027ms)`、`/api/auth/permissions (5027ms)`、`/api/stats/system-overview (5003ms)`、`/api/stats/ai-usage (5003ms)` 均 `PENDING`。
+  - `ADMIN`（`/admin`）：`/api/sse/tasks (5170ms)`、`/api/tasks (5033ms)`、`/api/projects (5033ms)`、`/api/admin/users (5033ms)`、`/api/system/prompts (5033ms)`、`/api/stats/system-overview (5004ms)`、`/api/stats/ai-usage (5004ms)`、`/api/system/logs/connectivity (5004ms)` 均 `PENDING`。
+  - `SALES` / `MARKETING`（`/dashboard`）：各自發出重複的 `/api/tasks (5001ms, 5000ms)` 與 `/api/projects (5001ms, 5000ms)` 及 `/api/sse/tasks (5299ms / 5264ms)` 均 `PENDING`；`/api/marketing/leads` 與 `/api/blogs` 因此為 `NOT_SENT`。
+  - `AGENT`（`/auth`）：`supabase_auth:POST 400 /auth/v1/token (171ms)` 且 `/api/sse/tasks` 在登入頁仍 `PENDING (29827ms)`。**已獨立列入 P0.1-C，不猜測密碼錯誤。**
+- **回歸測試**：`ruff` 通過、`pytest python/tests/server/test_twin_scout_verdict.py` **17 passed**（含 `pending_summary()` `elapsed_ms` 斷言）。
+
 | 待辦 | 修改位置與做法 | 必須攔截的反例和相鄰功能 |
 |---|---|---|
 | [ ] A 先辨識受測版本 | 已補 `probe_versions`（含 `git_dirty`、`scout_digest`），未知阻擋簽核。尚待前端/API 端點提供實際建置 SHA。 | 故意使用缺新版指標的舊前端，應報版本不符。版本未知可做診斷，但不得簽核。不可從本機 ahead 數推論線上版本。 |

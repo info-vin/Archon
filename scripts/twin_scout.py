@@ -408,8 +408,10 @@ class PageObserver:
         return "SUCCEEDED"
 
     def pending_summary(self) -> list[str]:
+        now = time.monotonic()
         return [
-            f"{item['source']}:{item['method']} PENDING {item['path']}"
+            f"{item['source']}:{item['method']} PENDING {item['path']} "
+            f"({max(0, int((now - float(item['started_at'])) * 1000))}ms)"
             for item in self.pending.values()
         ]
 

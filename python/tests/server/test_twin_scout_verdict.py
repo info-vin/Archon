@@ -202,7 +202,7 @@ class _FakePage:
     [
         ("api_500", "FAILED", "archon_api:GET 500 /api/stats/system-overview"),
         ("api_200_missing_dom", "DOM_NOT_RENDERED", "element_missing:registered_system_entities"),
-        ("pending", "PENDING", "pending=['archon_api:GET PENDING /api/stats/system-overview']"),
+        ("pending", "PENDING", "archon_api:GET PENDING /api/stats/system-overview ("),
         ("not_sent", "NOT_SENT", "'/api/stats/system-overview': 'NOT_SENT'"),
         ("aborted", "FAILED", "aborted=['archon_api:GET ABORTED /api/stats/system-overview"),
         ("auth_400", "NOT_SENT", "supabase_auth:POST 400 /auth/v1/token"),
