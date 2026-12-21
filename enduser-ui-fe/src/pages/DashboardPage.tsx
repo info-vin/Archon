@@ -61,17 +61,6 @@ const DashboardPage: React.FC = () => {
     }
   }, [searchParams, sortedTasks, setSearchParams]);
 
-  if (isLoading && sortedTasks.length === 0) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-4">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
-          <p className="text-gray-500 font-medium">Loading tasks...</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex-1 min-w-0 flex flex-col w-full p-6 bg-background">
       {/* Header section */}
@@ -204,7 +193,14 @@ const DashboardPage: React.FC = () => {
         </div>
         <RolePipelineBar role={user?.role} scopeFilter={roleScope} />
         <div className="mt-2">
-          {!isLoading && sortedTasks.length === 0 ? (
+          {isLoading && sortedTasks.length === 0 ? (
+            <div className="flex items-center justify-center py-16">
+              <div className="flex flex-col items-center gap-4">
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
+                <p className="text-gray-500 font-medium">Loading tasks...</p>
+              </div>
+            </div>
+          ) : !isLoading && sortedTasks.length === 0 ? (
             <EmptyState 
               title="No tasks found" 
               description={selectedProjectId === 'all' ? "You don't have any tasks assigned yet." : "No tasks found for this project."}

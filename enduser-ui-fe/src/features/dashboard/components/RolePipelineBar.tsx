@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '@/services/api';
 
@@ -33,47 +33,77 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
   const showMarketing = normalizedRole === 'marketing' || (isManagerOrAdmin && (scopeFilter === 'all' || scopeFilter === 'marketing'));
 
   const [leads, setLeads] = useState<LeadRow[] | null>(null);
+  const [leadsLoading, setLeadsLoading] = useState(false);
+  const [leadsError, setLeadsError] = useState<string | null>(null);
   const [blogs, setBlogs] = useState<BlogRow[] | null>(null);
-  const [visitCount, setVisitCount] = useState<number>(0);
+  const [blogsLoading, setBlogsLoading] = useState(false);
+  const [blogsError, setBlogsError] = useState<string | null>(null);
+  const [visitCount, setVisitCount] = useState<number | null>(null);
+  const [visitLoadError, setVisitLoadError] = useState<string | null>(null);
   const [visitError, setVisitError] = useState<string | null>(null);
   const [expandSales, setExpandSales] = useState(false);
   const [expandBlogs, setExpandBlogs] = useState(false);
   const [updatingLeadId, setUpdatingLeadId] = useState<string | null>(null);
 
+  const loadLeads = useCallback(async (isActive: () => boolean = () => true) => {
+    if (!showSales || typeof api.getLeads !== 'function') return;
+    setLeadsLoading(true);
+    setLeadsError(null);
+    try {
+      const rows = await api.getLeads();
+      if (!isActive()) return;
+      if (!Array.isArray(rows)) throw new Error('Invalid leads payload');
+      setLeads(rows as LeadRow[]);
+    } catch {
+      if (!isActive()) return;
+      setLeads(null);
+      setLeadsError('商機資料載入失敗');
+    } finally {
+      if (isActive()) setLeadsLoading(false);
+    }
+  }, [showSales]);
+
+  const loadVisitLogs = useCallback(async (isActive: () => boolean = () => true) => {
+    if (!showSales || typeof api.getVisitLogs !== 'function') return;
+    setVisitLoadError(null);
+    try {
+      const rows = await api.getVisitLogs();
+      if (!isActive()) return;
+      if (!Array.isArray(rows)) throw new Error('Invalid visit logs payload');
+      setVisitCount(rows.length);
+    } catch {
+      if (!isActive()) return;
+      setVisitCount(null);
+      setVisitLoadError('拜訪紀錄載入失敗');
+    }
+  }, [showSales]);
+
+  const loadBlogs = useCallback(async (isActive: () => boolean = () => true) => {
+    if (!showMarketing || typeof api.getBlogPosts !== 'function') return;
+    setBlogsLoading(true);
+    setBlogsError(null);
+    try {
+      const rows = await api.getBlogPosts();
+      if (!isActive()) return;
+      if (!Array.isArray(rows)) throw new Error('Invalid blogs payload');
+      setBlogs(rows as BlogRow[]);
+    } catch {
+      if (!isActive()) return;
+      setBlogs(null);
+      setBlogsError('內容資料載入失敗');
+    } finally {
+      if (isActive()) setBlogsLoading(false);
+    }
+  }, [showMarketing]);
+
   useEffect(() => {
     let active = true;
-
-    const load = async () => {
-      const tasks: Promise<void>[] = [];
-      if (showSales && typeof api.getLeads === 'function') {
-        tasks.push(
-          api.getLeads().then((rows) => {
-            if (active && Array.isArray(rows)) setLeads(rows as LeadRow[]);
-          }).catch(() => undefined)
-        );
-      }
-      if (showSales && typeof api.getVisitLogs === 'function') {
-        tasks.push(
-          api.getVisitLogs().then((rows) => {
-            if (active && Array.isArray(rows)) setVisitCount(rows.length);
-          }).catch(() => undefined)
-        );
-      }
-      if (showMarketing && typeof api.getBlogPosts === 'function') {
-        tasks.push(
-          api.getBlogPosts().then((rows) => {
-            if (active && Array.isArray(rows)) setBlogs(rows as BlogRow[]);
-          }).catch(() => undefined)
-        );
-      }
-      await Promise.allSettled(tasks);
-    };
-
-    void load();
+    const isActive = () => active;
+    void Promise.allSettled([loadLeads(isActive), loadVisitLogs(isActive), loadBlogs(isActive)]);
     return () => {
       active = false;
     };
-  }, [showSales, showMarketing]);
+  }, [loadLeads, loadVisitLogs, loadBlogs]);
 
   const handleLeadTransition = async (leadId: string, nextStatus: 'contacted' | 'archived') => {
     if (typeof api.updateLead !== 'function') return;
@@ -102,7 +132,7 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
       if (lead.company_name) formData.append('company_name', lead.company_name);
       formData.append('summary', `與 ${lead.company_name || lead.id} 進行商務拜訪／線上會議跟進`);
       await api.createVisitLog(formData);
-      setVisitCount((c) => c + 1);
+      setVisitCount((c) => (c ?? 0) + 1);
     } catch {
       setVisitError('拜訪紀錄寫入失敗，請稍後再試。');
     } finally {
@@ -110,7 +140,7 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
     }
   };
 
-  if ((!showSales || !leads) && (!showMarketing || !blogs)) {
+  if (!showSales && !showMarketing) {
     return null;
   }
 
@@ -130,10 +160,24 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
 
   return (
     <section aria-label="角色管線即時狀態總覽" className="mb-4 grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="role-pipeline-bar">
-      {showSales && leads && (
+      {showSales && (
         <div className="rounded-lg border border-border bg-card px-4 py-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-semibold text-foreground">商機管線 (Alice)</div>
+            {leadsError ? (
+              <div role="alert" className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
+                <span>{leadsError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadLeads()}
+                  className="px-2 py-0.5 rounded bg-muted text-foreground hover:opacity-80"
+                >
+                  重試
+                </button>
+              </div>
+            ) : leadsLoading && !leads ? (
+              <span className="text-xs text-muted-foreground">載入中...</span>
+            ) : leads ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="px-2 py-0.5 rounded bg-muted text-foreground">待跟進 <span data-testid="scout-qualified">{qualifiedLeads.length}</span></span>
               <button
@@ -150,18 +194,26 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
                 {thresholdDays ? `滯留 ≥${thresholdDays}天` : '滯留'} {stalledLeads.length}
               </button>
               <span className="px-2 py-0.5 rounded bg-muted text-muted-foreground">跟進中 {contactedCount}</span>
-              <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300" data-testid="visit-logs-count">
-                拜訪/會議 {visitCount}
-              </span>
+              {visitLoadError ? (
+                <span role="alert" className="px-2 py-0.5 rounded bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300 flex items-center gap-1.5">
+                  <span>{visitLoadError}</span>
+                  <button type="button" onClick={() => void loadVisitLogs()} className="underline">重試</button>
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300" data-testid="visit-logs-count">
+                  拜訪/會議 {visitCount ?? 0}
+                </span>
+              )}
               {dormantCount > 0 && (
                 <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
                   休眠 {dormantCount}
                 </span>
               )}
             </div>
+            ) : null}
           </div>
 
-          {expandSales && (
+          {leads && expandSales && (
             <div className="pt-2 border-t border-border space-y-2" data-testid="stalled-leads-drawer">
               {visitError && (
                 <p role="alert" className="text-xs text-red-700 dark:text-red-300">{visitError}</p>
@@ -220,10 +272,24 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
         </div>
       )}
 
-      {showMarketing && blogs && (
+      {showMarketing && (
         <div className="rounded-lg border border-border bg-card px-4 py-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-semibold text-foreground">內容管線 (Bob)</div>
+            {blogsError ? (
+              <div role="alert" className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
+                <span>{blogsError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadBlogs()}
+                  className="px-2 py-0.5 rounded bg-muted text-foreground hover:opacity-80"
+                >
+                  重試
+                </button>
+              </div>
+            ) : blogsLoading && !blogs ? (
+              <span className="text-xs text-muted-foreground">載入中...</span>
+            ) : blogs ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="px-2 py-0.5 rounded bg-muted text-foreground">待審 {reviewBlogs.length}</span>
               <button
@@ -249,9 +315,10 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
                 </Link>
               )}
             </div>
+            ) : null}
           </div>
 
-          {expandBlogs && (
+          {blogs && expandBlogs && (
             <div className="pt-2 border-t border-border space-y-2" data-testid="actionable-blogs-drawer">
               {actionableBlogs.length === 0 ? (
                 <p className="text-xs text-muted-foreground">目前無待修改或待審文章。</p>

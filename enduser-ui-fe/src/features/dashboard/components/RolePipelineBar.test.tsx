@@ -90,4 +90,37 @@ describe('RolePipelineBar (Phase 7.1 Wave 4)', () => {
     expect(screen.getByText('聲活數位研報')).toBeInTheDocument();
     expect(screen.getByText('退修意見：樣板套話過多')).toBeInTheDocument();
   });
+
+  it('keeps valid leads visible when visit logs fail and allows retrying visit logs', async () => {
+    mockGetLeads.mockResolvedValue([{ id: 'l1', status: 'qualified', is_stalled: false }]);
+    mockGetVisitLogs.mockRejectedValueOnce(new Error('500')).mockResolvedValueOnce([{ id: 'v1' }]);
+
+    render(
+      <MemoryRouter>
+        <RolePipelineBar role="sales" scopeFilter="sales" />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('scout-qualified')).toHaveTextContent('1');
+    expect(screen.getByText('拜訪紀錄載入失敗')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '重試' }));
+    await waitFor(() => expect(screen.getByTestId('visit-logs-count')).toHaveTextContent('拜訪/會議 1'));
+  });
+
+  it('shows error and retry instead of fake zero when blog posts fail, and renders 0 for empty list', async () => {
+    mockGetBlogPosts.mockRejectedValueOnce(new Error('500')).mockResolvedValueOnce([]);
+
+    render(
+      <MemoryRouter>
+        <RolePipelineBar role="marketing" scopeFilter="marketing" />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('內容資料載入失敗')).toBeInTheDocument();
+    expect(screen.queryByTestId('scout-published')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '重試' }));
+    await waitFor(() => expect(screen.getByTestId('scout-published')).toHaveTextContent('0'));
+  });
 });
