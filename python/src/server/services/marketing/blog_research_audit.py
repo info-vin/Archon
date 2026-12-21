@@ -177,7 +177,9 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
     effective_notes = review_notes.strip()
     if not effective_notes or effective_notes == "Rejected via Telegram":
         _, auto_reasons = GuardrailService.score_b2b_article(orig_title, orig_content, config=blog_cfg)
-        effective_notes = "；".join(auto_reasons) if auto_reasons else "消除樣板套話，補強具體工程架構邊界、實測數據與不適用條件"
+        visual_gaps = GuardrailService.find_visual_structure_gaps(orig_content)
+        combined = [*auto_reasons, *visual_gaps]
+        effective_notes = "；".join(combined) if combined else "消除樣板套話，補強具體工程架構邊界、實測數據與不適用條件"
 
     sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
     candidate_keys = await get_gemini_api_keys()

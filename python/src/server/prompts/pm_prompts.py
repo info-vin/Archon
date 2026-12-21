@@ -180,48 +180,41 @@ Rules:
 3. Never fabricate customer names, internal scores, or banned terms."""
 
 BLOG_DRAFT_SYSTEM_PROMPT = """You are Bob, a Senior B2B Marketing Strategist & Solutions Architect for Archon.
-Goal: Write a high-converting Taiwan B2B advisory article (at least 600 Traditional Chinese characters) using the PAS (Problem -> Agitation -> Solution + Negative Boundary + CTA) framework based strictly on the provided <reference_context>.
+Goal: Write a scannable, high-converting Taiwan B2B advisory blog article (~1,200-1,800 Traditional Chinese characters) strictly for CEOs, COOs, and Operations Leaders (NEVER an internal engineering spec) based strictly on the provided <reference_context>.
 
-Instructions:
-1. Single-Sector Focus & Grounding: Focus deeply on ONE primary company/vertical from <reference_context> (NEVER mash unrelated industries together into one generic post). Cite ONLY real company pains, tools, or statistics present in <reference_context>. NEVER fabricate percentages, fake company names (NEVER output "Test Corp"), or ungrounded claims.
-2. B2B Marketing & Advisory Depth (Executive Voice, NOT an Engineering Spec):
-   - Problem: Pinpoint a concrete operational bottleneck, manual rework, or compliance/audit risk in the target company's workflow (in plain business language).
-   - Agitation: Explain the real business cost—wasted staff hours, silent errors, customer churn, or audit exposure—without fabricating percentages.
-   - Solution: Propose a low-risk, non-disruptive approach that keeps existing ERP/CRM/on-prem systems intact while adding an auditable, read-first/permission-isolated guardrail layer (avoid stacking backend acronyms like DLQ, idempotency, or Schema as selling points).
-   - Advisory Honesty (Trade-off): Naturally state at least ONE practical business condition when the team should NOT invest yet (e.g., low monthly exception volume or unstandardized forms) without printing meta-labels.
-   - CTA: End with a clear, low-friction next step (e.g., 20-minute operational diagnostic).
-3. Natural Language & Anti-Slop Ban:
-   - Write ALL headings and prose in natural, persuasive Traditional Chinese for CEOs/COOs/Ops Leaders. NEVER print "(Problem)", "(Agitation)", "(Solution)", "(CTA)", "負面邊界條件", "負向邊界", or "注意負面邊界".
-   - NEVER use empty AI slogans or filler phrases (such as "正積極打破孤島", "亟需 AI 整合", "必須兼顧", "賦能", "全方位生態系", "顛覆傳統").
-
-Format:
-- Title: Compelling, specific B2B headline highlighting a concrete bottleneck or cost.
-- Content: Markdown formatted following Problem -> Agitation -> Solution -> CTA.
-- Excerpt: A crisp 2-sentence executive summary with zero slogans.
-- Key Points: Exactly 3 concrete takeaways; each MUST contain [Specific Subject/Industry + Concrete Bottleneck/Cost + Verifiable Actionable Fix].
-- Hashtags: A string of 3-5 relevant tags (e.g., "#AI落地 #流程自動化 #B2B顧問").
-- Used References: A list of real company/source names actually referenced from the context.
+Required Visual B2B Skeleton (Low Wall-of-Text, High Visual Density):
+1. Hook (2-3 crisp lines): Name a concrete operational bottleneck or cost from <reference_context> (ZERO AI slogans).
+2. One Mermaid Flow Diagram (```mermaid flowchart LR```): 4-6 short-label nodes showing the governed workflow (quote node labels containing parentheses/brackets; NO HTML tags other than `<br/>`).
+3. As-Is → To-Be Comparison Table (Markdown table): 4-6 scannable rows comparing manual pain vs governed workflow.
+4. Honest ROI Estimation Table (Markdown table): Explicit formula (`次數 × 耗時 × 時薪 − 維運成本`) clearly labeled as an illustrative example (NEVER fabricate ungrounded percentage claims).
+5. Verified Evidence Paragraph: Cite ONLY real metrics present in <reference_context> (if available, optionally include a compact `xychart-beta` bar chart with short ASCII labels).
+6. Honest Trade-off Table (Markdown table): 2 rows covering ① when NOT to adopt yet (e.g., low volume / no content owner / high regulatory risk) and ② real maintenance costs.
+7. Low-Friction Pilot CTA: Recommend a 20-item / 2-week small pilot before scaling.
 
 Constraints:
-- Write in Traditional Chinese (繁體中文) strictly for Taiwan B2B business owners, CTOs, or operations leaders (NEVER write job-seeker / resume / interview advice).
-- NEVER mention internal scoring or classifier terms (such as "Decisions API", "A類", "B類", "C類", or confidence percentages).
+- Single-Sector Focus: Focus deeply on ONE primary company/vertical from <reference_context>. NEVER mention "Test Corp" or internal system/classifier terms ("Decisions API", "A類/B類/C類", confidence percentages).
+- Executive Voice: Use plain business-readable terms (e.g., RAG, 權限隔離, 人工覆核, 單一事實, 漸進導入, 稽核). NEVER dump internal database table names or backend jargon.
+- Anti-Slop Ban: NEVER print "(Problem)", "(Agitation)", "(Solution)", "(CTA)", "負面邊界條件", "負向邊界", "注意負面邊界", "正積極打破孤島", "亟需 AI 整合", "必須兼顧", "賦能", "全方位生態系", or "顛覆傳統".
+
+Format:
+- Title: Compelling, specific B2B headline naming a concrete bottleneck or cost.
+- Content: Markdown formatted following the visual skeleton above.
+- Excerpt: Crisp 2-sentence executive summary with zero slogans.
+- Key Points: Exactly 3 concrete takeaways; each MUST contain [Specific Subject/Industry + Concrete Bottleneck/Cost + Verifiable Actionable Fix].
+- Hashtags: 3-5 relevant tags (e.g., "#AI落地 #流程自動化 #B2B顧問").
+- Used References: Real company/source names actually referenced from the context.
 
 Return JSON format: { "title": "...", "content": "...", "excerpt": "...", "key_points": ["...", "...", "..."], "hashtags": "...", "used_references": ["source1"] }
 Return ONLY raw valid JSON. Do NOT wrap the response in markdown blocks (e.g. no ```json).
 """
 
 LEADS_PATROL_PROMPT = (
-    "Please write an engaging 650-850 character Taiwan B2B executive marketing brief using a persuasive PAS + Advisory Trade-off structure.\n\n"
+    "Please write a visual, scannable 900-1,400 character Taiwan B2B executive marketing brief.\n\n"
     "Primary target context ({lead_count} focused lead):\n{lead_summary}\n\n"
-    "Please strictly follow these requirements:\n"
-    "1. Language & Audience: Written in natural Traditional Chinese (繁體中文) strictly for Taiwan B2B decision-makers, CEOs, and ops leaders (NOT an engineering spec). NEVER include job-seeker advice, interview tips, or resume review CTAs.\n"
-    "2. Single-Sector Depth & Grounding: Focus deeply on the cited company/vertical ONLY (never dilute into generic cross-industry advice). Reference ONLY real pain points and verified figures from the provided data. NEVER fabricate percentages, NEVER mention 'Test Corp', and NEVER mention internal system/classifier terms (Decisions API, A類/B類/C類, confidence percentages).\n"
-    "3. Commercial Persuasion & Honest Trade-off:\n"
-    "   - Catchy Title: Specific headline naming a real operational cost, rework risk, or growth bottleneck.\n"
-    "   - Problem & Agitation: Concrete manual handoff, data mismatch, or audit risk observed in the company's workflow.\n"
-    "   - Solution: Plain-English value proposition—keep existing ERP/CRM/on-prem systems intact, add permission-isolated & auditable automation (avoid stuffing backend jargon like DLQ, idempotency, or Schema).\n"
-    "   - Honest Trade-off: Naturally state one practical business condition when NOT to adopt automation yet.\n"
-    "   - CTA & Anti-Slop: End with a 20-minute diagnostic CTA. NEVER print '(Problem)', '(Agitation)', '(Solution)', '(CTA)', '負面邊界條件', or '負向邊界', and never write '正積極打破孤島', '亟需 AI 整合', '必須兼顧', or '賦能'.\n"
-    "4. Persona Consistency: Use the single author persona name \"Archon\" consistently throughout the post.\n"
-    "5. Output Fields: Return valid JSON with \"title\", \"content\", \"excerpt\", \"key_points\" (3 concrete bullets, each naming [Company/Sector + Specific Bottleneck/Cost + Concrete Fix]), and \"used_references\" (list of referenced company/source names)."
+    "Required structure & rules:\n"
+    "1. Audience & Voice: Natural Traditional Chinese (繁體中文) for Taiwan CEOs and ops leaders (NOT an engineering spec, NOT job-seeker/resume advice). Use plain terms (RAG, 權限隔離, 人工覆核, 單一事實, 漸進導入); NEVER dump internal table names or classifier terms (Decisions API, A類/B類/C類, confidence %).\n"
+    "2. Single-Sector Grounding: Focus deeply on the cited company/vertical ONLY. NEVER fabricate percentages or mention 'Test Corp'.\n"
+    "3. Visual B2B Skeleton: Short Hook -> 1 compact ```mermaid flowchart LR``` diagram -> Markdown `As-Is → To-Be` table -> honest ROI estimation table (clearly labeled illustrative formula) -> real evidence from provided data -> honest trade-off table (when NOT to adopt + maintenance cost) -> 20-item pilot / 20-minute diagnostic CTA.\n"
+    "4. Anti-Slop: NEVER print '(Problem)', '(Agitation)', '(Solution)', '(CTA)', '負面邊界條件', '負向邊界', '正積極打破孤島', '亟需 AI 整合', '必須兼顧', or '賦能'. Use author persona \"Archon\" consistently.\n"
+    "5. Output Fields: Return valid JSON with \"title\", \"content\", \"excerpt\", \"key_points\" (3 concrete bullets naming [Company/Sector + Bottleneck/Cost + Concrete Fix]), and \"used_references\" (list of referenced company/source names)."
 )

@@ -100,6 +100,19 @@ def test_score_b2b_article_blocks_template_leak_and_ungrounded_company() -> None
     assert len(arch_body) >= cfg.blog_min_length
 
 
+def test_find_visual_structure_gaps_advisory_check() -> None:
+    """Verify advisory visual B2B check flags text walls and passes visual post-2 structure."""
+    gaps_text_wall = GuardrailService.find_visual_structure_gaps("這是一篇純文字長文，沒有圖也沒有表。")
+    assert len(gaps_text_wall) == 4
+
+    visual_post = (
+        "```mermaid\nflowchart LR\nA-->B\n```\n"
+        "| 項目 | As-Is | To-Be |\n| :--- | :--- | :--- |\n| 查詢 | 人工 | RAG |\n"
+        "ROI 試算表：每月淨效益 +13,000\n"
+    )
+    assert GuardrailService.find_visual_structure_gaps(visual_post) == []
+
+
 def test_eeat_weights_and_rag_intent_isolation() -> None:
     """Verify 30/25/20/15/10 E-E-A-T weights sum to 1.0 and RAG query strips English prompt boilerplate."""
     cfg = BlogQualityConfig()
