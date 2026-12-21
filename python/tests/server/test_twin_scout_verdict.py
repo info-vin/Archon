@@ -123,10 +123,12 @@ class _FakeLocator:
 
 
 class _FakeRequest:
-    def __init__(self, url, method="GET", failure=None):
+    def __init__(self, url, method="GET", failure=None, resource_type="fetch", timing=None):
         self.url = url
         self.method = method
         self.failure = failure
+        self.resource_type = resource_type
+        self.timing = timing
 
 
 class _FakeResponse:
@@ -200,12 +202,12 @@ class _FakePage:
 @pytest.mark.parametrize(
     ("scenario", "expected_state", "expected_snippet"),
     [
-        ("api_500", "FAILED", "archon_api:GET 500 /api/stats/system-overview"),
+        ("api_500", "FAILED", "archon_api@api.example:GET[fetch] 500 /api/stats/system-overview"),
         ("api_200_missing_dom", "DOM_NOT_RENDERED", "element_missing:registered_system_entities"),
-        ("pending", "PENDING", "archon_api:GET PENDING /api/stats/system-overview ("),
+        ("pending", "PENDING", "archon_api@api.example:GET[fetch] PENDING /api/stats/system-overview ("),
         ("not_sent", "NOT_SENT", "'/api/stats/system-overview': 'NOT_SENT'"),
-        ("aborted", "FAILED", "aborted=['archon_api:GET ABORTED /api/stats/system-overview"),
-        ("auth_400", "NOT_SENT", "supabase_auth:POST 400 /auth/v1/token"),
+        ("aborted", "FAILED", "archon_api@api.example:GET ABORTED /api/stats/system-overview"),
+        ("auth_400", "NOT_SENT", "supabase_auth@proj.supabase.co:POST 400 /auth/v1/token"),
     ],
 )
 async def test_inspect_classifies_request_lifecycle_states(monkeypatch, scenario, expected_state, expected_snippet):
@@ -297,8 +299,55 @@ def test_observer_sanitizes_secrets_and_tracks_all_three_paths():
     assert "SECRETKEY" not in summary
     assert "MYJWT" not in summary
     assert "sid=12345" not in summary
-    assert "supabase_rest:GET 200 /rest/v1/leads" in summary
+    assert "supabase_rest@proj.supabase.co:GET[fetch] 200 /rest/v1/leads" in summary
     assert "'/api/stats/system-overview': 'NOT_SENT'" in summary
     assert "'/api/marketing/leads': 'NOT_SENT'" in summary
     assert "'/api/blogs': 'NOT_SENT'" in summary
+
+
+def test_observer_separates_sse_and_records_timing():
+    class _StubPage:
+        def __init__(self):
+            self._h = {}
+
+        def on(self, event, handler):
+            self._h[event] = handler
+
+    class _Msg:
+        type = "log"
+        text = "SSE Welcome: ok"
+
+    p = _StubPage()
+    obs = scout.PageObserver(p)
+    sse_req = _FakeRequest("https://hf.example/api/sse/tasks", "GET", resource_type="eventsource")
+    p._h["request"](sse_req)
+    p._h["response"](_FakeResponse(sse_req.url, 200, request=sse_req))
+    p._h["console"](_Msg())
+
+    rest_req = _FakeRequest(
+        "https://hf.example/api/tasks",
+        "GET",
+        resource_type="fetch",
+        timing={
+            "domainLookupStart": 0,
+            "domainLookupEnd": 5,
+            "connectStart": 5,
+            "connectEnd": 25,
+            "secureConnectionStart": 10,
+            "requestStart": 25,
+            "responseStart": 145,
+            "responseEnd": 160,
+        },
+    )
+    p._h["request"](rest_req)
+    p._h["response"](_FakeResponse(rest_req.url, 200, request=rest_req))
+    p._h["requestfinished"](rest_req)
+
+    summary = obs.summary()
+    assert obs.pending == {}
+    assert len(obs.sse_pending) == 1
+    assert obs.sse_welcome_seen is True
+    assert "sse=(welcome=True pending=['GET@hf.example PENDING /api/sse/tasks" in summary
+    assert "GET@hf.example 200 /api/sse/tasks" in summary
+    assert "timing={'dns_ms': 5, 'connect_ms': 20, 'ssl_ms': 15, 'wait_ms': 120, 'download_ms': 15}" in summary
 

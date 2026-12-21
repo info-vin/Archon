@@ -135,16 +135,40 @@ TRACKED_AUDIT_PATHS: tuple[str, ...] = (
 )
 
 
-def _classify_request_url(url: str) -> tuple[str, str] | None:
-    """Classify Supabase Auth/REST and Archon API URLs using sanitized path only."""
-    path = urlsplit(url).path or "/"
+def _classify_request_url(url: str) -> tuple[str, str, str] | None:
+    """Classify Supabase Auth/REST, SSE, and Archon REST URLs with sanitized host and path."""
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "unknown").lower()
+    path = parsed.path or "/"
+    if path.startswith("/api/sse/"):
+        return ("sse", host, path)
     if path.startswith("/auth/v1/"):
-        return ("supabase_auth", path)
+        return ("supabase_auth", host, path)
     if path.startswith("/rest/v1/"):
-        return ("supabase_rest", path)
+        return ("supabase_rest", host, path)
     if path.startswith("/api/"):
-        return ("archon_api", path)
+        return ("archon_api", host, path)
     return None
+
+
+def _extract_timing(req) -> dict[str, int]:
+    """Extract non-negative browser timing deltas (ms) from Playwright request.timing."""
+    raw = getattr(req, "timing", None)
+    if not isinstance(raw, dict):
+        return {}
+    result: dict[str, int] = {}
+
+    def delta(key: str, start_k: str, end_k: str) -> None:
+        s, e = raw.get(start_k, -1), raw.get(end_k, -1)
+        if isinstance(s, (int, float)) and isinstance(e, (int, float)) and s >= 0 and e >= s:
+            result[key] = int(e - s)
+
+    delta("dns_ms", "domainLookupStart", "domainLookupEnd")
+    delta("connect_ms", "connectStart", "connectEnd")
+    delta("ssl_ms", "secureConnectionStart", "connectEnd")
+    delta("wait_ms", "requestStart", "responseStart")
+    delta("download_ms", "responseStart", "responseEnd")
+    return result
 
 
 def _sanitize_error_text(text: str, limit: int = 120) -> str:
@@ -300,13 +324,17 @@ def format_version_header(version_info: dict[str, object]) -> str:
 
 
 class PageObserver:
-    """Single listener tracking sanitized request/response/failed/pending/aborted lifecycles."""
+    """Single listener tracking sanitized REST & SSE lifecycles with browser timings."""
 
     def __init__(self, page):
         self.console_errors: list[str] = []
         self.page_errors: list[str] = []
         self.events: list[dict[str, object]] = []
+        self.sse_events: list[dict[str, object]] = []
+        self.sse_aborted: list[str] = []
+        self.sse_welcome_seen: bool = False
         self.pending: dict[int, dict[str, object]] = {}
+        self.sse_pending: dict[int, dict[str, object]] = {}
         self.api_errors: list[str] = []
         self.aborted_requests: list[str] = []
         self._last_by_path: dict[str, str] = {}
@@ -315,83 +343,177 @@ class PageObserver:
         page.on("pageerror", lambda exc: self.page_errors.append(_sanitize_error_text(str(exc), 160)))
         page.on("request", self._on_request)
         page.on("response", self._on_response)
+        page.on("requestfinished", self._on_request_finished)
         page.on("requestfailed", self._on_request_failed)
 
     def _on_console(self, msg):
+        text = getattr(msg, "text", None) or ""
+        if "SSE Welcome" in str(text):
+            self.sse_welcome_seen = True
         if msg.type == "error":
-            text = getattr(msg, "text", None) or "console error"
-            self.console_errors.append(_sanitize_error_text(str(text), 160))
+            self.console_errors.append(_sanitize_error_text(str(text or "console error"), 160))
 
     def _on_request(self, req):
         classified = _classify_request_url(getattr(req, "url", ""))
         if classified is None:
             return
-        source, path = classified
+        source, host, path = classified
         method = str(getattr(req, "method", "GET")).upper()
-        self.pending[id(req)] = {
+        rtype = str(getattr(req, "resource_type", "unknown"))
+        entry = {
             "source": source,
+            "host": host,
             "method": method,
             "path": path,
+            "resource_type": rtype,
             "started_at": time.monotonic(),
+            "headers_ms": None,
+            "status": None,
         }
+        if source == "sse":
+            self.sse_pending[id(req)] = entry
+            return
+        self.pending[id(req)] = entry
         self._last_by_path[path] = "PENDING"
 
-    def _pop_pending(self, req_or_resp, *, is_response: bool) -> tuple[str, str, str, int]:
+    def _lookup_entry(self, req_or_resp, *, is_response: bool, pop: bool):
         req = getattr(req_or_resp, "request", None) if is_response else req_or_resp
         key = id(req) if req is not None else -1
-        started = self.pending.pop(key, None)
-        if started is not None:
-            elapsed_ms = max(0, int((time.monotonic() - float(started["started_at"])) * 1000))
-            return str(started["source"]), str(started["method"]), str(started["path"]), elapsed_ms
         url = getattr(req_or_resp, "url", "") or (getattr(req, "url", "") if req is not None else "")
         classified = _classify_request_url(url)
-        source, path = classified if classified is not None else ("unknown", urlsplit(url).path or "/")
+        if classified is None:
+            return None, req, 0
+        source, host, path = classified
+        store = self.sse_pending if source == "sse" else self.pending
+        entry = store.pop(key, None) if pop else store.get(key)
+        if entry is not None:
+            elapsed_ms = max(0, int((time.monotonic() - float(entry["started_at"])) * 1000))
+            return entry, req, elapsed_ms
         method = str(getattr(req, "method", "GET")).upper() if req is not None else "GET"
-        return source, method, path, 0
-
-    def _on_response(self, response):
-        if _classify_request_url(getattr(response, "url", "")) is None:
-            return
-        source, method, path, duration_ms = self._pop_pending(response, is_response=True)
-        status = int(getattr(response, "status", 0))
-        state = "FAILED" if status >= 400 else "SUCCEEDED"
-        self._last_by_path[path] = state
-        event = {
+        rtype = str(getattr(req, "resource_type", "unknown")) if req is not None else "unknown"
+        fallback = {
             "source": source,
+            "host": host,
             "method": method,
             "path": path,
+            "resource_type": rtype,
+            "headers_ms": None,
+            "status": None,
+        }
+        return fallback, req, 0
+
+    def _on_response(self, response):
+        entry, _req, elapsed_ms = self._lookup_entry(response, is_response=True, pop=False)
+        if entry is None:
+            return
+        status = int(getattr(response, "status", 0))
+        entry["headers_ms"] = elapsed_ms
+        entry["status"] = status
+        if entry["source"] == "sse":
+            self.sse_events.append({
+                "host": entry["host"],
+                "method": entry["method"],
+                "path": entry["path"],
+                "resource_type": entry["resource_type"],
+                "status": status,
+                "headers_ms": elapsed_ms,
+                "state": "OPEN" if status < 400 else "FAILED",
+            })
+            if status >= 400:
+                self.api_errors.append(f"sse@{entry['host']}:{entry['method']} {status} {entry['path']} ({elapsed_ms}ms)")
+            return
+        state = "FAILED" if status >= 400 else "SUCCEEDED"
+        self._last_by_path[str(entry["path"])] = state
+        event = {
+            "source": entry["source"],
+            "host": entry["host"],
+            "method": entry["method"],
+            "path": entry["path"],
+            "resource_type": entry["resource_type"],
             "status": status,
-            "duration_ms": duration_ms,
+            "duration_ms": elapsed_ms,
+            "headers_ms": elapsed_ms,
             "state": state,
             "error_class": f"HTTP_{status}" if status >= 400 else "",
+            "timing": {},
         }
         self.events.append(event)
         if status >= 400:
-            self.api_errors.append(f"{source}:{method} {status} {path} ({duration_ms}ms)")
+            self.api_errors.append(
+                f"{entry['source']}@{entry['host']}:{entry['method']} {status} {entry['path']} ({elapsed_ms}ms)"
+            )
+
+    def _on_request_finished(self, req):
+        entry, raw_req, elapsed_ms = self._lookup_entry(req, is_response=False, pop=True)
+        if entry is None:
+            return
+        timing = _extract_timing(raw_req)
+        if entry["source"] == "sse":
+            self.sse_events.append({
+                "host": entry["host"],
+                "method": entry["method"],
+                "path": entry["path"],
+                "resource_type": entry["resource_type"],
+                "status": entry.get("status"),
+                "finished_ms": elapsed_ms,
+                "state": "FINISHED",
+                "timing": timing,
+            })
+            return
+        for ev in reversed(self.events):
+            if ev["path"] == entry["path"] and ev["host"] == entry["host"] and ev["method"] == entry["method"]:
+                ev["duration_ms"] = elapsed_ms
+                ev["finished_ms"] = elapsed_ms
+                ev["timing"] = timing
+                break
 
     def _on_request_failed(self, req):
-        if _classify_request_url(getattr(req, "url", "")) is None:
+        entry, raw_req, elapsed_ms = self._lookup_entry(req, is_response=False, pop=True)
+        if entry is None:
             return
-        source, method, path, duration_ms = self._pop_pending(req, is_response=False)
-        failure = str(getattr(req, "failure", None) or "unknown")
+        failure = str(getattr(raw_req, "failure", None) or "unknown")
         is_aborted = failure == "net::ERR_ABORTED" or "ABORTED" in failure.upper()
         state = "ABORTED" if is_aborted else "FAILED"
-        self._last_by_path[path] = "FAILED"
+        timing = _extract_timing(raw_req)
+        if entry["source"] == "sse":
+            label = f"sse@{entry['host']}:{entry['method']} {state} {entry['path']} ({elapsed_ms}ms)"
+            if is_aborted:
+                self.sse_aborted.append(label)
+            else:
+                self.api_errors.append(f"{label} [{_sanitize_error_text(failure, 60)}]")
+            self.sse_events.append({
+                "host": entry["host"],
+                "method": entry["method"],
+                "path": entry["path"],
+                "resource_type": entry["resource_type"],
+                "status": entry.get("status"),
+                "duration_ms": elapsed_ms,
+                "state": state,
+                "timing": timing,
+            })
+            return
+        self._last_by_path[str(entry["path"])] = "FAILED"
         event = {
-            "source": source,
-            "method": method,
-            "path": path,
+            "source": entry["source"],
+            "host": entry["host"],
+            "method": entry["method"],
+            "path": entry["path"],
+            "resource_type": entry["resource_type"],
             "status": None,
-            "duration_ms": duration_ms,
+            "duration_ms": elapsed_ms,
             "state": state,
             "error_class": _sanitize_error_text(failure, 60),
+            "timing": timing,
         }
         self.events.append(event)
         if is_aborted:
-            self.aborted_requests.append(f"{source}:{method} ABORTED {path} ({duration_ms}ms)")
+            self.aborted_requests.append(
+                f"{entry['source']}@{entry['host']}:{entry['method']} ABORTED {entry['path']} ({elapsed_ms}ms)"
+            )
         else:
             self.api_errors.append(
-                f"{source}:{method} FAILED {path} ({duration_ms}ms, {event['error_class']})"
+                f"{entry['source']}@{entry['host']}:{entry['method']} FAILED "
+                f"{entry['path']} ({elapsed_ms}ms, {event['error_class']})"
             )
 
     def lifecycle_state(self, path: str, *, dom_rendered: bool | None = None) -> str:
@@ -410,10 +532,27 @@ class PageObserver:
     def pending_summary(self) -> list[str]:
         now = time.monotonic()
         return [
-            f"{item['source']}:{item['method']} PENDING {item['path']} "
-            f"({max(0, int((now - float(item['started_at'])) * 1000))}ms)"
+            f"{item['source']}@{item['host']}:{item['method']}[{item['resource_type']}] "
+            f"PENDING {item['path']} ({max(0, int((now - float(item['started_at'])) * 1000))}ms)"
             for item in self.pending.values()
         ]
+
+    def sse_summary(self) -> str:
+        now = time.monotonic()
+        sse_pend = [
+            f"{i['method']}@{i['host']} PENDING {i['path']} "
+            f"({max(0, int((now - float(i['started_at'])) * 1000))}ms)"
+            for i in self.sse_pending.values()
+        ]
+        sse_open = [
+            f"{e['method']}@{e['host']} {e.get('status') or e['state']} {e['path']} "
+            f"({e.get('headers_ms', e.get('duration_ms', 0))}ms)"
+            for e in self.sse_events[-4:]
+        ]
+        return (
+            f"welcome={self.sse_welcome_seen} pending={sse_pend} "
+            f"aborted={len(self.sse_aborted)} recent={sse_open}"
+        )
 
     def tracked_states(self, *, primary_path: str | None = None, dom_rendered: bool | None = None) -> dict[str, str]:
         return {
@@ -428,17 +567,22 @@ class PageObserver:
         parts = [f"tracked={self.tracked_states(primary_path=primary_path, dom_rendered=dom_rendered)}"]
         pending_items = self.pending_summary()
         if pending_items:
-            parts.append(f"pending={pending_items[:8]}")
+            parts.append(f"pending={pending_items[:10]}")
+        parts.append(f"sse=({self.sse_summary()})")
         if self.aborted_requests:
             parts.append(f"aborted={self.aborted_requests[:8]}")
         if self.api_errors:
             parts.append(f"api_errors={self.api_errors[:10]}")
         if self.events:
-            compact = [
-                f"{e['source']}:{e['method']} {e['status'] if e['status'] is not None else e['state']} "
-                f"{e['path']} ({e['duration_ms']}ms)"
-                for e in self.events[-15:]
-            ]
+            compact = []
+            for e in self.events[-12:]:
+                t = e.get("timing") or {}
+                t_str = f" timing={t}" if t else ""
+                compact.append(
+                    f"{e['source']}@{e['host']}:{e['method']}[{e['resource_type']}] "
+                    f"{e['status'] if e['status'] is not None else e['state']} "
+                    f"{e['path']} ({e['duration_ms']}ms){t_str}"
+                )
             parts.append(f"events={compact}")
         else:
             parts.append("events=[]")

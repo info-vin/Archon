@@ -90,6 +90,29 @@
 | [ ] E 核對兩條業務管線 | RolePipelineBar.tsx 的 leads、visit logs、blogs 分別呈現載入、合法空態、錯誤及重試；沿用現有 API。Scout 依角色、篩選與分頁比對同一次 UI 請求及指標；資料庫對帳使用相同範圍。 | Alice 拜訪紀錄失敗不應隱藏有效商機；Bob 文章讀取失敗不得顯示為零。必要 API 失敗、無權限隱藏及預期空陣列各自驗證。 |
 | [ ] F 分環境結案 | 擴充 python/tests/server/test_twin_scout_verdict.py 與現有前端合約測試，接入 dev-twins-pr-checks.yml。隔離環境重現、修正、刻意撤回 B、還原後重跑。再以版本可追溯的正式環境執行五角色唯讀稽核。 | CI 需留反例失敗與恢復成功證據。正式 5/5、無必要項跳過、報告與診斷一致、退出 0 才勾選。公開 smoke 或本機通過不能替代正式驗收。 |
 
+#### P0.1-B1～B4 細項優先順序（基準 `7bccfaba`）
+
+| 編號 | 工作 | 優先級 | 狀態 |
+|---|---|---|---|
+| P0.1-B1 | 確認前端實際 API 目的地（記錄去識別化 destination hostname、method、path、resource_type） | P0 | 已驗證：Vercel 正式建置直連 `chiawei6-myrmidon.hf.space` 與 `wnfvkubtvjiggovrymwz.supabase.co` |
+| P0.1-B2 | 區分瀏覽器排隊、連線、等待回應及下載（`request` / `response` headers / `requestfinished` / `requestfailed` + `timing`） | P0 | 已驗證：Supabase Auth/REST 均完成 `requestfinished`（`wait_ms=71–802`, `download_ms=29–71`）；所有 Archon REST API 於 5000–5038ms 均未收到回應標頭 |
+| P0.1-B3 | SSE 與一般 REST 分開觀測（獨立記錄 `/api/sse/*` 連線建立、HTTP 回應與 welcome event） | P0 | 已驗證：`MANAGER` SSE 收到 `200 (225ms)` 與 `welcome=True`；其餘 4 角色 SSE `welcome=False`；登入頁 `/#/auth` 即開 SSE 且 `AGENT` 停留 `29833ms` |
+| P0.1-B4 | 查明 `tasks`、`projects` 重複請求來源（重複掛載、`user` dependency 或 Scout 二次導航） | P0 | 已定位：`GET /rest/v1/profiles` 於 4 角色均觸發 2 次，且 `useDashboardLogic.ts`（L70–L76）以物件參考 `[fetchData, user]` 為依賴，造成 `tasks`/`projects`（及 `MANAGER` `/api/admin/users`）相隔 1ms 重複發出 |
+
+#### P0.1-B1～B4 實跑證據（`2026-12-21 19:03:55 CST`，`report_20261221_190355_724535.md`，`Exit 1`）
+- **版本證據**：`scout=7bccfaba dirty=true digest=f26fb5d1a090 frontend=UNKNOWN (https://archon-enduser.vercel.app) api=UNKNOWN (https://chiawei6-myrmidon.hf.space) status=UNVERIFIED`。
+- **回歸測試**：`ruff` 通過、`pytest python/tests/server/test_twin_scout_verdict.py` **18 passed**（新增 SSE/REST 分離、`welcome` 與 `requestfinished` timing 測試）。
+- **目的地與耗時**：
+  - `MANAGER`：`GET /api/tasks (5032ms)`, `/api/projects (5032ms)`, `/api/admin/users (5032ms, 5031ms)`, `/api/admin/rbac/matrix (5031ms)`, `/api/auth/permissions (5031ms)`, `/api/stats/system-overview (5003ms)`, `/api/stats/ai-usage (5003ms)`, `/api/system/logs/connectivity (5003ms)`, `/api/stats/agent-xp (5003ms)` 皆為 `archon_api@chiawei6-myrmidon.hf.space` `PENDING`；`sse=(welcome=True, aborted=1, 200 in 225ms)`。
+  - `ADMIN`：9 筆 `archon_api@chiawei6-myrmidon.hf.space` 皆 `PENDING (5004–5038ms)`；`sse=(welcome=False, aborted=1, pending 5132ms)`。
+  - `SALES` / `MARKETING`：重複 `GET /api/tasks (5001ms, 5000ms)` 與 `/api/projects (5001ms, 5000ms)` 皆 `PENDING`；`/api/marketing/leads` 與 `/api/blogs` 維持 `NOT_SENT`；`sse=(welcome=False, aborted=1)`。
+  - `AGENT`：`supabase_auth@wnfvkubtvjiggovrymwz.supabase.co:POST[fetch] 400 /auth/v1/token (165ms) timing={'wait_ms': 107, 'download_ms': 56}`（獨立保留給 P0.1-C）；`sse=(welcome=False, aborted=1, pending 29833ms)`。
+- **未修改任何前後端業務邏輯、未放寬任何 Timeout/斷言。**
+| P0.1-C | AGENT Auth 400 與角色驗證（禁止猜測密碼） | P0 | 待辦 |
+| P0.1-D | API、DOM、註冊資料對帳 | P0 | 待辦 |
+| P0.1-E | 解決前端載入耦合及靜默吞錯 | P0 | 待辦 |
+| P0.1-F | 完整回歸與正式驗收 | P0 | 待辦 |
+
 從專案根目錄重跑本次主要檢查：
 
 ```bash
