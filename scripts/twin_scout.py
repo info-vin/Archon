@@ -142,6 +142,190 @@ def observe_errors(page):
     return errors
 
 
+def _safe_route(url: str) -> str:
+    parsed = urlsplit(url)
+    return parsed.fragment or parsed.path or "/"
+
+
+def _git_short_sha() -> str:
+    import subprocess
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        ).strip()
+        return out or "UNKNOWN"
+    except Exception:
+        return "UNKNOWN"
+
+
+def _fetch_json_or_text(url: str, timeout: int = 8) -> tuple[int | None, str]:
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, ""
+    except Exception:
+        return None, ""
+
+
+def probe_versions(
+    frontend_url: str,
+    api_url: str,
+    *,
+    expected_frontend_sha: str | None = None,
+    expected_api_sha: str | None = None,
+    fetcher=_fetch_json_or_text,
+    scout_sha: str | None = None,
+) -> dict[str, object]:
+    """Identify deployed frontend/API versions against expected SHAs without guessing."""
+    import json
+    import re
+
+    scout = scout_sha if scout_sha is not None else _git_short_sha()
+    fe_sha = "UNKNOWN"
+    fe_status, fe_body = fetcher(f"{frontend_url.rstrip('/')}/version.json")
+    if fe_status == 200 and fe_body:
+        try:
+            payload = json.loads(fe_body)
+            fe_sha = str(payload.get("git_sha") or payload.get("commit_sha") or payload.get("sha") or "UNKNOWN")
+        except Exception:
+            fe_sha = "UNKNOWN"
+    if fe_sha == "UNKNOWN":
+        html_status, html_body = fetcher(f"{frontend_url.rstrip('/')}/")
+        if html_status == 200 and html_body:
+            match = re.search(r'<meta[^>]+name=["\']archon-build-sha["\'][^>]+content=["\']([^"\']+)["\']', html_body)
+            if match:
+                fe_sha = match.group(1).strip() or "UNKNOWN"
+
+    api_sha = "UNKNOWN"
+    api_status, api_body = fetcher(f"{api_url.rstrip('/')}/health")
+    if api_status == 200 and api_body:
+        try:
+            payload = json.loads(api_body)
+            api_sha = str(
+                payload.get("git_sha")
+                or payload.get("commit_sha")
+                or payload.get("build_sha")
+                or payload.get("version")
+                or "UNKNOWN"
+            )
+        except Exception:
+            api_sha = "UNKNOWN"
+
+    mismatches: list[str] = []
+    if expected_frontend_sha:
+        if fe_sha == "UNKNOWN" or not fe_sha.startswith(expected_frontend_sha):
+            mismatches.append(f"frontend_sha_mismatch(expected={expected_frontend_sha}, actual={fe_sha})")
+    elif fe_sha == "UNKNOWN":
+        mismatches.append("frontend_sha_unknown")
+
+    if expected_api_sha:
+        if api_sha == "UNKNOWN" or not api_sha.startswith(expected_api_sha):
+            mismatches.append(f"api_sha_mismatch(expected={expected_api_sha}, actual={api_sha})")
+    elif api_sha == "UNKNOWN":
+        mismatches.append("api_sha_unknown")
+
+    return {
+        "scout_sha": scout,
+        "frontend_url": frontend_url.rstrip("/"),
+        "frontend_sha": fe_sha,
+        "expected_frontend_sha": expected_frontend_sha or "",
+        "api_url": api_url.rstrip("/"),
+        "api_sha": api_sha,
+        "expected_api_sha": expected_api_sha or "",
+        "version_ok": len(mismatches) == 0,
+        "version_issues": mismatches,
+    }
+
+
+def format_version_header(version_info: dict[str, object]) -> str:
+    issues = version_info.get("version_issues") or []
+    status = "VERIFIED" if version_info.get("version_ok") else f"UNVERIFIED ({', '.join(str(x) for x in issues)})"
+    return (
+        f"Versions: scout={version_info.get('scout_sha')} "
+        f"frontend={version_info.get('frontend_sha')} ({version_info.get('frontend_url')}) "
+        f"api={version_info.get('api_sha')} ({version_info.get('api_url')}) "
+        f"status={status}"
+    )
+
+
+class PageObserver:
+    """Collect sanitized API, console, and page errors from before the first navigation."""
+
+    def __init__(self, page):
+        self.console_errors: list[str] = []
+        self.page_errors: list[str] = []
+        self.api_responses: list[str] = []
+        self.api_errors: list[str] = []
+        self.failed_requests: list[str] = []
+
+        page.on("console", self._on_console)
+        page.on("pageerror", lambda exc: self.page_errors.append(str(exc)[:160]))
+        page.on("response", self._on_response)
+        page.on("requestfailed", self._on_request_failed)
+
+    def _on_console(self, msg):
+        if msg.type == "error":
+            text = (getattr(msg, "text", None) or "console error")
+            self.console_errors.append(str(text)[:160])
+
+    def _on_response(self, response):
+        path = urlsplit(response.url).path
+        if not path.startswith("/api/"):
+            return
+        entry = f"{response.status} {path}"
+        self.api_responses.append(entry)
+        if response.status >= 400:
+            self.api_errors.append(entry)
+
+    def _on_request_failed(self, req):
+        path = urlsplit(req.url).path
+        failure = getattr(req, "failure", None)
+        if path.startswith("/api/") and failure != "net::ERR_ABORTED":
+            entry = f"FAILED {path} ({failure or 'unknown'})"
+            self.failed_requests.append(entry)
+            self.api_errors.append(entry)
+
+    def all_errors(self) -> list[str]:
+        return [*self.api_errors, *self.page_errors, *self.console_errors]
+
+    def summary(self) -> str:
+        parts = []
+        if self.api_errors:
+            parts.append(f"api_errors={self.api_errors[:10]}")
+        if self.api_responses:
+            parts.append(f"api_seen={self.api_responses[-12:]}")
+        else:
+            parts.append("api_seen=[]")
+        if self.page_errors:
+            parts.append(f"page_errors={self.page_errors[:5]}")
+        if self.console_errors:
+            parts.append(f"console_errors={self.console_errors[:5]}")
+        return " | ".join(parts)
+
+
+async def _observe_dom_hint(pg, metric) -> str:
+    """Best-effort read of actual rendered text without throwing or guessing."""
+    try:
+        if metric == "agents":
+            locator = pg.locator("text=registered system entities")
+            if await locator.count() > 0:
+                return (await locator.first.inner_text(timeout=1500)).strip()[:120]
+            return "element_missing:registered_system_entities"
+        testid = f"scout-{metric}"
+        locator = pg.get_by_test_id(testid)
+        if await locator.count() > 0:
+            return (await locator.first.inner_text(timeout=1500)).strip()[:120]
+        return f"element_missing:{testid}"
+    except Exception as exc:
+        return f"observe_error:{type(exc).__name__}"
+
+
 async def verify_metric(locator, expected):
     if type(expected) is not int or expected < 0:
         raise ValueError("Missing or invalid count")
@@ -278,38 +462,69 @@ async def analyze_with_retry(client, model, contents, system_prompt, retries=3):
                 return f"AI Error: {err_str}"
     return "AI Error: Continuous failure even with fallback."
 
-async def inspect_and_analyze(pg, persona):
+async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
     email, route, metric = persona
+    role = role_label or email
     url = os.environ["ENDUSER_UI_URL"].rstrip("/")
-    errors = observe_errors(pg)
-    await pg.goto(f"{url}/#/auth", wait_until="domcontentloaded")
-    await pg.fill('input[type="email"]', email)
-    await pg.fill('input[type="password"]', os.environ["TWIN_SCOUT_PASSWORD"])
-    await pg.click('button[type="submit"]')
-    await pg.wait_for_function('window.location.hash !== "#/auth"')
-    await pg.goto(f"{url}/#{route}", wait_until="domcontentloaded")
-    if metric == "agents":
-        from src.server.services.agent_registry import FALLBACK_AGENT_CONFIG
+    observer = PageObserver(pg)
+    stage = "init"
+    expected = None
+    observed = "not_checked"
+    metric_name = metric if isinstance(metric, str) else metric[1]
+    try:
+        stage = "login_page"
+        await pg.goto(f"{url}/#/auth", wait_until="domcontentloaded")
+        stage = "login_submit"
+        await pg.fill('input[type="email"]', email)
+        await pg.fill('input[type="password"]', os.environ["TWIN_SCOUT_PASSWORD"])
+        await pg.click('button[type="submit"]')
+        await pg.wait_for_function('window.location.hash !== "#/auth"')
+        stage = "navigate_route"
+        await pg.goto(f"{url}/#{route}", wait_until="domcontentloaded")
+        if metric == "agents":
+            from src.server.services.agent_registry import FALLBACK_AGENT_CONFIG
 
-        await pg.get_by_role("button", name="System Health", exact=True).click()
-        expected = len(FALLBACK_AGENT_CONFIG)
-        from playwright.async_api import expect
-        label = pg.get_by_text(f"{expected} registered system entities", exact=True)
-        await expect(label).to_be_visible()
-    else:
-        db = get_supabase_client()
-        if metric == "tasks":
-            profile = db.table("profiles").select("id").eq("email", email).single().execute()
-            query = db.table("archon_tasks").select("id", count="exact").eq("assignee_id", profile.data["id"])
+            stage = "health_tab"
+            await pg.get_by_role("button", name="System Health", exact=True).click()
+            expected = len(FALLBACK_AGENT_CONFIG)
+            stage = "metric_check"
+            from playwright.async_api import expect
+            label = pg.get_by_text(f"{expected} registered system entities", exact=True)
+            await expect(label).to_be_visible()
+            observed = f"{expected} registered system entities"
         else:
-            table, status = metric
-            query = db.table(table).select("id", count="exact").eq("status", status)
-            metric = status
-        expected = query.limit(1).execute().count
-        await verify_metric(pg.get_by_test_id(f"scout-{metric}"), expected)
-    if urlsplit(pg.url).fragment != route or errors:
-        return Verdict(False, f"route={urlsplit(pg.url).fragment} errors={errors}")
-    return Verdict(True, f"{metric}={expected}")
+            db = get_supabase_client()
+            if metric == "tasks":
+                profile = db.table("profiles").select("id").eq("email", email).single().execute()
+                query = db.table("archon_tasks").select("id", count="exact").eq("assignee_id", profile.data["id"])
+            else:
+                table, status = metric
+                query = db.table(table).select("id", count="exact").eq("status", status)
+                metric_name = status
+            expected = query.limit(1).execute().count
+            stage = "metric_check"
+            await verify_metric(pg.get_by_test_id(f"scout-{metric_name}"), expected)
+            observed = str(expected)
+        stage = "complete"
+    except Exception as exc:
+        if stage in ("metric_check", "health_tab"):
+            observed = await _observe_dom_hint(pg, metric_name)
+        first_line = str(exc).splitlines()[0][:200] if str(exc) else ""
+        return Verdict(
+            False,
+            f"role={role} stage={stage} route={_safe_route(pg.url)} "
+            f"expected={expected} observed={observed} "
+            f"error={type(exc).__name__}: {first_line} | {observer.summary()}",
+        )
+    errors = observer.all_errors()
+    final_route = _safe_route(pg.url)
+    if final_route != route or errors:
+        return Verdict(
+            False,
+            f"role={role} stage={stage} route={final_route} "
+            f"expected={expected} observed={observed} | {observer.summary()}",
+        )
+    return Verdict(True, f"role={role} {metric_name}={expected} route={final_route}")
 
 
 class YAMLScenarioRunner:
@@ -551,22 +766,41 @@ async def run_scout_session():
         missing = [key for key in required if not os.getenv(key)]
         if missing:
             raise RuntimeError(f"Missing audit settings: {', '.join(missing)}")
-        personas = [(os.environ[f"TWIN_SCOUT_{role}_EMAIL"], route, metric) for role, route, metric in roles]
-        if len({email.casefold() for email, _, _ in personas}) != len(roles):
+        personas = [(role, os.environ[f"TWIN_SCOUT_{role}_EMAIL"], route, metric) for role, route, metric in roles]
+        if len({email.casefold() for _, email, _, _ in personas}) != len(roles):
             raise ValueError("Audit roles must have distinct accounts")
+        net_cfg = load_settings_model(NetworkConfig, get_supabase_client())
+        api_base = (
+            os.getenv("ARCHON_PUBLIC_API_URL")
+            or net_cfg.huggingface_endpoint
+            or net_cfg.public_api_url
+        ).rstrip("/")
+        version_info = probe_versions(
+            os.environ["ENDUSER_UI_URL"],
+            api_base,
+            expected_frontend_sha=os.getenv("EXPECTED_FRONTEND_SHA") or None,
+            expected_api_sha=os.getenv("EXPECTED_API_SHA") or None,
+        )
+        version_header = format_version_header(version_info)
         results = {}
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=is_headless)
-            for persona in personas:
+            for role, email, route, metric in personas:
                 ctx = await browser.new_context()
                 try:
-                    results[persona[0]] = await inspect_and_analyze(await ctx.new_page(), persona)
+                    results[role] = await inspect_and_analyze(
+                        await ctx.new_page(),
+                        (email, route, metric),
+                        role_label=role,
+                    )
                 except Exception as exc:
-                    results[persona[0]] = Verdict(False, f"{type(exc).__name__}: {exc}")
+                    results[role] = Verdict(False, f"role={role} stage=context error={type(exc).__name__}: {exc}")
                 finally:
                     await ctx.close()
             await browser.close()
-        await finish(aggregate([p[0] for p in personas], results), "report")
+        aggregated = aggregate([role for role, _, _, _ in personas], results)
+        final_passed = aggregated.passed and bool(version_info["version_ok"])
+        await finish(Verdict(final_passed, f"{version_header}\n\n{aggregated.detail}"), "report")
         return
     if not args.scenario:
         raise ValueError("A YAML scenario is required")
