@@ -1,0 +1,33 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Archon 四機成本</title>
+<style>body{font:16px/1.6 system-ui;background:#f3f6f7;color:#123044;max-width:900px;margin:4vh auto;padding:14px}section{background:white;padding:18px;border-radius:14px;margin:16px 0;overflow:auto}input,select{width:80px;padding:7px;border:1px solid #8aa9ba;border-radius:6px;font:inherit}select{width:auto}td,th{text-align:left;padding:6px}output{color:#007461;font-weight:bold}label{display:inline-block;margin:5px}small{display:block;color:#486174}h2{font-size:19px}table{width:100%}</style>
+<h1>Archon ｜ 四機成本試算</h1>
+<p>預填為公開測試參考點，並非家中讀數。請按同一電表的月份輸入，電池設備以起訖電量相近的插座紀錄為準。所有計算留在本頁。</p>
+<section><h2>每月用電</h2>
+<label>台電住宅非時間 <select id="season"><option>非夏月</option><option>夏月</option></select></label>
+<label>未含下列設備的月用電 <input id="base" type="number" min="0" placeholder="度"></label>
+<table><thead><tr><th>負載</th><th>瓦</th><th>小時/日</th><th>天</th><th>度</th></tr></thead><tbody id="loads"></tbody></table>
+<small>mini 忙碌時數須從待機扣除。M5 為閒置平均參考，iPad 為負載平均，Pi 為板端閒置，mini 為 Apple 待機。請替換成自己的平均瓦數，另補 SSD、網路及 UPS 額外損耗。</small>
+<p><output id="energy"></output></p><small id="tiers"></small>只計分段流動電費，未計折扣等帳單調整。雙月同季且用電均勻可將基準除二，月結果乘二。</section>
+<section><h2>雲端費用</h2>
+<label>訂閱實付 NT$ <input id="sub" type="number" min="0"></label>
+<label>額外點數實付 NT$ <input id="extra" type="number" min="0"></label>
+<label>API、HF、DB 合計實付 NT$ <input id="cloud" type="number" min="0"></label>
+<p><output id="total"></output></p><small>沒有支出請填 0。避免重複計入訂閱內的 token。所有費用以當月帳單為準。</small></section>
+<script>
+const el=id=>document.getElementById(id),v=id=>Number(el(id).value)
+const rows=[['M5',11.6,5],['Pi 4',2.62,24],['mini 待機',11,24],['mini 工作',0,0],['iPad M2',12.97,5.5],['周邊額外',0,24]]
+el('loads').innerHTML=rows.map(([name,w,h],i)=>'<tr><td>'+name+'</td>'+[w,h,30].map((n,j)=>'<td><input aria-label="'+name+['瓦','小時','天'][j]+'" type="number" step="any" min="0" max="'+[10000,24,31][j]+'" id="r'+i+j+'" value="'+n+'"></td>').join('')+'<td id="e'+i+'"></td></tr>').join('')
+function update(){
+const rates=el('season').selectedIndex?[1.78,2.55,3.8,5.14,6.44,8.86]:[1.78,2.26,3.13,4.24,5.27,7.03]
+const bounds=[0,120,330,500,700,1000,Infinity]
+const cost=x=>rates.reduce((a,r,i)=>a+r*Math.max(0,Math.min(x,bounds[i+1])-bounds[i]),0)
+el('tiers').textContent='各級距起點（度）及單價（元） '+rates.map((r,i)=>bounds[i]+' → '+r).join(' ｜ ')
+el('total').textContent=''
+const k=rows.reduce((a,_,i)=>{const x=[0,1,2].reduce((b,j)=>b*v('r'+i+j),1)/1000;el('e'+i).textContent=x.toFixed(3);return a+x},0)
+if(document.querySelector('input:invalid')||[...el('loads').querySelectorAll('input')].some(n=>n.value==='')||v('r21')+v('r31')>24){el('energy').textContent='請補齊合法數值，mini 每日合計上限 24 小時';return}
+const bill=cost(v('base')+k)-cost(v('base'))
+el('energy').textContent=k.toFixed(3)+' 度 ｜ '+(el('base').value===''?'請填家庭基準用電':'新增電費 NT$ '+bill.toFixed(2))
+el('total').textContent=['base','sub','extra','cloud'].some(id=>el(id).value==='')?'資料待補':'每月合計 NT$ '+(bill+v('sub')+v('extra')+v('cloud')).toFixed(2)
+}
+document.addEventListener('input',update);update()
+</script></html>
