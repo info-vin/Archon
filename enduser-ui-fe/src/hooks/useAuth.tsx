@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef } from 'react';
 import { Employee, EmployeeRole } from '../types';
 import { api } from '../services/api';
 import { supabase } from '../services/api';
@@ -18,6 +18,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<Employee | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const loginInFlightRef = useRef(false);
 
   const syncIdentity = useCallback(async () => {
     try {
@@ -77,7 +78,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             if (session?.access_token && typeof localStorage !== 'undefined') {
                 localStorage.setItem('archon_token', session.access_token);
             }
-            if (event === 'SIGNED_IN') {
+            if (event === 'SIGNED_IN' && !loginInFlightRef.current) {
                 syncIdentity();
             }
         });
@@ -86,12 +87,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [syncIdentity]);
 
   const login = async (credentials: any) => {
-    setLoading(true);
+    loginInFlightRef.current = true;
     try {
       const loggedInUser = await api.login(credentials);
       setUser(loggedInUser);
     } finally {
-      setLoading(false);
+      loginInFlightRef.current = false;
     }
   };
 

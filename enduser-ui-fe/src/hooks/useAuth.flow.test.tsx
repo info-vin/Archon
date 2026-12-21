@@ -100,6 +100,52 @@ describe('hooks/useAuth full flows (#685 FE-A)', () => {
     errSpy.mockRestore();
   });
 
+  it('deduplicates SIGNED_IN emitted during login and keeps children mounted', async () => {
+    getSession.mockResolvedValue({ data: { session: null } });
+    let resolveLogin!: (u: { id: string; name: string; role: string }) => void;
+    apiMock.login.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          authState.callback?.('SIGNED_IN', { access_token: 'login-tok' });
+          resolveLogin = resolve;
+        }),
+    );
+
+    const mountSpy = vi.fn();
+    function MountedProbe() {
+      const { login, user } = useAuth();
+      mountSpy();
+      return (
+        <div>
+          <span data-testid="name">{user?.name ?? 'anon'}</span>
+          <button onClick={() => login({ email: 'a@x.com', password: 'pw' })}>go</button>
+        </div>
+      );
+    }
+
+    render(
+      <AuthProvider>
+        <MountedProbe />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('anon')).toBeInTheDocument();
+    const callsBefore = apiMock.getCurrentUser.mock.calls.length;
+
+    await act(async () => {
+      screen.getByText('go').click();
+    });
+    expect(screen.queryByText(/Syncing HUD/i)).not.toBeInTheDocument();
+    expect(apiMock.getCurrentUser.mock.calls.length).toBe(callsBefore);
+
+    await act(async () => {
+      resolveLogin({ id: '4', name: 'Alice', role: 'sales' });
+    });
+    expect(await screen.findByText('Alice')).toBeInTheDocument();
+    expect(localStorage.getItem('archon_token')).toBe('login-tok');
+    expect(apiMock.getCurrentUser.mock.calls.length).toBe(callsBefore);
+  });
+
   it('throws when useAuth is called outside AuthProvider', () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     function Bad() {
