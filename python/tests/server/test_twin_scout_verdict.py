@@ -402,3 +402,26 @@ def test_verify_agent_account_non_interactive(profile_rows, auth_behavior, task_
     assert verdict.passed is expected_ok
     assert expected_snippet in verdict.detail
 
+
+def test_observer_matches_concurrent_same_path_requests_by_identity():
+    class _StubPage:
+        def __init__(self):
+            self._h = {}
+
+        def on(self, event, handler):
+            self._h[event] = handler
+
+    p = _StubPage()
+    obs = scout.PageObserver(p)
+    req1 = _FakeRequest("https://hf.example/api/tasks", "GET", timing={"requestStart": 0, "responseStart": 100, "responseEnd": 120})
+    req2 = _FakeRequest("https://hf.example/api/tasks", "GET", timing={"requestStart": 0, "responseStart": 250, "responseEnd": 290})
+    p._h["request"](req1)
+    p._h["request"](req2)
+    p._h["response"](_FakeResponse(req1.url, 200, request=req1))
+    p._h["response"](_FakeResponse(req2.url, 200, request=req2))
+    p._h["requestfinished"](req1)
+    p._h["requestfinished"](req2)
+
+    assert len(obs.events) == 2
+    assert obs.events[0]["timing"] == {"wait_ms": 100, "download_ms": 20}
+    assert obs.events[1]["timing"] == {"wait_ms": 250, "download_ms": 40}

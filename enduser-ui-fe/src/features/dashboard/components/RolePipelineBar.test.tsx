@@ -123,4 +123,24 @@ describe('RolePipelineBar (Phase 7.1 Wave 4)', () => {
     fireEvent.click(screen.getByRole('button', { name: '重試' }));
     await waitFor(() => expect(screen.getByTestId('scout-published')).toHaveTextContent('0'));
   });
+
+  it('surfaces error and preserves lead status when updateLead fails', async () => {
+    mockGetLeads.mockResolvedValue([
+      { id: 'l1', company_name: '靜安健康', status: 'qualified', is_stalled: true, stalled_days: 7, stalled_threshold_days: 5 },
+    ]);
+    mockUpdateLead.mockRejectedValueOnce(new Error('500'));
+
+    render(
+      <MemoryRouter>
+        <RolePipelineBar role="sales" scopeFilter="sales" />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('scout-qualified')).toHaveTextContent('1');
+    fireEvent.click(screen.getByRole('button', { name: '展開滯留潛客明細' }));
+    fireEvent.click(screen.getByRole('button', { name: '標記 靜安健康 已聯絡' }));
+
+    expect(await screen.findByText('商機狀態更新失敗，請稍後再試。')).toBeInTheDocument();
+    expect(screen.getByTestId('scout-qualified')).toHaveTextContent('1');
+  });
 });

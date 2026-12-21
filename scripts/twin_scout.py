@@ -448,7 +448,7 @@ class PageObserver:
         return fallback, req, 0
 
     def _on_response(self, response):
-        entry, _req, elapsed_ms = self._lookup_entry(response, is_response=True, pop=False)
+        entry, raw_req, elapsed_ms = self._lookup_entry(response, is_response=True, pop=False)
         if entry is None:
             return
         status = int(getattr(response, "status", 0))
@@ -470,6 +470,7 @@ class PageObserver:
         state = "FAILED" if status >= 400 else "SUCCEEDED"
         self._last_by_path[str(entry["path"])] = state
         event = {
+            "req_key": id(raw_req) if raw_req is not None else -1,
             "source": entry["source"],
             "host": entry["host"],
             "method": entry["method"],
@@ -505,12 +506,26 @@ class PageObserver:
                 "timing": timing,
             })
             return
-        for ev in reversed(self.events):
-            if ev["path"] == entry["path"] and ev["host"] == entry["host"] and ev["method"] == entry["method"]:
-                ev["duration_ms"] = elapsed_ms
-                ev["finished_ms"] = elapsed_ms
-                ev["timing"] = timing
-                break
+        raw_key = id(raw_req) if raw_req is not None else -1
+        target = next(
+            (ev for ev in reversed(self.events) if raw_key != -1 and ev.get("req_key") == raw_key and "finished_ms" not in ev),
+            None,
+        )
+        if target is None:
+            target = next(
+                (
+                    ev for ev in reversed(self.events)
+                    if "finished_ms" not in ev
+                    and ev["path"] == entry["path"]
+                    and ev["host"] == entry["host"]
+                    and ev["method"] == entry["method"]
+                ),
+                None,
+            )
+        if target is not None:
+            target["duration_ms"] = elapsed_ms
+            target["finished_ms"] = elapsed_ms
+            target["timing"] = timing
 
     def _on_request_failed(self, req):
         entry, raw_req, elapsed_ms = self._lookup_entry(req, is_response=False, pop=True)
@@ -539,6 +554,7 @@ class PageObserver:
             return
         self._last_by_path[str(entry["path"])] = "FAILED"
         event = {
+            "req_key": id(raw_req) if raw_req is not None else -1,
             "source": entry["source"],
             "host": entry["host"],
             "method": entry["method"],

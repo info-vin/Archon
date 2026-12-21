@@ -108,6 +108,7 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
   const handleLeadTransition = async (leadId: string, nextStatus: 'contacted' | 'archived') => {
     if (typeof api.updateLead !== 'function') return;
     setUpdatingLeadId(leadId);
+    setVisitError(null);
     try {
       const payload =
         nextStatus === 'archived'
@@ -117,6 +118,8 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
       setLeads((prev) =>
         prev ? prev.map((row) => (row.id === leadId ? { ...row, status: nextStatus, is_stalled: false } : row)) : prev
       );
+    } catch {
+      setVisitError('商機狀態更新失敗，請稍後再試。');
     } finally {
       setUpdatingLeadId(null);
     }
