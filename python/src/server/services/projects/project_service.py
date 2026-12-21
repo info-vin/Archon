@@ -57,7 +57,13 @@ class ProjectService(BaseRepository):
         self, include_content: bool = True, include_computed_status: bool = False
     ) -> tuple[bool, ProjectListResultDTO | str]:
 
-        success, result = self.execute_query(self.supabase_client.table("archon_projects").select("*").order("created_at", desc=True), "Database operation failed") # 合法
+        import asyncio
+
+        success, result = await asyncio.to_thread(
+            self.execute_query,
+            self.supabase_client.table("archon_projects").select("*").order("created_at", desc=True),  # 合法
+            "Database operation failed",
+        )
         if success:
             projects = result["data"]
             for p in projects:

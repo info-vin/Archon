@@ -5,6 +5,7 @@ This module handles complex task listing with RBAC filters and
 batch project task counting.
 """
 
+import asyncio
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
@@ -83,9 +84,10 @@ async def list_tasks_logic(
 
         logger.debug(f"Listing tasks with filters: {', '.join(filters_applied)}")
 
-        success, response = task_service_instance.execute_query(
+        success, response = await asyncio.to_thread(
+            task_service_instance.execute_query,
             query.order("task_order", desc=False).order("created_at", desc=False),
-            error_context="Error listing tasks"
+            error_context="Error listing tasks",
         )
         if not success:
             return False, response

@@ -64,9 +64,13 @@ class RBACService(BaseRepository):
         if not force_refresh and self._matrix_cache is not None:
             return self._matrix_cache
 
+        import asyncio
+
         # Try to load from Database
         query = self.supabase_client.table("archon_roles_permissions").select("role, permissions") # 合法
-        success, result = self.execute_query(query, "Failed to load dynamic RBAC matrix from DB", require_data=False)
+        success, result = await asyncio.to_thread(
+            self.execute_query, query, "Failed to load dynamic RBAC matrix from DB", require_data=False
+        )
 
         if success and result.get("data"):
             dynamic_matrix = {item["role"].lower(): set(item["permissions"]) for item in result["data"]}
