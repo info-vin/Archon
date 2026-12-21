@@ -128,18 +128,31 @@ async def finish(result, filename):
         raise SystemExit(1)
 
 
-def observe_errors(page):
-    errors = []
-    page.on("console", lambda msg: errors.append("console error") if msg.type == "error" else None)
-    page.on("pageerror", lambda exc: errors.append(str(exc)))
-    def record(response):
-        path = urlsplit(response.url).path
-        if path.startswith("/api/") and response.status >= 400:
-            errors.append(f"{response.status} {path}")
-    page.on("response", record)
-    page.on("requestfailed", lambda req: errors.append(urlsplit(req.url).path)
-            if urlsplit(req.url).path.startswith("/api/") and req.failure != "net::ERR_ABORTED" else None)
-    return errors
+TRACKED_AUDIT_PATHS: tuple[str, ...] = (
+    "/api/stats/system-overview",
+    "/api/marketing/leads",
+    "/api/blogs",
+)
+
+
+def _classify_request_url(url: str) -> tuple[str, str] | None:
+    """Classify Supabase Auth/REST and Archon API URLs using sanitized path only."""
+    path = urlsplit(url).path or "/"
+    if path.startswith("/auth/v1/"):
+        return ("supabase_auth", path)
+    if path.startswith("/rest/v1/"):
+        return ("supabase_rest", path)
+    if path.startswith("/api/"):
+        return ("archon_api", path)
+    return None
+
+
+def _sanitize_error_text(text: str, limit: int = 120) -> str:
+    """Strip query strings, bearer tokens, and cookies from error diagnostics."""
+    import re
+    cleaned = re.sub(r"https?://\S+", lambda m: urlsplit(m.group(0)).path or "/", str(text))
+    cleaned = re.sub(r"(?i)(bearer|token|password|apikey|cookie)\s*[:=]\s*\S+", r"\1=<redacted>", cleaned)
+    return cleaned[:limit]
 
 
 def _safe_route(url: str) -> str:
@@ -157,6 +170,29 @@ def _git_short_sha() -> str:
             timeout=5,
         ).strip()
         return out or "UNKNOWN"
+    except Exception:
+        return "UNKNOWN"
+
+
+def _git_dirty_state() -> bool | None:
+    import subprocess
+    try:
+        out = subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+        return bool(out.strip())
+    except Exception:
+        return None
+
+
+def _file_sha256_short(path: Path | None = None) -> str:
+    import hashlib
+    target = path or Path(__file__)
+    try:
+        return hashlib.sha256(target.read_bytes()).hexdigest()[:12]
     except Exception:
         return "UNKNOWN"
 
@@ -181,12 +217,16 @@ def probe_versions(
     expected_api_sha: str | None = None,
     fetcher=_fetch_json_or_text,
     scout_sha: str | None = None,
+    git_dirty: bool | None = None,
+    scout_digest: str | None = None,
 ) -> dict[str, object]:
-    """Identify deployed frontend/API versions against expected SHAs without guessing."""
+    """Identify deployed frontend/API versions and local code digest without guessing."""
     import json
     import re
 
     scout = scout_sha if scout_sha is not None else _git_short_sha()
+    dirty = _git_dirty_state() if git_dirty is None else git_dirty
+    digest = scout_digest if scout_digest is not None else _file_sha256_short()
     fe_sha = "UNKNOWN"
     fe_status, fe_body = fetcher(f"{frontend_url.rstrip('/')}/version.json")
     if fe_status == 200 and fe_body:
@@ -232,6 +272,8 @@ def probe_versions(
 
     return {
         "scout_sha": scout,
+        "git_dirty": dirty,
+        "scout_digest": digest,
         "frontend_url": frontend_url.rstrip("/"),
         "frontend_sha": fe_sha,
         "expected_frontend_sha": expected_frontend_sha or "",
@@ -245,9 +287,12 @@ def probe_versions(
 
 def format_version_header(version_info: dict[str, object]) -> str:
     issues = version_info.get("version_issues") or []
+    dirty = version_info.get("git_dirty")
+    dirty_label = "UNKNOWN" if dirty is None else str(bool(dirty)).lower()
     status = "VERIFIED" if version_info.get("version_ok") else f"UNVERIFIED ({', '.join(str(x) for x in issues)})"
     return (
         f"Versions: scout={version_info.get('scout_sha')} "
+        f"dirty={dirty_label} digest={version_info.get('scout_digest')} "
         f"frontend={version_info.get('frontend_sha')} ({version_info.get('frontend_url')}) "
         f"api={version_info.get('api_sha')} ({version_info.get('api_url')}) "
         f"status={status}"
@@ -255,53 +300,146 @@ def format_version_header(version_info: dict[str, object]) -> str:
 
 
 class PageObserver:
-    """Collect sanitized API, console, and page errors from before the first navigation."""
+    """Single listener tracking sanitized request/response/failed/pending/aborted lifecycles."""
 
     def __init__(self, page):
         self.console_errors: list[str] = []
         self.page_errors: list[str] = []
-        self.api_responses: list[str] = []
+        self.events: list[dict[str, object]] = []
+        self.pending: dict[int, dict[str, object]] = {}
         self.api_errors: list[str] = []
-        self.failed_requests: list[str] = []
+        self.aborted_requests: list[str] = []
+        self._last_by_path: dict[str, str] = {}
 
         page.on("console", self._on_console)
-        page.on("pageerror", lambda exc: self.page_errors.append(str(exc)[:160]))
+        page.on("pageerror", lambda exc: self.page_errors.append(_sanitize_error_text(str(exc), 160)))
+        page.on("request", self._on_request)
         page.on("response", self._on_response)
         page.on("requestfailed", self._on_request_failed)
 
     def _on_console(self, msg):
         if msg.type == "error":
-            text = (getattr(msg, "text", None) or "console error")
-            self.console_errors.append(str(text)[:160])
+            text = getattr(msg, "text", None) or "console error"
+            self.console_errors.append(_sanitize_error_text(str(text), 160))
+
+    def _on_request(self, req):
+        classified = _classify_request_url(getattr(req, "url", ""))
+        if classified is None:
+            return
+        source, path = classified
+        method = str(getattr(req, "method", "GET")).upper()
+        self.pending[id(req)] = {
+            "source": source,
+            "method": method,
+            "path": path,
+            "started_at": time.monotonic(),
+        }
+        self._last_by_path[path] = "PENDING"
+
+    def _pop_pending(self, req_or_resp, *, is_response: bool) -> tuple[str, str, str, int]:
+        req = getattr(req_or_resp, "request", None) if is_response else req_or_resp
+        key = id(req) if req is not None else -1
+        started = self.pending.pop(key, None)
+        if started is not None:
+            elapsed_ms = max(0, int((time.monotonic() - float(started["started_at"])) * 1000))
+            return str(started["source"]), str(started["method"]), str(started["path"]), elapsed_ms
+        url = getattr(req_or_resp, "url", "") or (getattr(req, "url", "") if req is not None else "")
+        classified = _classify_request_url(url)
+        source, path = classified if classified is not None else ("unknown", urlsplit(url).path or "/")
+        method = str(getattr(req, "method", "GET")).upper() if req is not None else "GET"
+        return source, method, path, 0
 
     def _on_response(self, response):
-        path = urlsplit(response.url).path
-        if not path.startswith("/api/"):
+        if _classify_request_url(getattr(response, "url", "")) is None:
             return
-        entry = f"{response.status} {path}"
-        self.api_responses.append(entry)
-        if response.status >= 400:
-            self.api_errors.append(entry)
+        source, method, path, duration_ms = self._pop_pending(response, is_response=True)
+        status = int(getattr(response, "status", 0))
+        state = "FAILED" if status >= 400 else "SUCCEEDED"
+        self._last_by_path[path] = state
+        event = {
+            "source": source,
+            "method": method,
+            "path": path,
+            "status": status,
+            "duration_ms": duration_ms,
+            "state": state,
+            "error_class": f"HTTP_{status}" if status >= 400 else "",
+        }
+        self.events.append(event)
+        if status >= 400:
+            self.api_errors.append(f"{source}:{method} {status} {path} ({duration_ms}ms)")
 
     def _on_request_failed(self, req):
-        path = urlsplit(req.url).path
-        failure = getattr(req, "failure", None)
-        if path.startswith("/api/") and failure != "net::ERR_ABORTED":
-            entry = f"FAILED {path} ({failure or 'unknown'})"
-            self.failed_requests.append(entry)
-            self.api_errors.append(entry)
+        if _classify_request_url(getattr(req, "url", "")) is None:
+            return
+        source, method, path, duration_ms = self._pop_pending(req, is_response=False)
+        failure = str(getattr(req, "failure", None) or "unknown")
+        is_aborted = failure == "net::ERR_ABORTED" or "ABORTED" in failure.upper()
+        state = "ABORTED" if is_aborted else "FAILED"
+        self._last_by_path[path] = "FAILED"
+        event = {
+            "source": source,
+            "method": method,
+            "path": path,
+            "status": None,
+            "duration_ms": duration_ms,
+            "state": state,
+            "error_class": _sanitize_error_text(failure, 60),
+        }
+        self.events.append(event)
+        if is_aborted:
+            self.aborted_requests.append(f"{source}:{method} ABORTED {path} ({duration_ms}ms)")
+        else:
+            self.api_errors.append(
+                f"{source}:{method} FAILED {path} ({duration_ms}ms, {event['error_class']})"
+            )
+
+    def lifecycle_state(self, path: str, *, dom_rendered: bool | None = None) -> str:
+        """Return one of NOT_SENT, PENDING, FAILED, SUCCEEDED, DOM_NOT_RENDERED."""
+        state = self._last_by_path.get(path)
+        if state is None:
+            return "NOT_SENT"
+        if state == "PENDING":
+            return "PENDING"
+        if state != "SUCCEEDED":
+            return "FAILED"
+        if dom_rendered is False:
+            return "DOM_NOT_RENDERED"
+        return "SUCCEEDED"
+
+    def pending_summary(self) -> list[str]:
+        return [
+            f"{item['source']}:{item['method']} PENDING {item['path']}"
+            for item in self.pending.values()
+        ]
+
+    def tracked_states(self, *, primary_path: str | None = None, dom_rendered: bool | None = None) -> dict[str, str]:
+        return {
+            path: self.lifecycle_state(path, dom_rendered=dom_rendered if path == primary_path else None)
+            for path in TRACKED_AUDIT_PATHS
+        }
 
     def all_errors(self) -> list[str]:
         return [*self.api_errors, *self.page_errors, *self.console_errors]
 
-    def summary(self) -> str:
-        parts = []
+    def summary(self, *, primary_path: str | None = None, dom_rendered: bool | None = None) -> str:
+        parts = [f"tracked={self.tracked_states(primary_path=primary_path, dom_rendered=dom_rendered)}"]
+        pending_items = self.pending_summary()
+        if pending_items:
+            parts.append(f"pending={pending_items[:8]}")
+        if self.aborted_requests:
+            parts.append(f"aborted={self.aborted_requests[:8]}")
         if self.api_errors:
             parts.append(f"api_errors={self.api_errors[:10]}")
-        if self.api_responses:
-            parts.append(f"api_seen={self.api_responses[-12:]}")
+        if self.events:
+            compact = [
+                f"{e['source']}:{e['method']} {e['status'] if e['status'] is not None else e['state']} "
+                f"{e['path']} ({e['duration_ms']}ms)"
+                for e in self.events[-15:]
+            ]
+            parts.append(f"events={compact}")
         else:
-            parts.append("api_seen=[]")
+            parts.append("events=[]")
         if self.page_errors:
             parts.append(f"page_errors={self.page_errors[:5]}")
         if self.console_errors:
@@ -389,7 +527,7 @@ async def run_zero_token_smoke(is_headless: bool = True, *, public_only: bool = 
         browser = await p.chromium.launch(headless=is_headless)
         context = await browser.new_context(viewport={"width": 1280, "height": 720})
         page = await context.new_page()
-        page_errors = observe_errors(page)
+        observer = PageObserver(page)
         failed_reqs: list[str] = []
 
         page.on(
@@ -424,6 +562,7 @@ async def run_zero_token_smoke(is_headless: bool = True, *, public_only: bool = 
             except Exception as exc:
                 failures.append(f"{route}: navigation error {exc}")
 
+        page_errors = observer.all_errors()
         if page_errors:
             failures.append(f"pageerror: {page_errors[:2]}")
         if failed_reqs:
@@ -471,6 +610,16 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
     expected = None
     observed = "not_checked"
     metric_name = metric if isinstance(metric, str) else metric[1]
+    primary_path = (
+        "/api/stats/system-overview"
+        if metric == "agents"
+        else "/api/marketing/leads"
+        if isinstance(metric, tuple) and metric[0] == "leads"
+        else "/api/blogs"
+        if isinstance(metric, tuple) and metric[0] == "blog_posts"
+        else None
+    )
+    dom_rendered = False
     try:
         stage = "login_page"
         await pg.goto(f"{url}/#/auth", wait_until="domcontentloaded")
@@ -492,6 +641,7 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
             label = pg.get_by_text(f"{expected} registered system entities", exact=True)
             await expect(label).to_be_visible()
             observed = f"{expected} registered system entities"
+            dom_rendered = True
         else:
             db = get_supabase_client()
             if metric == "tasks":
@@ -505,6 +655,7 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
             stage = "metric_check"
             await verify_metric(pg.get_by_test_id(f"scout-{metric_name}"), expected)
             observed = str(expected)
+            dom_rendered = True
         stage = "complete"
     except Exception as exc:
         if stage in ("metric_check", "health_tab"):
@@ -514,7 +665,8 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
             False,
             f"role={role} stage={stage} route={_safe_route(pg.url)} "
             f"expected={expected} observed={observed} "
-            f"error={type(exc).__name__}: {first_line} | {observer.summary()}",
+            f"error={type(exc).__name__}: {first_line} | "
+            f"{observer.summary(primary_path=primary_path, dom_rendered=dom_rendered)}",
         )
     errors = observer.all_errors()
     final_route = _safe_route(pg.url)
@@ -522,9 +674,14 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
         return Verdict(
             False,
             f"role={role} stage={stage} route={final_route} "
-            f"expected={expected} observed={observed} | {observer.summary()}",
+            f"expected={expected} observed={observed} | "
+            f"{observer.summary(primary_path=primary_path, dom_rendered=dom_rendered)}",
         )
-    return Verdict(True, f"role={role} {metric_name}={expected} route={final_route}")
+    return Verdict(
+        True,
+        f"role={role} {metric_name}={expected} route={final_route} | "
+        f"{observer.summary(primary_path=primary_path, dom_rendered=dom_rendered)}",
+    )
 
 
 class YAMLScenarioRunner:
@@ -608,7 +765,7 @@ class YAMLScenarioRunner:
                 await dialog.accept()
             pg.on("dialog", handle_dialog)
 
-            errors = observe_errors(pg)
+            observer = PageObserver(pg)
 
             # Auth
             auth = self.config.get("auth", {})
@@ -721,12 +878,13 @@ class YAMLScenarioRunner:
             await ctx.close()
             await browser.close()
 
+            errors = observer.all_errors()
             if not verified:
                 errors.append("Missing explicit scenario assertion")
             if analysis_config and analysis_config.get("type") != "static":
                 if res_analysis.strip() not in ("WORKFLOW_SUCCESS", "[WORKFLOW_SUCCESS]"):
                     errors.append("Visual review did not explicitly pass")
-            return Verdict(not errors, str(errors) if errors else res_analysis), video_path
+            return Verdict(not errors, f"{errors} | {observer.summary()}" if errors else res_analysis), video_path
 
 
 async def run_scout_session():

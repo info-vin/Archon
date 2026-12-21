@@ -71,9 +71,16 @@ def test_probe_versions_detects_mismatch_and_unknown():
         expected_api_sha="def5678",
         fetcher=fetcher,
         scout_sha="scout99",
+        git_dirty=False,
+        scout_digest="deadbeef1234",
     )
     assert ok["version_ok"] is True
-    assert "VERIFIED" in scout.format_version_header(ok)
+    assert ok["git_dirty"] is False
+    assert ok["scout_digest"] == "deadbeef1234"
+    header = scout.format_version_header(ok)
+    assert "VERIFIED" in header
+    assert "dirty=false" in header
+    assert "digest=deadbeef1234" in header
 
     old_fe = scout.probe_versions(
         "https://fe.example",
@@ -82,8 +89,11 @@ def test_probe_versions_detects_mismatch_and_unknown():
         expected_api_sha="def5678",
         fetcher=fetcher,
         scout_sha="scout99",
+        git_dirty=True,
+        scout_digest="deadbeef1234",
     )
     assert old_fe["version_ok"] is False
+    assert "dirty=true" in scout.format_version_header(old_fe)
     assert any("frontend_sha_mismatch" in str(x) for x in old_fe["version_issues"])
 
     unknown = scout.probe_versions(
@@ -91,8 +101,11 @@ def test_probe_versions_detects_mismatch_and_unknown():
         "https://unknown-api.example",
         fetcher=lambda _url: (404, ""),
         scout_sha="scout99",
+        scout_digest="UNKNOWN",
     )
     assert unknown["version_ok"] is False
+    unknown["git_dirty"] = None
+    assert "dirty=UNKNOWN" in scout.format_version_header(unknown)
     assert "frontend_sha_unknown" in unknown["version_issues"]
     assert "api_sha_unknown" in unknown["version_issues"]
 
@@ -109,15 +122,24 @@ class _FakeLocator:
         return None
 
 
+class _FakeRequest:
+    def __init__(self, url, method="GET", failure=None):
+        self.url = url
+        self.method = method
+        self.failure = failure
+
+
 class _FakeResponse:
-    def __init__(self, url, status):
+    def __init__(self, url, status, *, request=None):
         self.url = url
         self.status = status
+        self.request = request or _FakeRequest(url)
 
 
 class _FakePage:
-    def __init__(self):
+    def __init__(self, *, scenario="api_500"):
         self._listeners = {}
+        self._scenario = scenario
         self.url = "https://fe.example/#/auth"
 
     def on(self, event, handler):
@@ -130,7 +152,27 @@ class _FakePage:
     async def goto(self, url, wait_until=None):
         self.url = url
         if "#/admin" in url:
-            self._emit("response", _FakeResponse("https://api.example/api/stats/system-overview", 500))
+            req = _FakeRequest("https://api.example/api/stats/system-overview?token=secret", "GET")
+            if self._scenario == "api_500":
+                self._emit("request", req)
+                self._emit("response", _FakeResponse(req.url, 500, request=req))
+            elif self._scenario == "api_200_missing_dom":
+                self._emit("request", req)
+                self._emit("response", _FakeResponse(req.url, 200, request=req))
+            elif self._scenario == "pending":
+                self._emit("request", req)
+            elif self._scenario == "aborted":
+                req.failure = "net::ERR_ABORTED"
+                self._emit("request", req)
+                self._emit("requestfailed", req)
+            elif self._scenario == "auth_400":
+                auth_req = _FakeRequest("https://proj.supabase.co/auth/v1/token?grant_type=password", "POST")
+                self._emit("request", auth_req)
+                self._emit("response", _FakeResponse(auth_req.url, 400, request=auth_req))
+        elif "#/dashboard" in url and self._scenario == "leads_200":
+            leads_req = _FakeRequest("https://api.example/api/marketing/leads", "GET")
+            self._emit("request", leads_req)
+            self._emit("response", _FakeResponse(leads_req.url, 200, request=leads_req))
 
     async def fill(self, selector, value):
         return None
@@ -155,7 +197,18 @@ class _FakePage:
 
 
 @pytest.mark.asyncio
-async def test_inspect_preserves_api_500_when_dom_times_out(monkeypatch):
+@pytest.mark.parametrize(
+    ("scenario", "expected_state", "expected_snippet"),
+    [
+        ("api_500", "FAILED", "archon_api:GET 500 /api/stats/system-overview"),
+        ("api_200_missing_dom", "DOM_NOT_RENDERED", "element_missing:registered_system_entities"),
+        ("pending", "PENDING", "pending=['archon_api:GET PENDING /api/stats/system-overview']"),
+        ("not_sent", "NOT_SENT", "'/api/stats/system-overview': 'NOT_SENT'"),
+        ("aborted", "FAILED", "aborted=['archon_api:GET ABORTED /api/stats/system-overview"),
+        ("auth_400", "NOT_SENT", "supabase_auth:POST 400 /auth/v1/token"),
+    ],
+)
+async def test_inspect_classifies_request_lifecycle_states(monkeypatch, scenario, expected_state, expected_snippet):
     monkeypatch.setenv("ENDUSER_UI_URL", "https://fe.example")
     monkeypatch.setenv("TWIN_SCOUT_PASSWORD", "super-secret-value")
 
@@ -165,7 +218,7 @@ async def test_inspect_preserves_api_500_when_dom_times_out(monkeypatch):
 
     monkeypatch.setattr("playwright.async_api.expect", lambda _locator: _TimeoutExpect())
 
-    page = _FakePage()
+    page = _FakePage(scenario=scenario)
     verdict = await scout.inspect_and_analyze(
         page,
         ("manager@example.com", "/admin", "agents"),
@@ -174,19 +227,78 @@ async def test_inspect_preserves_api_500_when_dom_times_out(monkeypatch):
     assert verdict.passed is False
     assert "role=MANAGER" in verdict.detail
     assert "stage=metric_check" in verdict.detail
-    assert "route=/admin" in verdict.detail
-    assert "500 /api/stats/system-overview" in verdict.detail
+    assert f"'/api/stats/system-overview': '{expected_state}'" in verdict.detail
+    assert expected_snippet in verdict.detail
     assert "TimeoutError" in verdict.detail
-    assert "element_missing:registered_system_entities" in verdict.detail
     assert "super-secret-value" not in verdict.detail
+    assert "?token=" not in verdict.detail
 
 
-def test_observer_distinguishes_no_api_seen_from_errors():
-    class _EmptyPage:
-        def on(self, event, handler):
+@pytest.mark.asyncio
+async def test_inspect_accepts_legitimate_zero_when_dom_matches(monkeypatch):
+    monkeypatch.setenv("ENDUSER_UI_URL", "https://fe.example")
+    monkeypatch.setenv("TWIN_SCOUT_PASSWORD", "super-secret-value")
+
+    class _ZeroCountQuery:
+        def select(self, *args, **kwargs):
+            return self
+
+        def eq(self, *args, **kwargs):
+            return self
+
+        def limit(self, *args, **kwargs):
+            return self
+
+        def execute(self):
+            return type("Res", (), {"count": 0})()
+
+    class _ZeroDB:
+        def table(self, name):
+            return _ZeroCountQuery()
+
+    class _PassExpect:
+        async def to_be_visible(self):
             return None
 
-    obs = scout.PageObserver(_EmptyPage())
-    assert obs.all_errors() == []
-    assert "api_seen=[]" in obs.summary()
+        async def to_have_text(self, value):
+            assert value == "0"
+
+    monkeypatch.setattr(scout, "get_supabase_client", lambda: _ZeroDB())
+    monkeypatch.setattr("playwright.async_api.expect", lambda _locator: _PassExpect())
+
+    page = _FakePage(scenario="leads_200")
+
+    verdict = await scout.inspect_and_analyze(
+        page,
+        ("sales@example.com", "/dashboard", ("leads", "qualified")),
+        role_label="SALES",
+    )
+    assert verdict.passed is True
+    assert "'/api/marketing/leads': 'SUCCEEDED'" in verdict.detail
+    assert "qualified=0" in verdict.detail
+
+
+def test_observer_sanitizes_secrets_and_tracks_all_three_paths():
+    class _StubPage:
+        def __init__(self):
+            self._h = {}
+
+        def on(self, event, handler):
+            self._h[event] = handler
+
+    p = _StubPage()
+    obs = scout.PageObserver(p)
+    req = _FakeRequest("https://proj.supabase.co/rest/v1/leads?apikey=SECRETKEY&select=*", "GET")
+    p._h["request"](req)
+    p._h["response"](_FakeResponse(req.url, 200, request=req))
+    p._h["pageerror"](RuntimeError("bearer=MYJWT cookie=sid=12345 failed"))
+
+    summary = obs.summary()
+    assert "SECRETKEY" not in summary
+    assert "MYJWT" not in summary
+    assert "sid=12345" not in summary
+    assert "supabase_rest:GET 200 /rest/v1/leads" in summary
+    assert "'/api/stats/system-overview': 'NOT_SENT'" in summary
+    assert "'/api/marketing/leads': 'NOT_SENT'" in summary
+    assert "'/api/blogs': 'NOT_SENT'" in summary
 

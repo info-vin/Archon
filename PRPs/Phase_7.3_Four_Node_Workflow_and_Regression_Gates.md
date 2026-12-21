@@ -48,14 +48,25 @@
   - 不得把密碼寫入 PRP。驗收前保持 P0.1 未勾選。
 - audit 與 action 使用獨立瀏覽器環境。scenario 移除固定業務回應，必須確認隔離目標後再執行有寫入的流程。需要視覺判讀的劇本在缺判讀服務時會失敗。smoke 的 --public-only 不查 DB 或發送通知。
 
-### P0.1 修正順序與防回歸條件（待實作）
+### P0.1 修正順序與防回歸條件（進行中：A/B 觀測完成、待進 C）
 
-先做 A、B，保存原始失敗證據後再修 C–E，最後由 F 分環境驗收。沿用現有 Verdict、observe_errors、finish 和測試入口。以下是下一輪工作，原有 84 與 19 個測試不計作本輪通過證據。
+先做 A、B，保存原始失敗證據後再修 C–E，最後由 F 分環境驗收。沿用現有 Verdict、PageObserver（單一監聽器，已移除舊 `observe_errors`）、finish 和測試入口。
+
+#### P0.1-A/B 證據完整性實跑結果（`report_20261221_184929_087852.md`，`Exit 1`）
+- **版本證據**：`scout=56395e0b dirty=true digest=dc029aaf81e1 frontend=UNKNOWN (https://archon-enduser.vercel.app) api=UNKNOWN (https://chiawei6-myrmidon.hf.space) status=UNVERIFIED (frontend_sha_unknown, api_sha_unknown)`。
+- **回歸測試**：`ruff` 通過、`pytest python/tests/server/test_twin_scout_verdict.py` **17 passed**（涵蓋 `API 500`、`API 200 DOM_NOT_RENDERED`、`PENDING`、`NOT_SENT`、`ABORTED`、`auth 400`、合法 `0` 與去敏防洩漏）。
+- **五角色實際生命週期**：
+  - `MANAGER`（`/admin`）：`supabase_auth:POST 200 (790ms)`、`supabase_rest:GET 200 /rest/v1/profiles (151ms, 224ms)`；`/api/sse/tasks` 曾 `ABORTED (60ms)` 後 `200 (220ms)`；**`/api/stats/system-overview` 為 `PENDING`**（同批 `/api/tasks`、`/api/projects`、`/api/admin/users`、`/api/admin/rbac/matrix`、`/api/auth/permissions`、`/api/stats/ai-usage` 皆仍在 `PENDING`）。
+  - `ADMIN`（`/admin`）：`supabase_auth:POST 200 (229ms)`、`supabase_rest:GET 200 /rest/v1/profiles (144ms, 226ms)`；`/api/sse/tasks` 曾 `ABORTED (49ms)`；**`/api/stats/system-overview` 為 `PENDING`**（同批 `/api/sse/tasks`、`/api/tasks`、`/api/projects`、`/api/admin/users`、`/api/system/prompts`、`/api/stats/ai-usage`、`/api/system/logs/connectivity` 皆仍在 `PENDING`）。
+  - `SALES`（`/dashboard`）：`supabase_auth:POST 200 (225ms)`、`supabase_rest:GET 200 /rest/v1/profiles (187ms, 458ms)`；**`/api/marketing/leads` 為 `NOT_SENT`**（同批 `/api/sse/tasks`、`/api/tasks`、`/api/projects` 仍在 `PENDING`）。
+  - `MARKETING`（`/dashboard`）：`supabase_auth:POST 200 (238ms)`、`supabase_rest:GET 200 /rest/v1/profiles (94ms, 175ms)`；**`/api/blogs` 為 `NOT_SENT`**（同批 `/api/sse/tasks`、`/api/tasks`、`/api/projects` 仍在 `PENDING`）。
+  - `AGENT`（`/auth`）：`stage=login_submit`；**`supabase_auth:POST 400 /auth/v1/token (201ms)`**，確認為 Supabase Auth 回傳 HTTP 400（而非前端導頁逾時）。
+- **結論**：前次報告 `api_seen=[]` 的根因是請求仍在 `PENDING` 尚未回應。所有密碼、Token、Cookie 與 query string 均已去敏，未延長任何 Timeout 或降低斷言。
 
 | 待辦 | 修改位置與做法 | 必須攔截的反例和相鄰功能 |
 |---|---|---|
-| [ ] A 先辨識受測版本 | 由 CI 或部署平台取得前端、API 各自的建置版本與目標 URL，連同 Scout SHA 記入報告。逐一比對本次預定部署清單，允許不同元件有不同 SHA。 | 故意使用缺新版指標的舊前端，應報版本不符。版本未知可做診斷，但不得簽核。不可從本機 ahead 數推論線上版本。 |
-| [ ] B 保存第一個失敗 | scripts/twin_scout.py 在導覽前開始觀察。即使 locator 拋例外，也將階段、去識別角色、最終路由、必要 API 路徑與狀態、預期值、觀察值及錯誤類別帶回 Verdict。僅存允許欄位。 | 注入 API 500 後 DOM 逾時，報告須保留 500；未收到回應與合法零值分開。診斷、報告與 CLI 結果一致。 |
+| [ ] A 先辨識受測版本 | 已補 `probe_versions`（含 `git_dirty`、`scout_digest`），未知阻擋簽核。尚待前端/API 端點提供實際建置 SHA。 | 故意使用缺新版指標的舊前端，應報版本不符。版本未知可做診斷，但不得簽核。不可從本機 ahead 數推論線上版本。 |
+| [x] B 保存第一個失敗 | 已統一為單一 `PageObserver`（覆蓋 `request`/`response`/`requestfailed`/`pending`/`aborted` 及 Supabase Auth/REST + Archon API），區分 `NOT_SENT`/`PENDING`/`FAILED`/`SUCCEEDED`/`DOM_NOT_RENDERED`。 | 注入 API 500、API 200 缺 DOM、PENDING、NOT_SENT、ABORTED、Auth 400、合法 0 及去敏防洩漏皆已通過 17 項回歸測試。 |
 | [ ] C 核對登入身分 | audit 和 YAML auth 共用登入完成判定，以既有登入回應及目前使用者資料核對帳號與角色。每個測試身分從執行環境取設定，先確定 DevBot 是否允許互動登入。 | 導向成功但身分錯誤、登入被拒、仍停留登入頁須分別報錯。不能自動略過 DevBot 或推定密碼錯誤。 |
 | [ ] D 核對管理頁 | Charlie、David 取該頁實際 GET /api/stats/system-overview 回應。先驗 HTTP、schema、業務狀態，再比 active_agents 全部筆數與註冊數、active 子集與活動數。另以受測後端同版本註冊來源核對 ID 集合，避免 UI 與 API 同錯。 | stats_api.py 例外可能回 200、unknown、空陣列，應判失敗。合法零值、同數量但不同 ID、3 對 13 分開驗。不可硬填 6 或只核對字串。 |
 | [ ] E 核對兩條業務管線 | RolePipelineBar.tsx 的 leads、visit logs、blogs 分別呈現載入、合法空態、錯誤及重試；沿用現有 API。Scout 依角色、篩選與分頁比對同一次 UI 請求及指標；資料庫對帳使用相同範圍。 | Alice 拜訪紀錄失敗不應隱藏有效商機；Bob 文章讀取失敗不得顯示為零。必要 API 失敗、無權限隱藏及預期空陣列各自驗證。 |
