@@ -39,6 +39,48 @@ MAX_INGEST_BATCH_SIZE = 100
 DEFAULT_INGEST_BATCH_SIZE = 10
 DEFAULT_MAX_TOTAL_JOBS = 150
 DEFAULT_INGEST_TIMEOUT_SECS = 180.0
+TRANSIENT_HTTP_STATUSES = frozenset({502, 503, 504})
+DEFAULT_INGEST_RETRY_DELAYS = (15.0, 30.0, 45.0)
+
+
+def _is_retryable_http_error(exc: Exception) -> bool:
+    """Return True for transient gateway errors (502/503/504) or connection drops."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in TRANSIENT_HTTP_STATUSES
+    return isinstance(exc, (httpx.ConnectError, httpx.RemoteProtocolError))
+
+
+async def _post_with_transient_retry(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    headers: dict[str, str],
+    json_payload: dict[str, Any] | None = None,
+    retry_delays: tuple[float, ...] = DEFAULT_INGEST_RETRY_DELAYS,
+    label: str = "request",
+) -> httpx.Response:
+    """POST with bounded backoff retries on transient 502/503/504 or connection drops."""
+    total_attempts = 1 + len(retry_delays)
+    for attempt in range(1, total_attempts + 1):
+        try:
+            response = await client.post(url, json=json_payload, headers=headers)
+            response.raise_for_status()
+            return response
+        except httpx.HTTPError as exc:
+            if attempt >= total_attempts or not _is_retryable_http_error(exc):
+                raise
+            delay = retry_delays[attempt - 1]
+            logger.warning(
+                "Transient failure on %s (attempt %d/%d): %s; retrying in %.1fs",
+                label,
+                attempt,
+                total_attempts,
+                exc,
+                delay,
+            )
+            if delay > 0:
+                await asyncio.sleep(delay)
+    raise RuntimeError(f"Exhausted retries for {label}")
 
 
 @dataclass(frozen=True)
@@ -212,6 +254,8 @@ async def push_leads_to_archon(
     batch_size: int = DEFAULT_INGEST_BATCH_SIZE,
     timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
     http_client: httpx.AsyncClient | None = None,
+    retry_delays: tuple[float, ...] = DEFAULT_INGEST_RETRY_DELAYS,
+    progress: dict[str, int] | None = None,
 ) -> dict[str, int]:
     """Push harvested JobData batches to Archon POST /internal/leads/ingest."""
     if not jobs:
@@ -231,8 +275,14 @@ async def push_leads_to_archon(
                 "jobs": [job.model_dump(mode="json") for job in batch]
             }
             try:
-                response = await client.post(endpoint, json=payload, headers=headers)
-                response.raise_for_status()
+                response = await _post_with_transient_retry(
+                    client,
+                    endpoint,
+                    headers=headers,
+                    json_payload=payload,
+                    retry_delays=retry_delays,
+                    label=f"ingest batch {batch_num}/{total_batches}",
+                )
             except httpx.HTTPError as exc:
                 logger.error(
                     "Ingest batch %d/%d failed (%d jobs, timeout=%.1fs): %s",
@@ -248,6 +298,9 @@ async def push_leads_to_archon(
             saved = int(body.get("saved", 0))
             total_received += received
             total_saved += saved
+            if progress is not None:
+                progress["received"] = total_received
+                progress["saved"] = total_saved
             logger.info(
                 "Ingest batch %d/%d ok: received=%d saved=%d",
                 batch_num,
@@ -320,6 +373,39 @@ async def sync_closed_qualified_leads(
         return await _run(client)
 
 
+async def trigger_lead_downstream(
+    api_url: str,
+    internal_token: str,
+    *,
+    timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
+    http_client: httpx.AsyncClient | None = None,
+    retry_delays: tuple[float, ...] = DEFAULT_INGEST_RETRY_DELAYS,
+) -> bool:
+    """Trigger Archon event-driven Alice sales radar and Bob market report once after ingest."""
+    endpoint = f"{api_url.rstrip('/')}/internal/leads/trigger-downstream"
+    headers = {INTERNAL_HEADER: internal_token}
+
+    async def _trigger(client: httpx.AsyncClient) -> bool:
+        try:
+            await _post_with_transient_retry(
+                client,
+                endpoint,
+                headers=headers,
+                retry_delays=retry_delays,
+                label="trigger-downstream",
+            )
+            logger.info("Triggered downstream sales radar & market report.")
+            return True
+        except httpx.HTTPError as exc:
+            logger.warning("Failed to trigger downstream jobs: %s", exc)
+            return False
+
+    if http_client is not None:
+        return await _trigger(http_client)
+    async with httpx.AsyncClient(timeout=timeout_secs) as client:
+        return await _trigger(client)
+
+
 async def run_harvester(
     config: HarvesterConfig,
     *,
@@ -347,14 +433,27 @@ async def run_harvester(
             "saved": 0,
         }
 
-    ingest_result = await push_leads_to_archon(
-        jobs=jobs,
-        api_url=config.api_url,
-        internal_token=config.internal_token,
-        batch_size=config.batch_size,
-        timeout_secs=config.ingest_timeout_secs,
-        http_client=http_client,
-    )
+    ingest_progress = {"received": 0, "saved": 0}
+    downstream_triggered = False
+    try:
+        ingest_result = await push_leads_to_archon(
+            jobs=jobs,
+            api_url=config.api_url,
+            internal_token=config.internal_token,
+            batch_size=config.batch_size,
+            timeout_secs=config.ingest_timeout_secs,
+            http_client=http_client,
+            progress=ingest_progress,
+        )
+    finally:
+        if ingest_progress["saved"] > 0:
+            downstream_triggered = await trigger_lead_downstream(
+                api_url=config.api_url,
+                internal_token=config.internal_token,
+                timeout_secs=config.ingest_timeout_secs,
+                http_client=http_client,
+            )
+
     liveness_result = await sync_closed_qualified_leads(
         api_url=config.api_url,
         internal_token=config.internal_token,
@@ -367,6 +466,7 @@ async def run_harvester(
         "harvested": len(jobs),
         "received": ingest_result["received"],
         "saved": ingest_result["saved"],
+        "downstream_triggered": downstream_triggered,
         "liveness": liveness_result,
     }
 

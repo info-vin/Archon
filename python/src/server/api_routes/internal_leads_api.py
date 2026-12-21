@@ -21,6 +21,11 @@ class MarkClosedLeadsResponse(BaseModel):
     archived: int
 
 
+class TriggerDownstreamResponse(BaseModel):
+    status: str
+    triggered: list[str]
+
+
 def _require_internal_token(request: Request) -> None:
     """Fail-closed dependency verifying X-Archon-Internal-Token before body parsing."""
     decision = internal_header_decision(request.headers.get(INTERNAL_HEADER))
@@ -76,3 +81,21 @@ async def mark_closed_leads(
             supabase=supabase,
         )
     return MarkClosedLeadsResponse(archived=archived)
+
+
+@router.post("/leads/trigger-downstream", response_model=TriggerDownstreamResponse)
+async def trigger_lead_downstream(
+    _: None = Depends(_require_internal_token),
+) -> TriggerDownstreamResponse:
+    """Trigger daily event-driven Alice sales radar and Bob market report after edge ingest."""
+    from ..services.scheduler_service import scheduler_service
+
+    scheduler = scheduler_service._scheduler
+    if scheduler is None or not scheduler.running:
+        raise HTTPException(status_code=503, detail="Scheduler is not running")
+
+    triggered = scheduler_service.trigger_lead_downstream_events()
+    return TriggerDownstreamResponse(
+        status="triggered",
+        triggered=triggered,
+    )

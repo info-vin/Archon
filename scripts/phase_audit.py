@@ -376,6 +376,9 @@ def main() -> None:
         help="Skip remote network calls (git fetch and Hugging Face API checks).",
     )
     args = parser.parse_args()
+    if not os.path.isdir("python/src") or not os.path.isdir(".git"):
+        print("❌ phase_audit.py must be run from the repository root (missing 'python/src' or '.git').")
+        sys.exit(1)
 
     scan_prps()
     git_sync_check(offline=args.offline)

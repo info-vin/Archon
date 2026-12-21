@@ -229,12 +229,22 @@ class SchedulerService:
         await report_service.generate_monthly_executive_summary()
     async def _run_task_dispatcher(self) -> None: await task_dispatcher.run_task_dispatcher()
 
+    def trigger_lead_downstream_events(self) -> list[str]:
+        """Trigger event-driven sales radar and market report jobs via stateful daily events."""
+        triggered: list[str] = []
+        for job_id, job_func in (
+            ("alice_sales_radar", self._run_alice_sales_radar),
+            ("bob_market_report", self._run_market_report),
+        ):
+            self._trigger_stateful_daily_event(job_func, job_id)
+            triggered.append(job_id)
+        return triggered
+
     @API_RETRY_POLICY
     async def _run_auto_fetch_leads(self) -> bool:
         ok = await leads_patrol.run_auto_fetch_leads()
         if ok:
-            self._trigger_stateful_daily_event(self._run_alice_sales_radar, "alice_sales_radar")
-            self._trigger_stateful_daily_event(self._run_market_report, "bob_market_report")
+            self.trigger_lead_downstream_events()
         return ok
 
     @API_RETRY_POLICY

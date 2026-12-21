@@ -206,13 +206,17 @@ class TestGrokVmLeadHarvester:
             "harvested": 1,
             "received": 1,
             "saved": 1,
+            "downstream_triggered": True,
             "liveness": {"checked": 0, "closed": 0, "archived": 0},
         }
-        mock_http.post.assert_awaited_once()
-        call_args = mock_http.post.call_args
-        assert call_args.args[0] == "https://archon.example.com/internal/leads/ingest"
-        assert call_args.kwargs["headers"] == {INTERNAL_HEADER: "grok-secret-123"}
-        assert call_args.kwargs["json"]["jobs"][0]["company"] == "Ingest Co"
+        assert mock_http.post.await_count == 2
+        first_call = mock_http.post.call_args_list[0]
+        assert first_call.args[0] == "https://archon.example.com/internal/leads/ingest"
+        assert first_call.kwargs["headers"] == {INTERNAL_HEADER: "grok-secret-123"}
+        assert first_call.kwargs["json"]["jobs"][0]["company"] == "Ingest Co"
+        second_call = mock_http.post.call_args_list[1]
+        assert second_call.args[0] == "https://archon.example.com/internal/leads/trigger-downstream"
+        assert second_call.kwargs["headers"] == {INTERNAL_HEADER: "grok-secret-123"}
 
     def test_load_config_uses_crawler_ssot_defaults_and_env_keywords(
         self, monkeypatch: pytest.MonkeyPatch
@@ -398,3 +402,137 @@ class TestPhase72LivenessLoop:
         )
         assert res_blk == {"checked": 0, "closed": 0, "archived": 0}
         mock_http.post.assert_not_awaited()
+
+    def test_trigger_downstream_auth_and_scheduler_delegation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ARCHON_INTERNAL_TOKEN", "secret-tok")
+        client = _create_test_client()
+
+        assert client.post("/internal/leads/trigger-downstream").status_code == 401
+        assert (
+            client.post("/internal/leads/trigger-downstream", headers={INTERNAL_HEADER: "bad"}).status_code == 403
+        )
+
+        mock_sched = MagicMock()
+        mock_sched._scheduler = MagicMock(running=False)
+        with patch("src.server.services.scheduler_service.scheduler_service", mock_sched):
+            resp_503 = client.post(
+                "/internal/leads/trigger-downstream",
+                headers={INTERNAL_HEADER: "secret-tok"},
+            )
+        assert resp_503.status_code == 503
+        mock_sched.trigger_lead_downstream_events.assert_not_called()
+
+        mock_sched._scheduler.running = True
+        mock_sched.trigger_lead_downstream_events.return_value = [
+            "alice_sales_radar",
+            "bob_market_report",
+        ]
+        with patch("src.server.services.scheduler_service.scheduler_service", mock_sched):
+            resp = client.post(
+                "/internal/leads/trigger-downstream",
+                headers={INTERNAL_HEADER: "secret-tok"},
+            )
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "status": "triggered",
+            "triggered": ["alice_sales_radar", "bob_market_report"],
+        }
+        mock_sched.trigger_lead_downstream_events.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_push_leads_retries_transient_502_and_succeeds(self) -> None:
+        from scripts.grok_vm_lead_harvester import push_leads_to_archon
+
+        job = JobData(title="AI Eng", company="Retry Co", url="https://www.104.com.tw/job/502", description="d")
+        req = httpx.Request("POST", "https://hf.example.com/internal/leads/ingest")
+        resp_502 = httpx.Response(502, request=req)
+        err_502 = httpx.HTTPStatusError("502 Bad Gateway", request=req, response=resp_502)
+
+        ok_resp = MagicMock()
+        ok_resp.raise_for_status.return_value = None
+        ok_resp.json.return_value = {"received": 1, "saved": 1}
+
+        mock_http = MagicMock(spec=httpx.AsyncClient)
+        mock_http.post = AsyncMock(side_effect=[err_502, ok_resp])
+
+        res = await push_leads_to_archon(
+            [job],
+            "https://hf.example.com",
+            "tok",
+            batch_size=1,
+            http_client=mock_http,
+            retry_delays=(0.0,),
+        )
+        assert res == {"received": 1, "saved": 1}
+        assert mock_http.post.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_run_harvester_triggers_downstream_in_finally_after_partial_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ARCHON_API_URL", "https://hf.example.com")
+        monkeypatch.setenv("ARCHON_INTERNAL_TOKEN", "tok")
+
+        jobs = [
+            JobData(title=f"Role {i}", company=f"Co {i}", url=f"https://www.104.com.tw/job/{i}", description="d")
+            for i in range(2)
+        ]
+        mock_crawler = MagicMock()
+        mock_crawler.create_session.return_value = nullcontext(object())
+        mock_crawler.search_jobs = AsyncMock(return_value=jobs)
+
+        ok_batch = MagicMock()
+        ok_batch.raise_for_status.return_value = None
+        ok_batch.json.return_value = {"received": 1, "saved": 1}
+
+        ok_downstream = MagicMock()
+        ok_downstream.raise_for_status.return_value = None
+        ok_downstream.json.return_value = {"status": "triggered", "triggered": ["alice_sales_radar", "bob_market_report"]}
+
+        mock_http = MagicMock(spec=httpx.AsyncClient)
+        mock_http.post = AsyncMock(side_effect=[ok_batch, httpx.ReadTimeout("timeout"), ok_downstream])
+
+        cfg = load_harvester_config(dry_run=False, keywords_arg="AI", limit=5, max_pages=1, batch_size=1)
+        with pytest.raises(httpx.ReadTimeout):
+            await run_harvester(cfg, crawler=mock_crawler, http_client=mock_http)
+
+        called_urls = [c.args[0] for c in mock_http.post.call_args_list]
+        assert called_urls == [
+            "https://hf.example.com/internal/leads/ingest",
+            "https://hf.example.com/internal/leads/ingest",
+            "https://hf.example.com/internal/leads/trigger-downstream",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_run_harvester_skips_downstream_when_saved_is_zero(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ARCHON_API_URL", "https://hf.example.com")
+        monkeypatch.setenv("ARCHON_INTERNAL_TOKEN", "tok")
+
+        job = JobData(title="Role", company="Co", url="https://www.104.com.tw/job/0", description="d")
+        mock_crawler = MagicMock()
+        mock_crawler.create_session.return_value = nullcontext(object())
+        mock_crawler.search_jobs = AsyncMock(return_value=[job])
+
+        ok_batch = MagicMock()
+        ok_batch.raise_for_status.return_value = None
+        ok_batch.json.return_value = {"received": 1, "saved": 0}
+
+        ok_active = MagicMock()
+        ok_active.raise_for_status.return_value = None
+        ok_active.json.return_value = {"urls": []}
+
+        mock_http = MagicMock(spec=httpx.AsyncClient)
+        mock_http.post = AsyncMock(return_value=ok_batch)
+        mock_http.get = AsyncMock(return_value=ok_active)
+
+        cfg = load_harvester_config(dry_run=False, keywords_arg="AI", limit=5, max_pages=1, batch_size=1)
+        res = await run_harvester(cfg, crawler=mock_crawler, http_client=mock_http)
+
+        assert res["downstream_triggered"] is False
+        assert [c.args[0] for c in mock_http.post.call_args_list] == [
+            "https://hf.example.com/internal/leads/ingest"
+        ]

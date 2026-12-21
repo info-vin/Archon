@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - dev/twins
+    paths-ignore:
+      - "migration/**"
+      - "PRPs/**"
+      - "**/*.md"
   workflow_dispatch:
 
 jobs:
