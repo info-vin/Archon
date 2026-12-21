@@ -301,7 +301,8 @@ def probe_versions(
     if fe_status == 200 and fe_body:
         try:
             payload = json.loads(fe_body)
-            fe_sha = str(payload.get("git_sha") or payload.get("commit_sha") or payload.get("sha") or "UNKNOWN")
+            if isinstance(payload, dict):
+                fe_sha = str(payload.get("git_sha") or payload.get("commit_sha") or payload.get("sha") or "UNKNOWN").strip() or "UNKNOWN"
         except Exception:
             fe_sha = "UNKNOWN"
     if fe_sha == "UNKNOWN":
@@ -316,36 +317,39 @@ def probe_versions(
     if api_status == 200 and api_body:
         try:
             payload = json.loads(api_body)
-            api_sha = str(
-                payload.get("git_sha")
-                or payload.get("commit_sha")
-                or payload.get("build_sha")
-                or payload.get("version")
-                or "UNKNOWN"
-            )
+            if isinstance(payload, dict):
+                api_sha = str(
+                    payload.get("git_sha")
+                    or payload.get("commit_sha")
+                    or payload.get("build_sha")
+                    or payload.get("version")
+                    or "UNKNOWN"
+                ).strip() or "UNKNOWN"
         except Exception:
             api_sha = "UNKNOWN"
 
     sha_pattern = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
     def _validate_component_sha(label: str, actual: str, expected: str | None) -> None:
-        if expected:
-            if not sha_pattern.match(expected):
-                mismatches.append(f"{label}_expected_sha_invalid(expected={expected})")
+        actual_clean = actual.strip()
+        expected_clean = expected.strip() if expected else None
+        if expected_clean:
+            if not sha_pattern.match(expected_clean):
+                mismatches.append(f"{label}_expected_sha_invalid(expected={expected_clean})")
                 return
-            if actual == "UNKNOWN":
+            if actual_clean == "UNKNOWN":
                 mismatches.append(f"{label}_sha_unknown")
                 return
-            if not sha_pattern.match(actual):
-                mismatches.append(f"{label}_sha_invalid(actual={actual})")
+            if not sha_pattern.match(actual_clean):
+                mismatches.append(f"{label}_sha_invalid(actual={actual_clean})")
                 return
-            if not actual.lower().startswith(expected.lower()) and not expected.lower().startswith(actual.lower()):
-                mismatches.append(f"{label}_sha_mismatch(expected={expected}, actual={actual})")
+            if not actual_clean.lower().startswith(expected_clean.lower()) and not expected_clean.lower().startswith(actual_clean.lower()):
+                mismatches.append(f"{label}_sha_mismatch(expected={expected_clean}, actual={actual_clean})")
             return
-        if actual == "UNKNOWN":
+        if actual_clean == "UNKNOWN":
             mismatches.append(f"{label}_sha_unknown")
-        elif not sha_pattern.match(actual):
-            mismatches.append(f"{label}_sha_invalid(actual={actual})")
+        elif not sha_pattern.match(actual_clean):
+            mismatches.append(f"{label}_sha_invalid(actual={actual_clean})")
 
     mismatches: list[str] = []
     _validate_component_sha("frontend", fe_sha, expected_frontend_sha)

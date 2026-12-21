@@ -64,6 +64,7 @@ async def _check_database_schema() -> dict[str, Any]:
 
 async def check_system_health() -> dict[str, Any]:
     """Core health check logic shared between /health and /api/health."""
+    git_sha = os.getenv("ARCHON_BUILD_SHA", "").strip() or None
     # Check if initialization is complete
     if not app_state.initialization_complete:
         return {
@@ -72,6 +73,7 @@ async def check_system_health() -> dict[str, Any]:
             "timestamp": datetime.now().isoformat(),
             "message": "Backend is starting up, credentials loading...",
             "ready": False,
+            "git_sha": git_sha,
         }
 
     # Check for required database schema
@@ -86,6 +88,7 @@ async def check_system_health() -> dict[str, Any]:
             "message": schema_status["message"],
             "migration_instructions": "Open Supabase Dashboard → SQL Editor → Run: migration/add_source_url_display_name.sql",
             "schema_valid": False,
+            "git_sha": git_sha,
         }
 
     return {
@@ -94,6 +97,6 @@ async def check_system_health() -> dict[str, Any]:
         "timestamp": datetime.now().isoformat(),
         "ready": True,
         "credentials_loaded": True,
-        "git_sha": os.getenv("ARCHON_BUILD_SHA", "").strip() or None,
+        "git_sha": git_sha,
         "schema_valid": True,
     }

@@ -110,6 +110,18 @@ def test_probe_versions_detects_mismatch_and_unknown():
     assert any("frontend_sha_invalid" in str(x) for x in malformed["version_issues"])
     assert any("api_sha_invalid" in str(x) for x in malformed["version_issues"])
 
+    non_dict = scout.probe_versions(
+        "https://list.example",
+        "https://list-api.example",
+        fetcher=lambda _url: (200, "[]"),
+        scout_sha="scout99",
+        git_dirty=False,
+        scout_digest="deadbeef1234",
+    )
+    assert non_dict["version_ok"] is False
+    assert "frontend_sha_unknown" in non_dict["version_issues"]
+    assert "api_sha_unknown" in non_dict["version_issues"]
+
     unknown = scout.probe_versions(
         "https://unknown.example",
         "https://unknown-api.example",
