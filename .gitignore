@@ -39,5 +39,4 @@ ollama_data/
 failed_step.png
 
 # Lean 4 dependencies
-lean_proofs/.lake/
 

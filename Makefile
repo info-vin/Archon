@@ -7,7 +7,7 @@ SHELL := /bin/bash
 # Docker compose command - prefer newer 'docker compose' plugin over standalone 'docker-compose'
 COMPOSE ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 
-.PHONY: help dev dev-docker stop test test-fe test-be test-be-fast test-be-tia clean install check install-ui db-init db-migrate audit-qa audit-qa-e2e deploy-hf phase-audit phase-audit-offline test-lean lint lint-fe lint-be
+.PHONY: help dev dev-docker stop test test-fe test-be test-be-fast test-be-tia clean install check install-ui db-init db-migrate audit-qa audit-qa-e2e deploy-hf phase-audit phase-audit-offline lint lint-fe lint-be
 
 help:
 	@echo "Archon Development Commands"
@@ -92,8 +92,6 @@ audit-qa:
 	@make phase-audit
 	@echo "Step 5: Running Backend FAST Unit Tests (Skipping Integration)..."
 	@make test-be-fast
-	@echo "Step 6: Running Lean 4 Proof Verification..."
-	@make test-lean
 	@echo "🎉 [AuditQA] ALL GATEWAYS PASSED SUCCESSFULLY!"
 
 # 獨立出會重置資料庫的 E2E 測試門禁
@@ -218,7 +216,7 @@ test-be-tia:
 	@cd python && $(UV) run --frozen $(UV_BACKEND_GROUPS) python ../scripts/tia_tests.py --run --strict
 
 # Run all linters
-lint: lint-fe lint-be test-lean
+lint: lint-fe lint-be
 
 # Run all frontend linters
 lint-fe:
@@ -319,11 +317,3 @@ UV_RUN_BACKEND := $(UV) run --project python --frozen $(UV_BACKEND_GROUPS)
 # Phase Audit Automation
 phase-audit:
 	@set -a; [ -f .env ] && . ./.env; set +a; $(UV_RUN_BACKEND) python scripts/phase_audit.py
-
-test-lean:
-	@echo "--- Testing Lean 4 Subproject (lean_proofs) ---"
-	@if command -v lake >/dev/null 2>&1; then \
-		cd lean_proofs && lake build; \
-	else \
-		echo "⚠️  WARNING: 'lake' command not found. Skipping Lean 4 tests. Please refer to ### 2.5 in CONTRIBUTING_tw.md for setup."; \
-	fi
