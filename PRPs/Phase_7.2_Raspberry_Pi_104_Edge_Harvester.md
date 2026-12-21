@@ -120,3 +120,27 @@
 - [x] 真實官網／窗口驗證單測涵蓋：自動補 `https://`、拒絕人力銀行網域、非 `200`/逾時不寫入、`email`/`phone` 未在頁面比對到時一律留 `null`（對齊 `拓緯` 雙重命中通過、`福又達` 未命中 email 留空）。
 - [x] `ruff check`、`mypy src/`（315 檔 0 錯）、`pytest`（`61 passed`）、`preflight_cross_container.py`、`phase_audit.py --offline`（Exit 0）全綠。
 - [x] 推送 `dev/twins`（`bc906a22`）並部署 HF 後，於 `pi4` 實跑 `sync_closed_qualified_leads`（`{'checked': 6, 'closed': 1, 'archived': 1}`），雲端實查 `94ovx`（靜安健康）轉為 `archived` + `job_closed_104`，其餘 `5` 筆保持 `qualified`，`archon_logs` 寫入 `leads_liveness_sync: completed`。
+
+---
+
+## 7. 跨步驟軌跡契約修復（`git log` 反向對帳，SSOT / DRY）
+
+> **背景（2026-12-21 唯讀稽核，已退役 `lean_proofs/` @ `9a9a5c4a`）**：逐跳追蹤 `104 → lead_triage → sales_radar_patrol → telegram_lead_handlers → sales_pitch` 後，確認 2 處既有／副作用斷裂：
+
+### 7.1 已驗證根因（Zero Guessing）
+1. **`sales_radar_patrol.py:189` 空轉短路**：
+   - `2b402a53`（2026-12-03）抽出 `lead_triage.py:166` 時硬寫 `"enrichment_status": "completed"`；`test_commercial_pipeline.py:52` 亦斷言此值。
+   - `bc906a22`（2026-12-20）將 `enrichment_service.py:70` 對齊為 `in ("success", "completed")` 早退後，導致缺 `company_website` 或 `industry` 的新進 lead 直接被跳過。
+2. **`sales_pitch` 上下文白名單漏傳窗口欄位（兩處呼叫端）**：
+   - `26bc0df1`（2026-12-05）只接了 `company_website`；`bc906a22` 接上 `verify_and_enrich_contact()` 後，漏改 `telegram_lead_handlers.py:249` 與 `sales_radar_patrol.py:31-36` 的 `context` 白名單，導致剛核對寫回的 `contact_phone` / `contact_email` 未送入 `SalesPitchGenerator`（`sales_pitch.py:186-194`）。
+
+### 7.2 最小修復範圍（6 檔，不改 `lead_triage.py:166` 契約）
+1. `python/src/server/services/marketing/sales_pitch.py`：定義單一 SSOT 常數 `PITCH_CONTEXT_FIELDS`（涵蓋 `location`, `salary`, `contact_name`, `contact_phone`, `contact_email`, `industry`, `company_employees`, `company_website`, `identified_need`）與 `build_pitch_context(lead)` helper。
+2. `python/src/server/services/system/telegram_lead_handlers.py:249` 與 `python/src/server/services/scheduler/jobs/sales_radar_patrol.py:31`：兩處共用 `build_pitch_context(lead)`。
+3. `python/src/server/services/scheduler/jobs/leads_patrol.py:117`：`fetch_qualified_leads_since` 的 `.select(...)` 補入 `contact_phone, contact_email`。
+4. `python/src/server/services/enrichment_service.py:70`：早退條件改為 `lead.get("enrichment_status") in ENRICHMENT_DONE_STATUSES and lead.get("industry") and lead.get("company_website")`。
+5. 測試與軌跡契約：更新 `test_enrichment_service.py`（補「`completed` 但缺官網仍執行」案例）；於 `test_core_invariants.py` 新增 `build_pitch_context` 與 `enrich → contact_verify → pitch_context` 串接不變量測試。
+
+### 7.3 驗收標準（已實證通過，2026-12-21）
+- [x] `pytest` 一次全綠：`test_enrichment_service.py`（unit + integration）、`test_commercial_pipeline.py`、`test_telegram_lead_closed_loop.py`、`test_briefing_renderer.py`、`test_leads_patrol_and_triggers_batch4.py`、`test_core_invariants.py`（**`68 passed`**）。
+- [x] `ruff check`、`mypy`（315 檔 0 錯）、`preflight_cross_container.py`、`phase_audit.py --offline`（Exit 0）全綠。

@@ -67,7 +67,11 @@ class EnrichmentService:
                 return False
 
             lead = cast(LeadDTO, res_dict["data"][0])
-            if lead.get("enrichment_status") in ENRICHMENT_DONE_STATUSES:
+            if (
+                lead.get("enrichment_status") in ENRICHMENT_DONE_STATUSES
+                and lead.get("industry")
+                and lead.get("company_website")
+            ):
                 return True
 
             logger.info(f"Enrichment: Starting | id={lead_id} | company={lead.get('company_name')}")

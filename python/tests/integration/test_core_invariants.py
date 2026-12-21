@@ -73,3 +73,25 @@ def test_contact_verifier_never_emits_unverified_contact(page_text: str, phone: 
     out_phone, out_email = verify_contact_fields_against_page(page_text, phone, email)
     assert out_phone is None
     assert out_email is None
+
+
+def test_lead_to_pitch_trajectory_preserves_verified_contact_fields() -> None:
+    """Trajectory invariant: verified contact/website fields flow intact into SalesPitchGenerator context."""
+    from src.server.services.marketing.sales_pitch import PITCH_CONTEXT_FIELDS, build_pitch_context
+
+    lead = {
+        "location": "新北市中和區",
+        "salary": "面議",
+        "contact_name": "陳先生",
+        "contact_phone": "02-8227-6000",
+        "contact_email": "support@toward.com",
+        "industry": "半導體製造業",
+        "company_employees": "300人",
+        "company_website": "https://www.relay.com.tw/",
+        "identified_need": "ERP/MES RAG integration",
+    }
+    ctx = build_pitch_context(lead)
+    assert set(ctx.keys()) == {key for _, key in PITCH_CONTEXT_FIELDS}
+    assert ctx["contact_phone"] == "02-8227-6000"
+    assert ctx["contact_email"] == "support@toward.com"
+    assert ctx["company_website"] == "https://www.relay.com.tw/"

@@ -15,6 +15,7 @@ from src.server.schemas.settings import CrawlerJobConfig, NotificationConfig
 from src.server.services.marketing.sales_pitch import (
     SalesPitchGenerator,
     build_linkedin_xray_url,
+    build_pitch_context,
     is_official_company_website,
 )
 from src.server.services.shared_constants import LeadStatusEnum, LeadTrackEnum
@@ -247,10 +248,7 @@ async def _handle_pitch_generation_action(
                 if val:
                     lead[field] = val
     track = LeadTrackEnum.DAVID.value if action == TelegramLeadAction.DAVID_PITCH else LeadTrackEnum.ALICE.value
-    context = {
-        k: lead.get(k)
-        for k in ("location", "salary", "contact_name", "industry", "company_employees", "company_website", "identified_need")
-    }
+    context = build_pitch_context(lead)
     pitch_res = await SalesPitchGenerator(sb).generate_pitch(company=company, job_title=job_title, track=track, context=context)
     content = str(pitch_res.get("content") or "").strip()
     if not content or pitch_res.get("error_code"):

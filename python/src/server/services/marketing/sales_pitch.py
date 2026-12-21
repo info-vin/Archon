@@ -155,6 +155,24 @@ async def _fetch_rag_case_evidence(
         return ""
 
 
+PITCH_CONTEXT_FIELDS: tuple[tuple[str, str], ...] = (
+    ("Location", "location"),
+    ("Salary", "salary"),
+    ("Contact", "contact_name"),
+    ("Contact Phone", "contact_phone"),
+    ("Contact Email", "contact_email"),
+    ("Industry", "industry"),
+    ("Employees", "company_employees"),
+    ("Website", "company_website"),
+    ("Identified Need", "identified_need"),
+)
+
+
+def build_pitch_context(lead: dict[str, Any]) -> dict[str, Any]:
+    """Build SSOT SalesPitchGenerator context dict from a lead row without dropping contact fields."""
+    return {key: lead.get(key) for _, key in PITCH_CONTEXT_FIELDS}
+
+
 class SalesPitchGenerator:
     """Handles dual-track sales pitch & executive job outreach generation workflows."""
 
@@ -183,15 +201,7 @@ class SalesPitchGenerator:
 
             content_lines = [f"Company: {company}", f"Role: {job_title}", f"Track: {track}"]
             if context:
-                for label, key in (
-                    ("Location", "location"),
-                    ("Salary", "salary"),
-                    ("Contact", "contact_name"),
-                    ("Industry", "industry"),
-                    ("Employees", "company_employees"),
-                    ("Website", "company_website"),
-                    ("Identified Need", "identified_need"),
-                ):
+                for label, key in PITCH_CONTEXT_FIELDS:
                     val = context.get(key)
                     if val:
                         content_lines.append(f"{label}: {val}")

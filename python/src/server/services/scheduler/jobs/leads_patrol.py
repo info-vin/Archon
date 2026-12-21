@@ -114,7 +114,8 @@ def fetch_qualified_leads_since(supabase: Any, since_iso: str, *, limit: int = 5
         supabase.table("leads")
         .select(
             "id, company_name, job_title, status, enrichment_score, source_job_url, "
-            "identified_need, track, location, salary, contact_name, company_website, company_employees, industry"
+            "identified_need, track, location, salary, contact_name, contact_phone, contact_email, "
+            "company_website, company_employees, industry"
         )
         .eq("status", "qualified")
         .gt("created_at", since_iso)

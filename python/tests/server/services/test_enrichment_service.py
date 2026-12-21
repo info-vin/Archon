@@ -65,6 +65,8 @@ async def test_enrich_lead_skips_when_already_completed() -> None:
         "id": "lead-done",
         "company_name": "Done Corp",
         "enrichment_status": "completed",
+        "industry": "電腦軟體服務業",
+        "company_website": "https://www.relay.com.tw/",
     }]
 
     with (
@@ -76,6 +78,33 @@ async def test_enrich_lead_skips_when_already_completed() -> None:
     ):
         assert await EnrichmentService.enrich_lead("lead-done") is True
         mock_fetch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_enrich_lead_runs_when_completed_but_missing_website_or_industry() -> None:
+    mock_supabase = MagicMock()
+    mock_supabase.table().select().eq().execute.return_value.data = [{
+        "id": "lead-incomplete",
+        "company_name": "Incomplete Corp",
+        "source_job_url": "https://www.104.com.tw/job/98it7",
+        "enrichment_status": "completed",
+        "industry": None,
+        "company_website": None,
+    }]
+
+    with (
+        patch("src.server.services.enrichment_service.get_supabase_client", return_value=mock_supabase),
+        patch(
+            "src.server.services.crawling.clients.job104_client.Job104Crawler.fetch_job_detail_by_url",
+            new_callable=AsyncMock,
+            return_value={"industry": "半導體製造業", "company_website": "https://www.relay.com.tw/"},
+        ) as mock_fetch,
+    ):
+        assert await EnrichmentService.enrich_lead("lead-incomplete") is True
+        mock_fetch.assert_awaited_once()
+        updated = mock_supabase.table().update.call_args[0][0]
+        assert updated["industry"] == "半導體製造業"
+        assert updated["company_website"] == "https://www.relay.com.tw/"
 
 
 def test_normalize_website_and_verify_contact_against_page() -> None:

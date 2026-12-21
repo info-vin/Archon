@@ -15,7 +15,7 @@ logger = get_logger(__name__)
 
 async def build_lead_outreach_draft(lead: dict, supabase_client: Any = None) -> str:
     """Generate a personalized B2B outreach draft via SalesPitchGenerator SSOT (no hardcoded templates)."""
-    from src.server.services.marketing.sales_pitch import SalesPitchGenerator
+    from src.server.services.marketing.sales_pitch import SalesPitchGenerator, build_pitch_context
 
     company = str(lead.get("company_name") or "目標企業")
     title = str(lead.get("job_title") or "關鍵職缺")
@@ -28,12 +28,7 @@ async def build_lead_outreach_draft(lead: dict, supabase_client: Any = None) -> 
             company=company,
             job_title=title,
             track=track,
-            context={
-                "location": lead.get("location"),
-                "salary": lead.get("salary"),
-                "contact_name": lead.get("contact_name"),
-                "identified_need": clean_need or None,
-            },
+            context=build_pitch_context({**lead, "identified_need": clean_need or None}),
         )
         content = str(pitch_res.get("content") or "").strip() if isinstance(pitch_res, dict) else ""
         if content and not pitch_res.get("error_code"):
