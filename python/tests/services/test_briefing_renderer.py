@@ -196,6 +196,11 @@ async def test_alice_swiss_png_preview_and_post_contact_pdf() -> None:
     post_api_fn = AsyncMock(return_value={"ok": True})
 
     with (
+        patch(
+            "src.server.services.enrichment_service.EnrichmentService.verify_and_enrich_contact",
+            new_callable=AsyncMock,
+            return_value={"company_website": "https://example.com", "contact_phone": None, "contact_email": None},
+        ),
         patch("src.server.services.system.telegram_lead_handlers.SalesPitchGenerator") as mock_pitch_cls,
         patch("src.server.services.system.briefing_payloads.fetch_latest_published_blog_ref", return_value="《市場研報》"),
         patch("src.server.services.system.briefing_renderer.render_briefing_assets", new_callable=AsyncMock, return_value=(b"PNG", b"PDF")),
