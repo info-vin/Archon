@@ -1,6 +1,6 @@
 # Phase 7.3　Archon 四機工作流與跨層回歸驗收 PRP
 
-**狀態**　P0.1 本機提交 8f7bd66e，隔離回歸通過，五角色正式驗收阻塞。其餘項目未結案。
+**狀態**　P0.1 本機提交 8f7bd66e，指定隔離回歸通過。478a3334 記錄正式稽核 0/5 通過、退出 1；根因待分流。其餘項目未結案。
 **日期**　2026-12-21　**基準**　dev/twins @ 02a99fdd
 **前置**　[Phase 7.2](Phase_7.2_Raspberry_Pi_104_Edge_Harvester.md) 的三日觀察仍獨立待驗。下列代碼為工作項目，並非已建立的 GitHub PR。
 
@@ -42,11 +42,24 @@
 - 獨立程序以記憶體副本將 aggregate 的全員成功條件替換成只查名單完整，timeout 測項因未拋 SystemExit 失敗（退出 1）。原檔重跑 19 passed、6 warnings、0 skipped。首次測得 6.11 Sentinel 失敗，修正兩個 lifecycle 讀取設定的 patch 位置並增加回傳值斷言，未修改正式評分。
 - enduser-ui-fe 共 26 檔 84 passed，tsc、指定 Python 檔 Ruff、diff --check 通過。未跑全後端或 archon-ui-main。隔離 Chromium 對本機測試 DOM 接受 0 和 3、拒絕 13；YAML 等待 h1 成功，等待不存在的 h2 失敗。未執行會寫資料的角色劇本。
 - 公開 smoke 獨立執行退出 0，四頁兩 API，未見破圖。合併測試曾沿用暫存 file URL 失敗，該次不列為正式結果。只確認當時公開環境可用，未部署或確認線上 SHA。正式 audit（補齊本機 `.env` 後）實跑仍退出 1（報告 `.twin/diagnostics/report_20261221_181748_830187.md`，已寫入 `archon_logs` ALERT）：
-  - `charlie@archon.com` / `admin@archon.com`：登入成功，但 `/admin` → `System Health` 找不到精確文字 `6 registered system entities`（5000ms）。
-  - `alice@archon.com` / `bob@archon.com`：登入成功，但線上 `https://archon-enduser.vercel.app` 尚未部署 `8f7bd66e`，找不到 `data-testid="scout-qualified"` / `scout-published`。
+  - Charlie / David 已進入 System Health 檢查，5 秒內未見預期文字 `6 registered system entities`。報告未記錄實際顯示值或 API 回應，不能判定實際數量。
+  - Alice / Bob 在指標檢查階段未找到 `scout-qualified` / `scout-published`。尚未取得 Vercel 部署 SHA；版本差異、角色可見性和資料請求失敗都需排查。離開登入頁不等同已核對角色。
   - `archondevbot@archon.ai`：`window.location.hash !== "#/auth"` 等待逾時（30000ms，未能確認是否為密碼不符或前端登入阻塞）。
   - 不得把密碼寫入 PRP。驗收前保持 P0.1 未勾選。
 - audit 與 action 使用獨立瀏覽器環境。scenario 移除固定業務回應，必須確認隔離目標後再執行有寫入的流程。需要視覺判讀的劇本在缺判讀服務時會失敗。smoke 的 --public-only 不查 DB 或發送通知。
+
+### P0.1 修正順序與防回歸條件（待實作）
+
+先做 A、B，保存原始失敗證據後再修 C–E，最後由 F 分環境驗收。沿用現有 Verdict、observe_errors、finish 和測試入口。以下是下一輪工作，原有 84 與 19 個測試不計作本輪通過證據。
+
+| 待辦 | 修改位置與做法 | 必須攔截的反例和相鄰功能 |
+|---|---|---|
+| [ ] A 先辨識受測版本 | 由 CI 或部署平台取得前端、API 各自的建置版本與目標 URL，連同 Scout SHA 記入報告。逐一比對本次預定部署清單，允許不同元件有不同 SHA。 | 故意使用缺新版指標的舊前端，應報版本不符。版本未知可做診斷，但不得簽核。不可從本機 ahead 數推論線上版本。 |
+| [ ] B 保存第一個失敗 | scripts/twin_scout.py 在導覽前開始觀察。即使 locator 拋例外，也將階段、去識別角色、最終路由、必要 API 路徑與狀態、預期值、觀察值及錯誤類別帶回 Verdict。僅存允許欄位。 | 注入 API 500 後 DOM 逾時，報告須保留 500；未收到回應與合法零值分開。診斷、報告與 CLI 結果一致。 |
+| [ ] C 核對登入身分 | audit 和 YAML auth 共用登入完成判定，以既有登入回應及目前使用者資料核對帳號與角色。每個測試身分從執行環境取設定，先確定 DevBot 是否允許互動登入。 | 導向成功但身分錯誤、登入被拒、仍停留登入頁須分別報錯。不能自動略過 DevBot 或推定密碼錯誤。 |
+| [ ] D 核對管理頁 | Charlie、David 取該頁實際 GET /api/stats/system-overview 回應。先驗 HTTP、schema、業務狀態，再比 active_agents 全部筆數與註冊數、active 子集與活動數。另以受測後端同版本註冊來源核對 ID 集合，避免 UI 與 API 同錯。 | stats_api.py 例外可能回 200、unknown、空陣列，應判失敗。合法零值、同數量但不同 ID、3 對 13 分開驗。不可硬填 6 或只核對字串。 |
+| [ ] E 核對兩條業務管線 | RolePipelineBar.tsx 的 leads、visit logs、blogs 分別呈現載入、合法空態、錯誤及重試；沿用現有 API。Scout 依角色、篩選與分頁比對同一次 UI 請求及指標；資料庫對帳使用相同範圍。 | Alice 拜訪紀錄失敗不應隱藏有效商機；Bob 文章讀取失敗不得顯示為零。必要 API 失敗、無權限隱藏及預期空陣列各自驗證。 |
+| [ ] F 分環境結案 | 擴充 python/tests/server/test_twin_scout_verdict.py 與現有前端合約測試，接入 dev-twins-pr-checks.yml。隔離環境重現、修正、刻意撤回 B、還原後重跑。再以版本可追溯的正式環境執行五角色唯讀稽核。 | CI 需留反例失敗與恢復成功證據。正式 5/5、無必要項跳過、報告與診斷一致、退出 0 才勾選。公開 smoke 或本機通過不能替代正式驗收。 |
 
 從專案根目錄重跑本次主要檢查：
 
