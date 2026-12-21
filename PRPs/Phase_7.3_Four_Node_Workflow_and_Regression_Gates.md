@@ -97,7 +97,11 @@
 | P0.1-B1 | 確認前端實際 API 目的地（記錄去識別化 destination hostname、method、path、resource_type） | P0 | 已驗證：Vercel 正式建置直連 `chiawei6-myrmidon.hf.space` 與 `wnfvkubtvjiggovrymwz.supabase.co` |
 | P0.1-B2 | 區分瀏覽器排隊、連線、等待回應及下載（`request` / `response` headers / `requestfinished` / `requestfailed` + `timing`） | P0 | 已驗證：Supabase Auth/REST 均完成 `requestfinished`（`wait_ms=71–802`, `download_ms=29–71`）；所有 Archon REST API 於 5000–5038ms 均未收到回應標頭 |
 | P0.1-B3 | SSE 與一般 REST 分開觀測（獨立記錄 `/api/sse/*` 連線建立、HTTP 回應與 welcome event） | P0 | 已驗證：`MANAGER` SSE 收到 `200 (225ms)` 與 `welcome=True`；其餘 4 角色 SSE `welcome=False`；登入頁 `/#/auth` 即開 SSE 且 `AGENT` 停留 `29833ms` |
-| P0.1-B4 | 查明 `tasks`、`projects` 重複請求來源（重複掛載、`user` dependency 或 Scout 二次導航） | P0 | 已定位：`GET /rest/v1/profiles` 於 4 角色均觸發 2 次，且 `useDashboardLogic.ts`（L70–L76）以物件參考 `[fetchData, user]` 為依賴，造成 `tasks`/`projects`（及 `MANAGER` `/api/admin/users`）相隔 1ms 重複發出 |
+| P0.1-B4 | 查明 `tasks`、`projects` 重複請求來源（重複掛載、`user` dependency 或 Scout 二次導航） | P0 | 已觀察到重複，觸發來源待驗證。四角色各有兩次 profiles，耗時差不能證明觸發順序。MANAGER 的 admin/users 須獨立追蹤。 |
+| P0.1-C | AGENT Auth 400 與角色驗證（禁止猜測密碼） | P0 | 待辦 |
+| P0.1-D | API、DOM、註冊資料對帳 | P0 | 待辦 |
+| P0.1-E | 解決前端載入耦合及靜默吞錯 | P0 | 待辦 |
+| P0.1-F | 完整回歸與正式驗收 | P0 | 待辦 |
 
 #### P0.1-B1～B4 實跑證據（`2026-12-21 19:03:55 CST`，`report_20261221_190355_724535.md`，`Exit 1`）
 - **版本證據**：`scout=7bccfaba dirty=true digest=f26fb5d1a090 frontend=UNKNOWN (https://archon-enduser.vercel.app) api=UNKNOWN (https://chiawei6-myrmidon.hf.space) status=UNVERIFIED`。
@@ -108,10 +112,37 @@
   - `SALES` / `MARKETING`：重複 `GET /api/tasks (5001ms, 5000ms)` 與 `/api/projects (5001ms, 5000ms)` 皆 `PENDING`；`/api/marketing/leads` 與 `/api/blogs` 維持 `NOT_SENT`；`sse=(welcome=False, aborted=1)`。
   - `AGENT`：`supabase_auth@wnfvkubtvjiggovrymwz.supabase.co:POST[fetch] 400 /auth/v1/token (165ms) timing={'wait_ms': 107, 'download_ms': 56}`（獨立保留給 P0.1-C）；`sse=(welcome=False, aborted=1, pending 29833ms)`。
 - **未修改任何前後端業務邏輯、未放寬任何 Timeout/斷言。**
-| P0.1-C | AGENT Auth 400 與角色驗證（禁止猜測密碼） | P0 | 待辦 |
-| P0.1-D | API、DOM、註冊資料對帳 | P0 | 待辦 |
-| P0.1-E | 解決前端載入耦合及靜默吞錯 | P0 | 待辦 |
-| P0.1-F | 完整回歸與正式驗收 | P0 | 待辦 |
+**HF 日誌對帳（未結案）**
+
+讀取 Space 的 logs/run 串流兩次，均為 HTTP 200，取得 690 行後讀取逾時。第二次以每行首個日期時間比對 2026-12-21 11:02:40–11:03:55 UTC，8 行符合，其中 1 行含 /api/。全部 690 行均未匹配 /api/tasks、/api/projects、/api/stats/system-overview。串流未保證涵蓋所有入口事件，不能判定 FastAPI 未收到請求。Scout 的 welcome 取自 console 字串，不能代表 REST 成功。
+
+**下一輪驗證**
+
+1. 同版同角色比較登入後自然導覽與 Scout 額外 goto。記錄掛載次數、SIGNED_IN 的 syncIdentity 與 login 的 setUser、物件參考是否變動、effect 與請求開始順序。逐一隔離變因，驗證切換帳號、角色或專案仍會刷新。
+2. 對照瀏覽器 OPTIONS、GET 與服務端入口、回應開始、完成事件。優先沿用既有 request ID，缺少關聯證據時維持未判定。禁止記錄 token 或請求本文。
+
+**受控 A/B 實驗與 HF 直接探測證據（`2026-12-21 19:17 CST`，未修改業務邏輯）**
+
+- **直接 `curl` 探測 `https://chiawei6-myrmidon.hf.space`（不經瀏覽器）**：
+  - `OPTIONS /api/tasks`：`HTTP/2 200`，`access-control-allow-origin: https://archon-enduser.vercel.app`（非 CORS 阻擋）。
+  - `GET /api/tasks`（未帶憑證）：`401`，`time_starttransfer=8.426s`。
+  - `GET /api/stats/system-overview`（未帶憑證）：`401`，`time_starttransfer=0.648s`。
+- **Arm A（自然登入 `extra_goto=False`，`alice@archon.com`，觀察 12s）**：
+  - `1963ms`：`GET /rest/v1/profiles` **同時發出 2 次**（`useAuth.tsx` `SIGNED_IN → syncIdentity()` 與 `login()` 雙路徑，且 `login()` 切換 `loading` 會卸載重掛 `children`）。
+  - `2126ms`：第 1 筆 `profiles` 200 → `2136ms` `NAV /dashboard` → **`2165ms` `GET /api/tasks` + `GET /api/projects`（第 1 批）**。
+  - `2254ms`：第 2 筆 `profiles` 200 → **`2256ms` `GET /api/tasks` + `GET /api/projects`（第 2 批，相隔 2ms）**。
+  - `9330ms`：`projects` 200（`7165ms`）；`9546ms`：`tasks` 200（`DONE 9996ms`，`7831ms`）。
+  - `10047ms`：`<RolePipelineBar />` 才掛載並發出 `GET /api/marketing/leads` 與 `GET /api/visit-logs`。
+  - `11593ms`：第 2 批 `projects` 200（`9337ms`）。
+- **Arm B（Scout 額外 `goto /#/dashboard`，`extra_goto=True`，觀察 12s）**：
+  - `904ms`：`GET /rest/v1/profiles` 同時發出 2 次，分別於 `1020ms`、`1093ms` 完成（均早於 `1109ms` `/dashboard` 掛載完成），該次僅發出 **1 批** `tasks`/`projects`（`1111ms`）。
+  - `7345ms`：SSE 200（`6319ms`）；`7349ms`：`tasks`/`projects` 200（`DONE 7988–8004ms`，`6877–6893ms`）。
+  - `8047ms`：發出 `GET /api/marketing/leads` 與 `GET /api/visit-logs` → `12263–12509ms` **均回 `200`（`4461–4462ms`）**。
+- **本輪證實的事實（不含推論）**：
+  - 重複 `tasks`/`projects` 在 **Arm A（無額外 `goto`）** 已完整重現，直接與第 2 筆 `profiles` 200 相隔 2ms 觸發；並非 Scout 額外導航造成。
+  - 受測 `archon_api` 端點**實際可回 `HTTP 200`**，但本輪回應耗時達 `4.5–9.3s`（未認證 `401 /api/tasks` 亦達 `8.426s`），加上 `DashboardPage` 需等 `Promise.all` 完成才發出 `marketing/leads`（`t=8.0–10.0s`），因此 5000ms Playwright 斷言會於回應抵達前截斷。
+  - 未修改 `user` dependency、未延長 Timeout、未重構 SSE；`MANAGER` `/api/admin/users` 重複、FastAPI 單一端點高延遲成因（如 `401 /api/tasks` 耗時 8.4s）與 `AGENT` Auth 400（P0.1-C）仍待各自排查。
+
 
 從專案根目錄重跑本次主要檢查：
 
