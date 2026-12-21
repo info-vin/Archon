@@ -237,7 +237,7 @@ class TestGrokVmLeadHarvester:
         assert cfg.ingest_timeout_secs == 180.0
         assert cfg.delay_min == 6.0
         assert cfg.delay_max == 17.0
-        assert cfg.max_total == 150
+        assert cfg.max_total == len(cfg.keywords) * cfg.limit * cfg.max_pages
 
     @pytest.mark.asyncio
     async def test_push_leads_uses_configured_timeout_and_logs_batch_error(self) -> None:
@@ -536,3 +536,60 @@ class TestPhase72LivenessLoop:
         assert [c.args[0] for c in mock_http.post.call_args_list] == [
             "https://hf.example.com/internal/leads/ingest"
         ]
+
+    def test_existing_urls_endpoint_auth_and_delegation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ARCHON_INTERNAL_TOKEN", "secret-tok")
+        client = _create_test_client()
+
+        assert client.post("/internal/leads/existing-urls", json={"urls": []}).status_code == 401
+        assert (
+            client.post(
+                "/internal/leads/existing-urls",
+                headers={INTERNAL_HEADER: "bad"},
+                json={"urls": []},
+            ).status_code
+            == 403
+        )
+
+        mock_svc = MagicMock()
+        mock_svc._fetch_existing_urls.return_value = {"https://www.104.com.tw/job/old1"}
+        with patch("src.server.services.job_board_service.JobBoardService", return_value=mock_svc):
+            resp = client.post(
+                "/internal/leads/existing-urls",
+                headers={INTERNAL_HEADER: "secret-tok"},
+                json={"urls": ["https://www.104.com.tw/job/old1", "https://www.104.com.tw/job/new1"]},
+            )
+        assert resp.status_code == 200
+        assert resp.json() == {"existing_urls": ["https://www.104.com.tw/job/old1"]}
+        mock_svc._fetch_existing_urls.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_harvest_jobs_round_robin_and_per_page_error_isolation(self) -> None:
+        from scripts.grok_vm_lead_harvester import harvest_jobs
+
+        from src.server.services.crawling.clients.job104_client import CrawlerBlockedException
+
+        calls: list[tuple[str, int]] = []
+
+        async def _fake_search(kw: str, limit: int = 8, client: object = None, page: int = 1, area_codes: str | None = None) -> list[JobData]:
+            calls.append((kw, page))
+            if kw == "KW2" and page == 1:
+                raise RuntimeError("transient parse error")
+            if kw == "KW1" and page == 1:
+                return []
+            return [JobData(title=f"{kw}-{page}", company="Co", url=f"https://www.104.com.tw/job/{kw}-{page}", description="d")]
+
+        mock_crawler = MagicMock()
+        mock_crawler.create_session.return_value = nullcontext(object())
+        mock_crawler.search_jobs = AsyncMock(side_effect=_fake_search)
+
+        jobs = await harvest_jobs(["KW1", "KW2", "KW3"], limit=1, max_pages=2, crawler=mock_crawler, max_total=3)
+        assert calls == [("KW1", 1), ("KW2", 1), ("KW3", 1), ("KW1", 2), ("KW2", 2)]
+        assert [j.keyword for j in jobs] == ["KW3", "KW1", "KW2"]
+
+        # WAF block must still abort immediately
+        mock_crawler.search_jobs = AsyncMock(side_effect=CrawlerBlockedException("HTTP 403"))
+        with pytest.raises(CrawlerBlockedException, match="HTTP 403"):
+            await harvest_jobs(["KW1", "KW2"], limit=1, max_pages=2, crawler=mock_crawler)

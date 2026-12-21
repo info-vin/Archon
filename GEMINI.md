@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-12-19，`dev/twins` commit `e8474704` 已由 GitHub Actions 部署至 HF Space（`chiawei6/myrmidon`，`RUNNING` / `/health` 200）。雲端 `blog_posts` 清理後留 5 篇 `published`；`archon_crawler_targets` 已實測跑完 `whitelist_crawler_patrol`（`aiec.org.tw`、`smebiz.org.tw`、`genai.owasp.org`、`airc.nist.gov` 寫入 `archon_sources` 共 32 chunks、`null_embeddings=0`）；Wave A–C 已上線（`RagConfig` SSOT、`business_archiver` 禁空向量＋冪等、`orchestrator` `raise_on_error=True`、`visit_logs` `USER_MANAGE_TEAM` RBAC＋UI、`MCP_DISABLED_MODULES` 停載 5 模組、移除 `execution_engine.py`）。
-*   **今日目標 (Today's Goal)**: 確認雲端已執行移除 `fsc.gov.tw` / `677b354ddc3bc770` 之 SQL，並待 Alice 實際寫入 `visit_logs` 使 Sales ROI 轉換分母轉正。
+*   **當前狀態 (Current Context)**: 2026-12-21，`dev/twins`（`8d85c5df` + 本次 `round-robin` / `existing-urls` 修正）已部署 HF（`chiawei6/myrmidon`，`/health=200`）。雲端 `archon_prompts` 已同步新版 `BLOG_DRAFT` / `LEADS_PATROL_PROMPT`（`10:03 CST`）；`pi4`（`pi4.local`）今日 `09:30` 因 `efdcc314` 重啟 HF 撞 `502` 截斷 Batch `10..15`，已補 `502/503/504` 重試（`15,30,45s`）、`deploy-hf.yml` `paths-ignore`、`POST /internal/leads/trigger-downstream`（未啟動回 `503`、SSOT `trigger_lead_downstream_events()`）與 `phase_audit.py` 根目錄 fail-fast 防呆。
+*   **今日目標 (Today's Goal)**: 觀察明日 `pi4` `09:30 CST` 實跑 `round-robin` + 遠端 `existing-urls` 去重 + downstream 觸發結果，完成 `Phase_7.2` 連續 3 天無重複／無 `429` 驗收。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -114,6 +114,11 @@
 ---
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
+
+### 2026-12-21：Phase 7.2 下游觸發、`502` 重試、`round-robin` 去重與防呆（`8d85c5df` + 本次提交）
+1.  **HF / CI 防抖與下游觸發（`8d85c5df`）**：`internal_leads_api.py` 新增 `POST /internal/leads/trigger-downstream`（重用 `scheduler_service.trigger_lead_downstream_events()`；scheduler 未啟動回 `503`）；`grok_vm_lead_harvester.py` 補 `502/503/504` 退避重試（`15,30,45s`）與 `finally` 補觸發；`deploy-hf.yml` 補 `paths-ignore`（`migration/**`、`PRPs/**`、`**/*.md`）。
+2.  **`pi4` 關鍵字對齊與去重**：移除硬編碼 `DEFAULT_MAX_TOTAL_JOBS`，改由 `len(keywords) * limit * max_pages` 推導；`harvest_jobs()` 改 `page` 外層 `round-robin` + 單頁例外隔離（不因 `not jobs` 提前排除關鍵字）；新增 `POST /internal/leads/existing-urls` 供 `Job104Crawler(..., skip_urls_fn=...)` 跳過已知 URL。
+3.  **實證防呆與狀態**：`phase_audit.py` 補 repo 根目錄 fail-fast 防呆（錯 cwd 直接 `exit 1`，根目錄實測 Step 8/12/14 通過）；雲端 `archon_prompts` 確認 `BLOG_DRAFT`、`LEADS_PATROL_PROMPT` 已同步；`ruff`、`mypy`、`pytest` 全過（`45 passed`）。
 
 ### 2026-12-19：Wave A–C 落地、HF 部署與 `whitelist_crawler_patrol` 實測（`e8474704`）
 1.  **Wave A（RAG SSOT／爬蟲 Fail-Fast）**：`RagConfig` 新增 `KNOWLEDGE_ALLOWED_CATEGORIES`、`KNOWLEDGE_TTL_DAYS`、`KNOWLEDGE_AUTO_ARCHIVE_MIN_SCORE`；`business_archiver.py` 補 `_generate_valid_embedding`（禁 `None`／全零向量）與寫入前清空舊 chunk；`blog_lifecycle_service.py` 抽共用 `schedule_verified_case_archive`（Web/Telegram/Sentinel 共用）；`orchestrator.py` 新增 `raise_on_error=True`（0-chunk 檢查移至 `complete()` 前）。

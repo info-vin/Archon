@@ -26,6 +26,14 @@ class TriggerDownstreamResponse(BaseModel):
     triggered: list[str]
 
 
+class ExistingUrlsRequest(BaseModel):
+    urls: list[str] = Field(default_factory=list, max_length=200)
+
+
+class ExistingUrlsResponse(BaseModel):
+    existing_urls: list[str]
+
+
 def _require_internal_token(request: Request) -> None:
     """Fail-closed dependency verifying X-Archon-Internal-Token before body parsing."""
     decision = internal_header_decision(request.headers.get(INTERNAL_HEADER))
@@ -99,3 +107,15 @@ async def trigger_lead_downstream(
         status="triggered",
         triggered=triggered,
     )
+
+
+@router.post("/leads/existing-urls", response_model=ExistingUrlsResponse)
+async def get_existing_lead_urls(
+    payload: ExistingUrlsRequest,
+    _: None = Depends(_require_internal_token),
+) -> ExistingUrlsResponse:
+    """Return URLs already stored in leads so edge harvesters can skip redundant detail fetches."""
+    from ..services.job_board_service import JobBoardService
+
+    existing = sorted(JobBoardService()._fetch_existing_urls(payload.urls))
+    return ExistingUrlsResponse(existing_urls=existing)

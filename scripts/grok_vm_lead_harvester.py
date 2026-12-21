@@ -14,6 +14,7 @@ import logging
 import os
 import random
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -37,7 +38,6 @@ logger = logging.getLogger("grok_vm_lead_harvester")
 
 MAX_INGEST_BATCH_SIZE = 100
 DEFAULT_INGEST_BATCH_SIZE = 10
-DEFAULT_MAX_TOTAL_JOBS = 150
 DEFAULT_INGEST_TIMEOUT_SECS = 180.0
 TRANSIENT_HTTP_STATUSES = frozenset({502, 503, 504})
 DEFAULT_INGEST_RETRY_DELAYS = (15.0, 30.0, 45.0)
@@ -177,7 +177,8 @@ def load_harvester_config(
     if eff_delay_min < 0 or eff_delay_max < eff_delay_min:
         raise ValueError("delay_min must be >= 0 and delay_max must be >= delay_min")
 
-    eff_max_total = max_total if max_total is not None else _env_int("HARVESTER_MAX_TOTAL_JOBS", DEFAULT_MAX_TOTAL_JOBS)
+    derived_max_total = len(keywords) * max(1, eff_limit) * max(1, eff_max_pages)
+    eff_max_total = max_total if max_total is not None else _env_int("HARVESTER_MAX_TOTAL_JOBS", derived_max_total)
 
     return HarvesterConfig(
         api_url=api_url,
@@ -196,6 +197,32 @@ def load_harvester_config(
     )
 
 
+def make_remote_skip_urls_fn(
+    api_url: str,
+    internal_token: str,
+    *,
+    timeout_secs: float = 30.0,
+) -> Callable[[list[str]], set[str]]:
+    """Build a sync skip_urls_fn that asks Archon which candidate URLs already exist in leads."""
+    endpoint = f"{api_url.rstrip('/')}/internal/leads/existing-urls"
+    headers = {INTERNAL_HEADER: internal_token}
+
+    def _lookup(urls: list[str]) -> set[str]:
+        if not urls:
+            return set()
+        try:
+            with httpx.Client(timeout=timeout_secs) as client:
+                resp = client.post(endpoint, json={"urls": urls[:200]}, headers=headers)
+                resp.raise_for_status()
+                body = resp.json()
+                return {str(u) for u in (body.get("existing_urls") or []) if u}
+        except httpx.HTTPError as exc:
+            logger.warning("Remote existing-urls lookup failed (continuing without pre-skip): %s", exc)
+            return set()
+
+    return _lookup
+
+
 async def harvest_jobs(
     keywords: list[str],
     limit: int,
@@ -206,9 +233,10 @@ async def harvest_jobs(
     max_total: int | None = None,
     delay_min: float = 0.0,
     delay_max: float = 0.0,
+    skip_urls_fn: Callable[[list[str]], set[str]] | None = None,
 ) -> list[JobData]:
-    """Crawl 104 job postings with WAF delay, dedup, max_total cap, and fail-fast block stop."""
-    client_crawler = crawler or Job104Crawler(area_codes=area_codes)
+    """Crawl 104 jobs round-robin by page with dedup, per-page error isolation, and WAF block stop."""
+    client_crawler = crawler or Job104Crawler(area_codes=area_codes, skip_urls_fn=skip_urls_fn)
     collected: list[JobData] = []
     seen_keys: set[str] = set()
     first_request = True
@@ -219,19 +247,25 @@ async def harvest_jobs(
         else client_crawler.create_session()
     )
     with session_ctx as session:
-        for keyword in keywords:
-            for page in range(1, max_pages + 1):
+        for page in range(1, max_pages + 1):
+            for keyword in keywords:
                 if max_total is not None and len(collected) >= max_total:
                     return collected
                 if not first_request and delay_max > 0:
                     await asyncio.sleep(random.uniform(delay_min, delay_max))
                 first_request = False
 
-                jobs = await client_crawler.search_jobs(
-                    keyword, limit=limit, client=session, page=page, area_codes=area_codes or None
-                )
+                try:
+                    jobs = await client_crawler.search_jobs(
+                        keyword, limit=limit, client=session, page=page, area_codes=area_codes or None
+                    )
+                except CrawlerBlockedException:
+                    raise
+                except Exception as exc:
+                    logger.warning("Error harvesting keyword='%s' page=%d (skipping page): %s", keyword, page, exc)
+                    continue
                 if not jobs:
-                    break
+                    continue
                 for job in jobs:
                     if not job.keyword:
                         job.keyword = keyword
@@ -413,6 +447,11 @@ async def run_harvester(
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Execute one harvest-and-ingest cycle."""
+    skip_urls_fn = (
+        make_remote_skip_urls_fn(config.api_url, config.internal_token)
+        if crawler is None and not config.dry_run
+        else None
+    )
     jobs = await harvest_jobs(
         keywords=config.keywords,
         limit=config.limit,
@@ -422,6 +461,7 @@ async def run_harvester(
         max_total=config.max_total,
         delay_min=config.delay_min,
         delay_max=config.delay_max,
+        skip_urls_fn=skip_urls_fn,
     )
     logger.info("Harvested %d unique jobs across %d keywords.", len(jobs), len(config.keywords))
 
@@ -491,7 +531,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--max-total",
         type=int,
         default=None,
-        help="Total job cap per run (defaults to HARVESTER_MAX_TOTAL_JOBS or 150).",
+        help="Total job cap per run (defaults to HARVESTER_MAX_TOTAL_JOBS or len(keywords) * limit * max_pages).",
     )
     parser.add_argument(
         "--batch-size",
