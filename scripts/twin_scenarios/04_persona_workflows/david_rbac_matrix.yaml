@@ -62,6 +62,9 @@ steps:
   - action: "sleep"
     duration: 3000
 
+  - action: "assert_dialog"
+    message: "RBAC Matrix saved successfully!"
+
 analysis:
   type: "static"
   success_message: "WORKFLOW_SUCCESS"

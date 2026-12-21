@@ -79,6 +79,7 @@ const DashboardPage: React.FC = () => {
         <h1 className="text-3xl font-bold text-gray-800 dark:text-white flex items-center gap-3">
           {currentProject ? `${currentProject.title} Tasks` : (isAdmin ? 'All Tasks' : 'My Tasks')}
         </h1>
+        {!isLoading && <span aria-label="Visible tasks" data-testid="scout-tasks">{sortedTasks.length}</span>}
         
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
           {/* Project Dropdown */}

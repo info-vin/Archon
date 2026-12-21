@@ -135,7 +135,7 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-semibold text-foreground">商機管線 (Alice)</div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="px-2 py-0.5 rounded bg-muted text-foreground">待跟進 {qualifiedLeads.length}</span>
+              <span className="px-2 py-0.5 rounded bg-muted text-foreground">待跟進 <span data-testid="scout-qualified">{qualifiedLeads.length}</span></span>
               <button
                 type="button"
                 aria-expanded={expandSales}
@@ -241,7 +241,7 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
               </button>
               <span className="px-2 py-0.5 rounded bg-muted text-muted-foreground">草稿 {draftBlogs.length}</span>
               <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">
-                已發布 {publishedCount}
+                已發布 <span data-testid="scout-published">{publishedCount}</span>
               </span>
               {isManagerOrAdmin && reviewBlogs.length > 0 && (
                 <Link to="/approvals" className="underline text-primary hover:opacity-80 font-medium" aria-label="前往審核收件匣">

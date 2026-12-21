@@ -93,9 +93,10 @@ async def test_sentinel_auto_publish_enforces_dynamic_ssot_threshold_cover_and_p
 
     with (
         patch("src.server.services.scheduler.jobs.sentinel_patrol.get_supabase_client", return_value=fake_sb_block),
-        patch("src.server.services.settings_service.load_settings_model", side_effect=_load_block),
+        patch("src.server.services.marketing.lead_lifecycle_service.load_settings_model", side_effect=_load_block),
+        patch("src.server.services.marketing.blog_lifecycle_service.load_settings_model", side_effect=_load_block),
     ):
-        await run_business_sentinel()
+        assert await run_business_sentinel()
     assert not fake_sb_block.table.return_value.update.called, "Post missing image_url or below dynamic threshold must NOT auto-publish"
 
     # Case 2: Passing dynamic threshold + non-empty image_url -> writes SSOT publish_date (NOT publish_at)
@@ -121,9 +122,10 @@ async def test_sentinel_auto_publish_enforces_dynamic_ssot_threshold_cover_and_p
 
     with (
         patch("src.server.services.scheduler.jobs.sentinel_patrol.get_supabase_client", return_value=fake_sb_ok),
-        patch("src.server.services.settings_service.load_settings_model", side_effect=_load_ok),
+        patch("src.server.services.marketing.lead_lifecycle_service.load_settings_model", side_effect=_load_ok),
+        patch("src.server.services.marketing.blog_lifecycle_service.load_settings_model", side_effect=_load_ok),
     ):
-        await run_business_sentinel()
+        assert await run_business_sentinel()
     assert fake_sb_ok.table.return_value.update.called
     update_payload = fake_sb_ok.table.return_value.update.call_args[0][0]
     assert update_payload["status"] == "published"

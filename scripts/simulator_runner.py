@@ -57,14 +57,14 @@ async def run_scenario_with_chaos(scenario_path: str, is_headless: bool, enable_
             duration = time.time() - start_time
 
             # Real visual diff gate check logic using PIL
-            screenshot_path = "./.twin/diagnostics/scenario_screenshot.png"
+            screenshot_path = runner.screenshot_path
             os.makedirs("./.twin/baselines", exist_ok=True)
             baseline_path = f"./.twin/baselines/{scenario_name}_baseline.png"
 
             visual_diff_pct = 0.0
-            is_success = "WORKFLOW_SUCCESS" in res_analysis or "Steps completed" in res_analysis
+            is_success = res_analysis.passed
 
-            if os.path.exists(screenshot_path):
+            if screenshot_path and os.path.exists(screenshot_path):
                 if not os.path.exists(baseline_path):
                     import shutil
                     shutil.copy(screenshot_path, baseline_path)
@@ -107,14 +107,15 @@ async def run_scenario_with_chaos(scenario_path: str, is_headless: bool, enable_
                             visual_diff_pct = 100.0
                             print(f"📊 [Visual Gate] Level {scenario_name} layout mismatch rating: 100.00% (Dimension mismatch)")
                     except Exception as pe:
+                        is_success = False
                         print(f"⚠️ [Visual Gate] Image comparison failed: {pe}")
             else:
-                print(f"📊 [Visual Gate] Level {scenario_name} layout mismatch rating: 0.00% (No screenshot captured)")
+                print(f"📊 [Visual Gate] Level {scenario_name} visual comparison not performed (no screenshot)")
 
             if visual_diff_pct > 5.0:
                 if not is_hf_awake():
-                    print("⚠️  [Visual Gate] Hugging Face Space is offline/asleep [Sleep Mode]. Skipping VLM evaluation and auto-approving layout changes.")
-                    is_success = True
+                    print("⚠️  [Visual Gate] Hugging Face Space is offline/asleep [Sleep Mode]. Visual review unavailable.")
+                    is_success = False
                 else:
                     print("⚠️ [Visual Gate] Visual layout deviation exceeds 5%! Triggering scripts/vision_judge.py...")
                     import subprocess
@@ -135,7 +136,7 @@ async def run_scenario_with_chaos(scenario_path: str, is_headless: bool, enable_
                 "name": cfg.get("name", "Unknown"),
                 "status": status,
                 "duration": duration,
-                "details": res_analysis
+                "details": res_analysis.detail
             }
         except Exception as e:
             duration = time.time() - start_time
@@ -213,7 +214,7 @@ async def main():
 
     # Check if there is any failed level in the ran subset
     failed_levels = [r for r in results if r["status"] == "FAILED"]
-    if failed_levels:
+    if failed_levels or not results:
         print("❌ Some levels failed. Exiting with status code 1.")
         sys.exit(1)
     else:

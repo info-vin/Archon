@@ -109,6 +109,9 @@ steps:
   - action: "sleep"
     duration: 5000
 
+  - action: "wait_selector"
+    selector: 'button:has-text("System Health")'
+
 analysis:
   type: "static"
   success_message: "WORKFLOW_SUCCESS"

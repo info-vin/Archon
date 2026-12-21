@@ -1,6 +1,9 @@
 import argparse
 import asyncio
 import html
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
 import importlib
 import os
 import sys
@@ -46,6 +49,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Digital Twin Scout v39.1 - 503 Resistant")
     parser.add_argument("--headless", type=str, default="true")
     parser.add_argument("--mode", type=str, default="audit", choices=["audit", "action", "fanout", "smoke"])
+    parser.add_argument("--public-only", action="store_true", help="Smoke without database or notifications")
     parser.add_argument("--record", type=str, default="false", choices=["true", "false"])
     parser.add_argument("--scenario", type=str, default="", help="Path to YAML scenario file")
     return parser.parse_args()
@@ -93,30 +97,57 @@ async def initialize_services():
         print(f"❌ [Scout] Service Initialization Failed: {e}")
         return False
 
-async def get_workflow_snapshot(email):
-    """Data-driven reality snapshot using real DB counts."""
-    try:
-        supabase: Client = get_supabase_client()
-        user_res = supabase.table("profiles").select("id, name").eq("email", email).execute()
-        if not user_res.data:
-            return f"Reality Snapshot: Unknown Persona ({email})"
-        user_id = user_res.data[0]["id"]
-        user_name = user_res.data[0]["name"]
+@dataclass(frozen=True)
+class Verdict:
+    passed: bool
+    detail: str
 
-        if "alice" in email:
-            leads_res = supabase.table("leads").select("id", count="exact").limit(1).execute()
-            tasks_res = supabase.table("archon_tasks").select("id", count="exact").eq("assignee_id", user_id).limit(1).execute()
-            return f"Reality Snapshot for {user_name}: {leads_res.count} total leads, {tasks_res.count} tasks assigned."
-        elif "bob" in email:
-            blog_res = supabase.table("blog_posts").select("id", count="exact").eq("status", "published").limit(1).execute()
-            return f"Reality Snapshot for {user_name}: {blog_res.count} published blog posts."
-        elif "devbot" in email or "dev.bot" in email:
-            agent_tasks = supabase.table("archon_tasks").select("id", count="exact").eq("assignee_id", user_id).limit(1).execute()
-            return f"Reality Snapshot for {user_name}: {agent_tasks.count} tasks assigned."
+    @property
+    def status(self):
+        return "WORKFLOW_SUCCESS" if self.passed else "WORKFLOW_FAILURE"
 
-        return f"Reality Snapshot for {user_name}: Context loaded."
-    except Exception as e:
-        return f"Reality Snapshot: [Error] {e}"
+
+def aggregate(required, results):
+    expected = set(required)
+    missing = expected - results.keys()
+    complete = bool(expected) and len(required) == len(expected) and expected == results.keys()
+    detail = "\n".join(f"{name}: {r.status} {r.detail}" for name, r in results.items())
+    if not complete:
+        detail += f"\nIncomplete roster: missing={sorted(missing)}, unexpected={sorted(results.keys()-expected)}"
+    return Verdict(complete and all(r.passed for r in results.values()), detail)
+
+
+async def finish(result, filename):
+    report = f"# {result.status}\n\n{result.detail}\n"
+    path = Path(".twin/diagnostics") / f"{filename}_{datetime.now():%Y%m%d_%H%M%S_%f}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(report, encoding="utf-8")
+    print(path, report)
+    await log_twin_diagnosis(report, result.status)
+    if not result.passed:
+        raise SystemExit(1)
+
+
+def observe_errors(page):
+    errors = []
+    page.on("console", lambda msg: errors.append("console error") if msg.type == "error" else None)
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    def record(response):
+        path = urlsplit(response.url).path
+        if path.startswith("/api/") and response.status >= 400:
+            errors.append(f"{response.status} {path}")
+    page.on("response", record)
+    page.on("requestfailed", lambda req: errors.append(urlsplit(req.url).path)
+            if urlsplit(req.url).path.startswith("/api/") and req.failure != "net::ERR_ABORTED" else None)
+    return errors
+
+
+async def verify_metric(locator, expected):
+    if type(expected) is not int or expected < 0:
+        raise ValueError("Missing or invalid count")
+    from playwright.async_api import expect
+    await expect(locator).to_be_visible()
+    await expect(locator).to_have_text(str(expected))
 
 
 async def log_twin_diagnosis(content: str, diagnosis_type="WORKFLOW_SUCCESS"):
@@ -145,15 +176,14 @@ async def log_twin_diagnosis(content: str, diagnosis_type="WORKFLOW_SUCCESS"):
                 parse_mode="HTML",
             )
     except Exception as e:
-        print(f"⚠️ [Scout] Failed to log diagnosis: {e}")
+        raise RuntimeError(f"Failed to log diagnosis: {e}") from e
 
 
-async def run_zero_token_smoke(is_headless: bool = True) -> int:
+async def run_zero_token_smoke(is_headless: bool = True, *, public_only: bool = False) -> int:
     """Zero-token deterministic smoke patrol against public frontend & game API."""
     import urllib.request
 
-    sb = get_supabase_client()
-    net_cfg = load_settings_model(NetworkConfig, sb)
+    net_cfg = NetworkConfig() if public_only else load_settings_model(NetworkConfig, get_supabase_client())
     frontend_base = (os.getenv("ENDUSER_UI_URL") or net_cfg.frontend_url).rstrip("/")
     api_base = (
         os.getenv("ARCHON_PUBLIC_API_URL")
@@ -162,7 +192,8 @@ async def run_zero_token_smoke(is_headless: bool = True) -> int:
     ).rstrip("/")
     failures: list[str] = []
 
-    for endpoint in ("/health", "/api/game/public/daily-deck"):
+    endpoints = ("/health", "/api/game/public/daily-deck")
+    for endpoint in endpoints:
         try:
             with urllib.request.urlopen(f"{api_base}{endpoint}", timeout=12) as resp:
                 if resp.status >= 400:
@@ -174,9 +205,9 @@ async def run_zero_token_smoke(is_headless: bool = True) -> int:
         browser = await p.chromium.launch(headless=is_headless)
         context = await browser.new_context(viewport={"width": 1280, "height": 720})
         page = await context.new_page()
-        page_errors: list[str] = []
+        page_errors = observe_errors(page)
         failed_reqs: list[str] = []
-        page.on("pageerror", lambda err: page_errors.append(str(err)))
+
         page.on(
             "response",
             lambda r: failed_reqs.append(f"{r.status} {r.url}")
@@ -219,10 +250,11 @@ async def run_zero_token_smoke(is_headless: bool = True) -> int:
     if failures:
         summary = "\n".join(f"- {item}" for item in failures)
         print(f"❌ [Smoke] Failed:\n{summary}")
-        await log_twin_diagnosis(summary, "SMOKE_FAILURE")
+        if not public_only:
+            await log_twin_diagnosis(summary, "SMOKE_FAILURE")
         return 1
 
-    print(f"✅ [Smoke] 0-Token check passed ({len(_PUBLIC_SMOKE_ROUTES)} routes + 2 APIs, 0 broken images).")
+    print(f"✅ [Smoke] 0-Token check passed ({len(_PUBLIC_SMOKE_ROUTES)} routes + {len(endpoints)} APIs, 0 broken images).")
     return 0
 
 async def analyze_with_retry(client, model, contents, system_prompt, retries=3):
@@ -246,67 +278,38 @@ async def analyze_with_retry(client, model, contents, system_prompt, retries=3):
                 return f"AI Error: {err_str}"
     return "AI Error: Continuous failure even with fallback."
 
-async def inspect_and_analyze(pg, p_config, reality_map, client, target_model, mission_prompt):
-    """Atomic Persona Inspection: Keep payload small to avoid 503."""
-    email, name, target_url, wait_selector = p_config["email"], p_config["name"], p_config["url"], p_config["selector"]
-    reality_context = reality_map.get(email, "Context missing")
+async def inspect_and_analyze(pg, persona):
+    email, route, metric = persona
+    url = os.environ["ENDUSER_UI_URL"].rstrip("/")
+    errors = observe_errors(pg)
+    await pg.goto(f"{url}/#/auth", wait_until="domcontentloaded")
+    await pg.fill('input[type="email"]', email)
+    await pg.fill('input[type="password"]', os.environ["TWIN_SCOUT_PASSWORD"])
+    await pg.click('button[type="submit"]')
+    await pg.wait_for_function('window.location.hash !== "#/auth"')
+    await pg.goto(f"{url}/#{route}", wait_until="domcontentloaded")
+    if metric == "agents":
+        from src.server.services.agent_registry import FALLBACK_AGENT_CONFIG
 
-    print(f"🕵️‍♀️ [Scout] Inspecting {name} ({email}) -> {target_url}...")
-    try:
-        url = os.getenv("ENDUSER_UI_URL", "http://enduser-ui:5173")
-        await pg.goto(f"{url}/#/auth", wait_until="domcontentloaded", timeout=30000)
-        await pg.wait_for_selector('input[type="email"]', timeout=30000)
-        await pg.fill('input[type="email"]', email)
-        await pg.fill('input[type="password"]', "qwer45tyuiop")
-        await pg.click('button[type="submit"]')
-
-        await asyncio.sleep(3)
-        await pg.wait_for_function('window.location.hash !== "#/auth"', timeout=15000)
-        await pg.goto(f"{url}/#{target_url}", wait_until="domcontentloaded", timeout=30000)
-        await pg.wait_for_selector(wait_selector, timeout=30000)
-        # physically wait longer for permission sync
-        await asyncio.sleep(5)
-
-        txt = await pg.evaluate("() => document.body.innerText.substring(0, 1000)")
-        img_bytes = await pg.screenshot(full_page=True)
-
-        # Save screenshot locally for debugging
-        os.makedirs("./.twin/diagnostics", exist_ok=True)
-        with open(f"./.twin/diagnostics/{name.split()[0]}.png", "wb") as f:
-            f.write(img_bytes)
-
-        # --- Data-Level Short-Circuit Parity Gate (Phase 5.6.4 / Lean 4 Alignment) ---
-        # If the text matches database metrics directly, short-circuit and skip LLM Vision to bypass 503 errors.
-        data_matched = False
-        import re
-        digits = re.findall(r"\d+", reality_context)
-        if digits:
-            # Check if all numeric metrics in database snapshot are found in UI text
-            data_matched = all(d in txt for d in digits)
-
-        if data_matched:
-            print(f"⚡ [Scout] Short-circuiting visual analysis for {name}: UI text matches DB metrics ({digits})")
-            return {"name": name, "analysis": "WORKFLOW_SUCCESS"}
-
-        system_prompt = (
-            f"你是一位精準的工作流診斷員 Digital Twin Scout v39.1。\n"
-            f"任務：診斷角色 {name} 的 UI 狀態。特殊指令：{mission_prompt}\n"
-            f"比對 [Reality Snapshot] 與截圖。若正常請回傳 [WORKFLOW_SUCCESS]，否則回傳 [PARITY_MISMATCH]。\n"
-            f"重要規定：請務必全程使用繁體中文（zh-TW）撰寫報告，絕對不可使用簡體中文。\n"
-            f"注意：若 Reality Snapshot 顯示 0 tasks assigned，UI 左側導覽列的「My Tasks」項目旁預設不會顯示任何數字標記，此為正常現象，請勿將其視為異常。"
-        )
-
-        contents = [
-            f"[Reality Context]: {reality_context}\n[DOM Excerpt]: {txt}",
-            types.Part.from_bytes(data=img_bytes, mime_type="image/png")
-        ]
-
-        analysis = await analyze_with_retry(client, target_model, contents, system_prompt)
-        print(f"✅ [Scout] Analysis complete for {name}.")
-        return {"name": name, "analysis": analysis}
-    except Exception as e:
-        print(f"❌ [Scout] {name} FAILED: {e}")
-        return {"name": name, "analysis": f"Critical Failure: {e}"}
+        await pg.get_by_role("button", name="System Health", exact=True).click()
+        expected = len(FALLBACK_AGENT_CONFIG)
+        from playwright.async_api import expect
+        label = pg.get_by_text(f"{expected} registered system entities", exact=True)
+        await expect(label).to_be_visible()
+    else:
+        db = get_supabase_client()
+        if metric == "tasks":
+            profile = db.table("profiles").select("id").eq("email", email).single().execute()
+            query = db.table("archon_tasks").select("id", count="exact").eq("assignee_id", profile.data["id"])
+        else:
+            table, status = metric
+            query = db.table(table).select("id", count="exact").eq("status", status)
+            metric = status
+        expected = query.limit(1).execute().count
+        await verify_metric(pg.get_by_test_id(f"scout-{metric}"), expected)
+    if urlsplit(pg.url).fragment != route or errors:
+        return Verdict(False, f"route={urlsplit(pg.url).fragment} errors={errors}")
+    return Verdict(True, f"{metric}={expected}")
 
 
 class YAMLScenarioRunner:
@@ -319,6 +322,7 @@ class YAMLScenarioRunner:
         self.headless = headless
         self.enable_chaos = enable_chaos
         self.current_step_index = 0
+        self.screenshot_path = None
 
     async def run(self):
         print(f"🚀 [Scout-Runner] Executing scenario: {self.config.get('name', 'Unknown')}")
@@ -338,61 +342,13 @@ class YAMLScenarioRunner:
                         func(**kwargs)
 
         url = os.getenv("ENDUSER_UI_URL", "http://localhost:5173")
-        from cookie_injector import KeychainBypassCookieInjector
-
         async with async_playwright() as p:
-            record_dir = "./.twin/videos/temp" if self.is_record else None
-            record_size = self.config.get("resolution", {"width": 1280, "height": 720}) if self.is_record else None
-
-            browser, ctx = await KeychainBypassCookieInjector.create_keychain_bypass_context(
-                p,
-                headless=self.headless,
+            browser = await p.chromium.launch(headless=self.headless)
+            ctx = await browser.new_context(
                 viewport=self.config.get("resolution", {"width": 1280, "height": 720}),
-                user_agent="ArchonIntegratedScout/39.1 (scenario-twin)",
-                record_video_dir=record_dir,
-                record_video_size=record_size
+                record_video_dir="./.twin/videos/temp" if self.is_record else None,
+                record_video_size=self.config.get("resolution") if self.is_record else None,
             )
-            # Intercept and block SSE connections to prevent hanging on open streams
-            await ctx.route("**/api/sse/**", lambda route: asyncio.create_task(route.fulfill(status=204)))
-
-            # Intercept and mock job search and pitch generation for E2E stability
-            mock_jobs = [
-                {
-                    "title": "Wireless System Engineer",
-                    "company": "RUCKUS Networks",
-                    "url": "https://example.com/ruckus",
-                    "description": "Experience with Ruckus Access Points preferred.",
-                    "description_full": "Full description of Wireless System Engineer at RUCKUS Networks.",
-                    "source": "mock",
-                    "identified_need": "- **技術棧**: Ruckus APs, Wi-Fi 6, CCNA.\n- **痛點預測**: 需要專業無線網路部署與疑難排解技能。"
-                }
-            ]
-            import json
-            await ctx.route("**/api/marketing/jobs**", lambda route: asyncio.create_task(route.fulfill(
-                status=200,
-                content_type="application/json",
-                body=json.dumps(mock_jobs)
-            )))
-
-            mock_pitch = {
-                "content": "親愛的 RUCKUS Networks 團隊，\n\n我們注意到您正在尋找 Wireless System Engineer。作為領先的 AI 自動化平台，Archon 能夠為您提供專業的無線網路部署和故障排除自動化方案...",
-                "references": ["RUCKUS Networks Job Post"]
-            }
-            await ctx.route("**/api/marketing/generate-pitch**", lambda route: asyncio.create_task(route.fulfill(
-                status=200,
-                content_type="application/json",
-                body=json.dumps(mock_pitch)
-            )))
-
-            mock_suggested_reason = {
-                "suggested_reason": "AI Generated Rejection Reason: Content needs more detailed technical examples and better grammar alignment."
-            }
-            await ctx.route("**/api/marketing/suggestions/*/reject**", lambda route: asyncio.create_task(route.fulfill(
-                status=200,
-                content_type="application/json",
-                body=json.dumps(mock_suggested_reason)
-            )))
-
             # Parse chaos config from YAML or command line
             chaos_cfg = self.config.get("chaos", {})
             chaos_enabled = getattr(self, "enable_chaos", False) or bool(chaos_cfg)
@@ -431,37 +387,40 @@ class YAMLScenarioRunner:
 
             pg = await ctx.new_page()
 
-            pg.on("dialog", lambda dialog: asyncio.create_task(dialog.accept()))
-            pg.on("console", lambda msg: print(f"🖥️ [Browser Console] {msg.type}: {msg.text}"))
-            pg.on("pageerror", lambda err: print(f"❌ [Browser Page Error] {err}"))
+            dialogs = []
+            async def handle_dialog(dialog):
+                dialogs.append(dialog.message)
+                await dialog.accept()
+            pg.on("dialog", handle_dialog)
+
+            errors = observe_errors(pg)
 
             # Auth
             auth = self.config.get("auth", {})
             if auth:
                 try:
                     await pg.goto(f"{url}{auth.get('url', '/#/auth')}", wait_until="domcontentloaded", timeout=30000)
-                    try:
-                        await pg.wait_for_selector('input[type="email"]', timeout=5000)
-                        await pg.fill('input[type="email"]', auth["user"])
-                        pwd = os.getenv(auth.get("password_env", ""), auth.get("password", "qwer45tyuiop"))
-                        await pg.fill('input[type="password"]', pwd)
-                        await pg.click('button[type="submit"]')
-                        await pg.wait_for_function('window.location.hash !== "#/auth"', timeout=15000)
-                    except Exception as e:
-                        print(f"⚠️ [Scout-Runner] Login exception: {e}")
-                        pass # Already logged in
+                    await pg.fill('input[type="email"]', auth["user"])
+                    await pg.fill('input[type="password"]', os.environ[auth.get("password_env", "TWIN_SCOUT_PASSWORD")])
+                    await pg.click('button[type="submit"]')
+                    await pg.wait_for_function('window.location.hash !== "#/auth"', timeout=15000)
                 except Exception as e:
                     print(f"❌ [Scout-Runner] Auth failed: {e}")
-                    return f"WORKFLOW_FAILURE: Auth failed - {e}", None
+                    await ctx.close()
+                    await browser.close()
+                    return Verdict(False, f"Auth failed - {e}"), None
 
             # Generate a single session timestamp for consistent interpolation across steps
             session_timestamp = str(int(time.time()))
 
             # Execute steps
             steps = self.config.get("steps", [])
+            verified = False
             for i, step in enumerate(steps):
                 self.current_step_index = i + 1
                 action = step.get("action")
+                if action not in {"sleep", "scroll_into_view"}:
+                    verified = False
                 print(f"🔄 [Scout-Runner] Step {i+1}: {action}")
                 try:
                     if action == "goto":
@@ -479,6 +438,7 @@ class YAMLScenarioRunner:
                         if "wait_selector" in step and step["wait_selector"] != step["selector"] and isinstance(step["wait_selector"], str):
                             ws = step["wait_selector"].replace("{TIMESTAMP}", session_timestamp)
                             await pg.wait_for_selector(ws, timeout=10000)
+                            verified = True
                     elif action == "fill":
                         val = step["value"].replace("{TIMESTAMP}", session_timestamp)
                         selector = step["selector"].replace("{TIMESTAMP}", session_timestamp)
@@ -491,26 +451,36 @@ class YAMLScenarioRunner:
                     elif action == "wait_selector":
                         selector = step["selector"].replace("{TIMESTAMP}", session_timestamp)
                         await pg.wait_for_selector(selector, timeout=step.get("timeout", 30000))
+                        verified = True
+                    elif action == "assert_dialog":
+                        if not dialogs or dialogs[-1] != step["message"]:
+                            raise ValueError("Expected confirmation dialog missing")
+                        verified = True
                     elif action == "reload":
                         await pg.reload()
+                    else:
+                        raise ValueError(f"Unsupported step: {action}")
                 except Exception as e:
                     print(f"❌ [Scout-Runner] Step {i+1} failed: {e}")
-                    await pg.screenshot(path="failed_step.png", full_page=True)
-                    return f"WORKFLOW_FAILURE: Step {i+1} ({action}) failed - {e}", None
+                    await ctx.close()
+                    await browser.close()
+                    return Verdict(False, f"Step {i+1} ({action}) failed - {e}"), None
 
             # Analysis
             analysis_config = self.config.get("analysis", {})
-            res_analysis = "WORKFLOW_SUCCESS: Steps completed without AI verification."
+            res_analysis = "Scenario assertions completed"
 
             if analysis_config:
                 if analysis_config.get("type") == "static":
-                    res_analysis = analysis_config.get("success_message", "WORKFLOW_SUCCESS")
+                    res_analysis = "Static assertions completed"
                 else:
                     img_bytes = None
                     if analysis_config.get("screenshot", False):
                         print("📸 [Scout-Runner] Capturing screenshot for AI...")
                         img_bytes = await pg.screenshot(full_page=True)
-                        with open("./.twin/diagnostics/scenario_screenshot.png", "wb") as f:
+                        self.screenshot_path = Path(".twin/diagnostics") / f"scenario_{datetime.now():%Y%m%d_%H%M%S_%f}.png"
+                        self.screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+                        with self.screenshot_path.open("wb") as f:
                             f.write(img_bytes)
 
                     extract_len = analysis_config.get("dom_extract_length", 1000)
@@ -522,8 +492,11 @@ class YAMLScenarioRunner:
                     if img_bytes:
                         contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/png"))
 
-                    res_analysis = await analyze_with_retry(self.client, self.target_model, contents, sys_prompt)
-                    print("✅ [Scout-Runner] AI Analysis complete.")
+                    if self.client is None:
+                        res_analysis = "Visual review unavailable"
+                    else:
+                        res_analysis = await analyze_with_retry(self.client, self.target_model, contents, sys_prompt)
+
 
             video_path = None
             if self.is_record and pg.video:
@@ -533,7 +506,12 @@ class YAMLScenarioRunner:
             await ctx.close()
             await browser.close()
 
-            return res_analysis, video_path
+            if not verified:
+                errors.append("Missing explicit scenario assertion")
+            if analysis_config and analysis_config.get("type") != "static":
+                if res_analysis.strip() not in ("WORKFLOW_SUCCESS", "[WORKFLOW_SUCCESS]"):
+                    errors.append("Visual review did not explicitly pass")
+            return Verdict(not errors, str(errors) if errors else res_analysis), video_path
 
 
 async def run_scout_session():
@@ -545,8 +523,10 @@ async def run_scout_session():
     if args.scenario:
         mode = "scenario"
 
+    if args.public_only and mode != "smoke":
+        raise ValueError("--public-only requires smoke mode")
     if mode == "smoke":
-        code = await run_zero_token_smoke(is_headless=is_headless)
+        code = await run_zero_token_smoke(is_headless=is_headless, public_only=args.public_only)
         if code != 0:
             sys.exit(code)
         return
@@ -556,83 +536,56 @@ async def run_scout_session():
         print("⏳ [Scout] Cooling down 15s for backend stability (Anti-503)...")
         await asyncio.sleep(15)
 
-    if not await initialize_services():
-        return
-
-    api_key = await credential_service.get_credential("GEMINI_API_KEY")
-    if not api_key:
-        print("❌ [Scout] GEMINI_API_KEY missing. Aborting.")
-        return
-
-    target_model = (await credential_service.get_credential("MARKETING_MODEL") or SYSTEM_MODELS["DEFAULT_TEXT"]).split("/")[-1]
-    client = genai.Client(api_key=api_key)
-
-    mission_key = os.getenv("SCOUT_PROMPT_KEY", "twin_scout_mission")
-    mission_prompt = prompt_service.get_prompt(mission_key, "任務：進行一般巡檢")
-
+    if mode == "scenario" and not await initialize_services():
+        raise RuntimeError("Scout initialization failed")
     limit_diagnostic_capacity()
-
-    if mode == "audit":
-        reality_map = {}
-        for p_email in ["charlie@archon.com", "admin@archon.com", "alice@archon.com", "bob@archon.com", "archondevbot@archon.ai"]:
-            reality_map[p_email] = await get_workflow_snapshot(p_email)
-
-        personas = [
-            {"email": "charlie@archon.com", "url": "/admin", "selector": "h1, h2", "name": "Charlie (Manager Control Center)"},
-            {"email": "admin@archon.com", "url": "/admin", "selector": "h1, .admin-panel", "name": "David Howard (Admin)"},
-            {"email": "alice@archon.com", "url": "/dashboard", "selector": "h1, table, ul", "name": "Alice (Sales Dashboard)"},
-            {"email": "bob@archon.com", "url": "/dashboard", "selector": "h1, table, ul", "name": "Bob (Marketing Dashboard)"},
-            {"email": "archondevbot@archon.ai", "url": "/dashboard", "selector": "ul, table, .card", "name": "DevBot (Agent)"},
+    if mode in ("audit", "action"):
+        roles = [
+            ("MANAGER", "/admin", "agents"),
+            ("ADMIN", "/admin", "agents"),
+            ("SALES", "/dashboard", ("leads", "qualified")),
+            ("MARKETING", "/dashboard", ("blog_posts", "published")),
+            ("AGENT", "/dashboard", "tasks"),
         ]
-
-        from cookie_injector import KeychainBypassCookieInjector
-
-        global_report = []
+        required = ["ENDUSER_UI_URL", "TWIN_SCOUT_PASSWORD", *(f"TWIN_SCOUT_{role}_EMAIL" for role, _, _ in roles)]
+        missing = [key for key in required if not os.getenv(key)]
+        if missing:
+            raise RuntimeError(f"Missing audit settings: {', '.join(missing)}")
+        personas = [(os.environ[f"TWIN_SCOUT_{role}_EMAIL"], route, metric) for role, route, metric in roles]
+        if len({email.casefold() for email, _, _ in personas}) != len(roles):
+            raise ValueError("Audit roles must have distinct accounts")
+        results = {}
         async with async_playwright() as p:
-            for p_config in personas:
-                safe_name = p_config["name"].split()[0].lower()
-                browser, ctx = await KeychainBypassCookieInjector.create_keychain_bypass_context(
-                    p,
-                    headless=is_headless,
-                    state_path="NONEXISTENT_STATE_TO_FORCE_CLEAN",  # Bypasses any pre-saved state to force clean programmatic login
-                    viewport={'width': 1920, 'height': 1080},
-                    user_agent=f"ArchonIntegratedScout/3.9.1 ({safe_name})"
-                )
-                # Intercept and block SSE connections to prevent hanging on open streams
-                await ctx.route("**/api/sse/**", lambda route: asyncio.create_task(route.fulfill(status=204)))
-                pg = await ctx.new_page()
-                res = await inspect_and_analyze(pg, p_config, reality_map, client, target_model, mission_prompt)
-                global_report.append(res)
-                await ctx.close()
-                await browser.close()
-
-                # Physical Cooldown to prevent 503 API Strain (Gemini Free Tier)
-                print("⏳ [Scout] Cooling down for 15s before next persona...")
-                await asyncio.sleep(15)
-
-        report_text = "# Digital Twin Consolidated Report (v39.1 - Anti-503)\n\n"
-        for r in global_report:
-            report_text += f"## {r['name']}\n{r['analysis']}\n\n"
-
-        report_dir = "./.twin/diagnostics"
-        os.makedirs(report_dir, exist_ok=True)
-        report_path = f"{report_dir}/report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
-        with open(report_path, "w", encoding="utf-8") as f:
-            f.write(report_text)
-
-        print(f"📄 [Scout] Final Report saved: {report_path}")
-        final_type = "PARITY_MISMATCH" if "PARITY_MISMATCH" in report_text else "WORKFLOW_SUCCESS"
-        await log_twin_diagnosis(report_text, final_type)
+            browser = await p.chromium.launch(headless=is_headless)
+            for persona in personas:
+                ctx = await browser.new_context()
+                try:
+                    results[persona[0]] = await inspect_and_analyze(await ctx.new_page(), persona)
+                except Exception as exc:
+                    results[persona[0]] = Verdict(False, f"{type(exc).__name__}: {exc}")
+                finally:
+                    await ctx.close()
+            await browser.close()
+        await finish(aggregate([p[0] for p in personas], results), "report")
+        return
+    if not args.scenario:
+        raise ValueError("A YAML scenario is required")
+    target_model = (await credential_service.get_credential("MARKETING_MODEL") or SYSTEM_MODELS["DEFAULT_TEXT"]).split("/")[-1]
+    api_key = await credential_service.get_credential("GEMINI_API_KEY")
+    client = genai.Client(api_key=api_key) if api_key else None
 
     if args.scenario:
         print(f"🚀 [Scout] Entering SCENARIO mode using {args.scenario}...")
         is_record = args.record.lower() == "true"
         runner = YAMLScenarioRunner(args.scenario, client, target_model, is_record, is_headless)
-        res_analysis, video_path = await runner.run()
+        try:
+            res_analysis, video_path = await runner.run()
+        except Exception as exc:
+            res_analysis, video_path = Verdict(False, f"{type(exc).__name__}: {exc}"), None
 
         # Post-processing video
         if is_record and video_path:
-            is_success = "WORKFLOW_SUCCESS" in res_analysis
+            is_success = res_analysis.passed
             if is_success:
                 print("🎉 Workflow success! Processing recorded video...")
                 import subprocess
@@ -645,7 +598,7 @@ async def run_scout_session():
                     )
                     print("📹 [Scout] Video post-processing executed successfully.")
                 except Exception as ve:
-                    print(f"⚠️ [Scout] Video post-processing failed: {ve}")
+                    res_analysis = Verdict(False, f"Video post-processing failed: {ve}")
             else:
                 print("❌ Workflow failed! Deleting temp recording video...")
                 if os.path.exists(video_path):
@@ -655,17 +608,8 @@ async def run_scout_session():
                     except Exception:
                         pass
 
-        report_text = f"# Digital Twin Scenario Report\n\n## Scenario Configuration\n{args.scenario}\n\n## Action Verification\n{res_analysis}\n"
-        report_dir = "./.twin/diagnostics"
-        os.makedirs(report_dir, exist_ok=True)
-        report_path = f"{report_dir}/report_scenario_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
-        with open(report_path, "w", encoding="utf-8") as f:
-            f.write(report_text)
+        await finish(res_analysis, "report_scenario")
 
-        print(f"📄 [Scout] Scenario Report saved: {report_path}")
-        final_type = "WORKFLOW_FAILURE" if "WORKFLOW_FAILURE" in report_text or "PARITY_MISMATCH" in report_text else "WORKFLOW_SUCCESS"
-        await log_twin_diagnosis(report_text, final_type)
-        return
 
 if __name__ == "__main__":
     asyncio.run(run_scout_session())
