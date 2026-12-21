@@ -41,7 +41,11 @@
 - 基準僅抽取實際判定式執行，Critical Failure 在兩條分支被歸成功，3 匹配 13。候選版由 Verdict 傳遞至報告、診斷參數、CLI 與 simulator。診斷寫入在測試使用 AsyncMock，不能證明正式 DB 已寫入。
 - 獨立程序以記憶體副本將 aggregate 的全員成功條件替換成只查名單完整，timeout 測項因未拋 SystemExit 失敗（退出 1）。原檔重跑 19 passed、6 warnings、0 skipped。首次測得 6.11 Sentinel 失敗，修正兩個 lifecycle 讀取設定的 patch 位置並增加回傳值斷言，未修改正式評分。
 - enduser-ui-fe 共 26 檔 84 passed，tsc、指定 Python 檔 Ruff、diff --check 通過。未跑全後端或 archon-ui-main。隔離 Chromium 對本機測試 DOM 接受 0 和 3、拒絕 13；YAML 等待 h1 成功，等待不存在的 h2 失敗。未執行會寫資料的角色劇本。
-- 公開 smoke 獨立執行退出 0，四頁兩 API，未見破圖。合併測試曾沿用暫存 file URL 失敗，該次不列為正式結果。只確認當時公開環境可用，未部署或確認線上 SHA。正式 audit 退出 1，缺 ENDUSER_UI_URL、TWIN_SCOUT_PASSWORD 及 TWIN_SCOUT_{MANAGER,ADMIN,SALES,MARKETING,AGENT}_EMAIL。需在執行端配置授權測試角色並確認前端已含相同版本的指標。不得把密碼寫入 PRP。驗收前保持 P0.1 未勾選。
+- 公開 smoke 獨立執行退出 0，四頁兩 API，未見破圖。合併測試曾沿用暫存 file URL 失敗，該次不列為正式結果。只確認當時公開環境可用，未部署或確認線上 SHA。正式 audit（補齊本機 `.env` 後）實跑仍退出 1（報告 `.twin/diagnostics/report_20261221_181748_830187.md`，已寫入 `archon_logs` ALERT）：
+  - `charlie@archon.com` / `admin@archon.com`：登入成功，但 `/admin` → `System Health` 找不到精確文字 `6 registered system entities`（5000ms）。
+  - `alice@archon.com` / `bob@archon.com`：登入成功，但線上 `https://archon-enduser.vercel.app` 尚未部署 `8f7bd66e`，找不到 `data-testid="scout-qualified"` / `scout-published`。
+  - `archondevbot@archon.ai`：`window.location.hash !== "#/auth"` 等待逾時（30000ms，未能確認是否為密碼不符或前端登入阻塞）。
+  - 不得把密碼寫入 PRP。驗收前保持 P0.1 未勾選。
 - audit 與 action 使用獨立瀏覽器環境。scenario 移除固定業務回應，必須確認隔離目標後再執行有寫入的流程。需要視覺判讀的劇本在缺判讀服務時會失敗。smoke 的 --public-only 不查 DB 或發送通知。
 
 從專案根目錄重跑本次主要檢查：
