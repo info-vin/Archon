@@ -98,7 +98,7 @@
 | P0.1-B2 | 區分瀏覽器排隊、連線、等待回應及下載（`request` / `response` headers / `requestfinished` / `requestfailed` + `timing`） | P0 | 已驗證：Supabase Auth/REST 均完成 `requestfinished`（`wait_ms=71–802`, `download_ms=29–71`）；所有 Archon REST API 於 5000–5038ms 均未收到回應標頭 |
 | P0.1-B3 | SSE 與一般 REST 分開觀測（獨立記錄 `/api/sse/*` 連線建立、HTTP 回應與 welcome event） | P0 | 已驗證：`MANAGER` SSE 收到 `200 (225ms)` 與 `welcome=True`；其餘 4 角色 SSE `welcome=False`；登入頁 `/#/auth` 即開 SSE 且 `AGENT` 停留 `29833ms` |
 | P0.1-B4 | 查明 `tasks`、`projects` 重複請求來源（重複掛載、`user` dependency 或 Scout 二次導航） | P0 | 已觀察到重複，觸發來源待驗證。四角色各有兩次 profiles，耗時差不能證明觸發順序。MANAGER 的 admin/users 須獨立追蹤。 |
-| P0.1-C | AGENT Auth 400 與角色驗證（禁止猜測密碼） | P0 | 待辦 |
+| P0.1-C | AGENT Auth 400 與角色驗證（禁止猜測密碼） | P0 | `AGENT` 已確認依 `b9cd6aaf` 刻意排除出 `auth.users`（`scripts/init_db.py`），已改為非互動驗證（`verify_agent_account_non_interactive`） |
 | P0.1-D | API、DOM、註冊資料對帳 | P0 | 待辦 |
 | P0.1-E | 解決前端載入耦合及靜默吞錯 | P0 | 待辦 |
 | P0.1-F | 完整回歸與正式驗收 | P0 | 待辦 |

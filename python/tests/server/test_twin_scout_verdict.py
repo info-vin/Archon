@@ -351,3 +351,54 @@ def test_observer_separates_sse_and_records_timing():
     assert "GET@hf.example 200 /api/sse/tasks" in summary
     assert "timing={'dns_ms': 5, 'connect_ms': 20, 'ssl_ms': 15, 'wait_ms': 120, 'download_ms': 15}" in summary
 
+
+@pytest.mark.parametrize(
+    ("profile_rows", "auth_behavior", "task_count", "expected_ok", "expected_snippet"),
+    [
+        ([{"id": "bot-1", "role": "system_admin"}], "not_found", 3, True, "auth_excluded=True tasks=3"),
+        ([{"id": "bot-1", "role": "system_admin"}], "not_found", 0, True, "auth_excluded=True tasks=0"),
+        ([{"id": "bot-1", "role": "system_admin"}], "present", 3, False, "present_in_auth"),
+        ([{"id": "bot-1", "role": "system_admin"}], "server_error", 3, False, "stage=auth_exclusion"),
+        ([], "not_found", 0, False, "stage=profile_lookup"),
+    ],
+)
+def test_verify_agent_account_non_interactive(profile_rows, auth_behavior, task_count, expected_ok, expected_snippet):
+    class _Query:
+        def __init__(self, table):
+            self._table = table
+
+        def select(self, *args, **kwargs):
+            return self
+
+        def eq(self, *args, **kwargs):
+            return self
+
+        def limit(self, *args, **kwargs):
+            return self
+
+        def execute(self):
+            if self._table == "profiles":
+                return type("Res", (), {"data": profile_rows, "count": len(profile_rows)})()
+            return type("Res", (), {"data": [], "count": task_count})()
+
+    class _Admin:
+        def get_user_by_id(self, _uid):
+            if auth_behavior == "not_found":
+                raise RuntimeError("User not found")
+            if auth_behavior == "server_error":
+                raise RuntimeError("Database timeout")
+            return type("AuthRes", (), {"user": object()})()
+
+    class _Auth:
+        admin = _Admin()
+
+    class _DB:
+        auth = _Auth()
+
+        def table(self, name):
+            return _Query(name)
+
+    verdict = scout.verify_agent_account_non_interactive("archondevbot@archon.ai", db=_DB())
+    assert verdict.passed is expected_ok
+    assert expected_snippet in verdict.detail
+

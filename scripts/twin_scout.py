@@ -117,6 +117,51 @@ def aggregate(required, results):
     return Verdict(complete and all(r.passed for r in results.values()), detail)
 
 
+def verify_agent_account_non_interactive(email: str, *, db=None) -> Verdict:
+    """Verify an AI agent profile exists, stays excluded from Supabase Auth, and has valid tasks."""
+    client = db if db is not None else get_supabase_client()
+    try:
+        rows = client.table("profiles").select("id, role").eq("email", email).execute().data or []
+    except Exception as exc:
+        return Verdict(False, f"role=AGENT stage=profile_lookup error={type(exc).__name__}: {_sanitize_error_text(str(exc), 120)}")
+    if len(rows) != 1:
+        return Verdict(False, f"role=AGENT stage=profile_lookup expected=1 observed={len(rows)}")
+    profile_id = rows[0].get("id")
+    if not profile_id:
+        return Verdict(False, "role=AGENT stage=profile_lookup error=missing_profile_id")
+
+    try:
+        auth_res = client.auth.admin.get_user_by_id(profile_id)
+        if getattr(auth_res, "user", None) is not None:
+            return Verdict(
+                False,
+                "role=AGENT stage=auth_exclusion expected=absent_from_auth observed=present_in_auth",
+            )
+        return Verdict(False, "role=AGENT stage=auth_exclusion error=unexpected_empty_auth_response")
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "not found" not in msg:
+            return Verdict(
+                False,
+                f"role=AGENT stage=auth_exclusion error={type(exc).__name__}: {_sanitize_error_text(str(exc), 120)}",
+            )
+
+    try:
+        count = (
+            client.table("archon_tasks")
+            .select("id", count="exact")
+            .eq("assignee_id", profile_id)
+            .limit(1)
+            .execute()
+            .count
+        )
+    except Exception as exc:
+        return Verdict(False, f"role=AGENT stage=tasks_reconcile error={type(exc).__name__}: {_sanitize_error_text(str(exc), 120)}")
+    if type(count) is not int or count < 0:
+        return Verdict(False, f"role=AGENT stage=tasks_reconcile error=invalid_count observed={count}")
+    return Verdict(True, f"role=AGENT profile_exists=True auth_excluded=True tasks={count}")
+
+
 async def finish(result, filename):
     report = f"# {result.status}\n\n{result.detail}\n"
     path = Path(".twin/diagnostics") / f"{filename}_{datetime.now():%Y%m%d_%H%M%S_%f}.md"
@@ -1090,6 +1135,9 @@ async def run_scout_session():
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=is_headless)
             for role, email, route, metric in personas:
+                if role == "AGENT":
+                    results[role] = verify_agent_account_non_interactive(email)
+                    continue
                 ctx = await browser.new_context()
                 try:
                     results[role] = await inspect_and_analyze(
