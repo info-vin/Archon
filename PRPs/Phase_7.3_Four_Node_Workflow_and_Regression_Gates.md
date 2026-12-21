@@ -103,6 +103,16 @@
 | P0.1-E | 解決前端載入耦合及靜默吞錯 | P0 | 待辦 |
 | P0.1-F | 完整回歸與正式驗收 | P0 | 待辦 |
 
+#### 部署前驗收順序（先解決 SHA 簽核，再處理 payload）
+
+| 編號 | 工作 | 驗收條件 | 狀態 |
+|---|---|---|---|
+| P0.1-A1 | 部署 SHA 契約 | 兩端來源版本可追溯（後端 `/health` 讀 `ARCHON_BUILD_SHA`、`deploy_to_hf.sh` 注入；前端 `vite.config.ts` 產出 `/version.json`） | 進行中 |
+| P0.1-A2 | 防止錯誤簽核 | 未知、錯誤格式（非 7–40 碼 hex）、錯版均被 `probe_versions` 阻擋（`version_ok=False`） | 進行中 |
+| P0.1-F1 | 回歸缺陷追蹤 | 每項修復具備修復前失敗及修復後通過證據 | 待辦 |
+| P1 | Tasks payload 瘦身 | 同批資料比較 bytes、耗時及完整性 | 待辦 |
+| P1 | 跨功能回歸 | 列表、詳細、編輯、MCP 全部驗證 | 待辦 |
+
 #### P0.1-B1～B4 實跑證據（`2026-12-21 19:03:55 CST`，`report_20261221_190355_724535.md`，`Exit 1`）
 - **版本證據**：`scout=7bccfaba dirty=true digest=f26fb5d1a090 frontend=UNKNOWN (https://archon-enduser.vercel.app) api=UNKNOWN (https://chiawei6-myrmidon.hf.space) status=UNVERIFIED`。
 - **回歸測試**：`ruff` 通過、`pytest python/tests/server/test_twin_scout_verdict.py` **18 passed**（新增 SSE/REST 分離、`welcome` 與 `requestfinished` timing 測試）。

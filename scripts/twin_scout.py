@@ -326,18 +326,30 @@ def probe_versions(
         except Exception:
             api_sha = "UNKNOWN"
 
-    mismatches: list[str] = []
-    if expected_frontend_sha:
-        if fe_sha == "UNKNOWN" or not fe_sha.startswith(expected_frontend_sha):
-            mismatches.append(f"frontend_sha_mismatch(expected={expected_frontend_sha}, actual={fe_sha})")
-    elif fe_sha == "UNKNOWN":
-        mismatches.append("frontend_sha_unknown")
+    sha_pattern = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
-    if expected_api_sha:
-        if api_sha == "UNKNOWN" or not api_sha.startswith(expected_api_sha):
-            mismatches.append(f"api_sha_mismatch(expected={expected_api_sha}, actual={api_sha})")
-    elif api_sha == "UNKNOWN":
-        mismatches.append("api_sha_unknown")
+    def _validate_component_sha(label: str, actual: str, expected: str | None) -> None:
+        if expected:
+            if not sha_pattern.match(expected):
+                mismatches.append(f"{label}_expected_sha_invalid(expected={expected})")
+                return
+            if actual == "UNKNOWN":
+                mismatches.append(f"{label}_sha_unknown")
+                return
+            if not sha_pattern.match(actual):
+                mismatches.append(f"{label}_sha_invalid(actual={actual})")
+                return
+            if not actual.lower().startswith(expected.lower()) and not expected.lower().startswith(actual.lower()):
+                mismatches.append(f"{label}_sha_mismatch(expected={expected}, actual={actual})")
+            return
+        if actual == "UNKNOWN":
+            mismatches.append(f"{label}_sha_unknown")
+        elif not sha_pattern.match(actual):
+            mismatches.append(f"{label}_sha_invalid(actual={actual})")
+
+    mismatches: list[str] = []
+    _validate_component_sha("frontend", fe_sha, expected_frontend_sha)
+    _validate_component_sha("api", api_sha, expected_api_sha)
 
     return {
         "scout_sha": scout,

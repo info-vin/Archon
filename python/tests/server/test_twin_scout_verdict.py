@@ -85,7 +85,7 @@ def test_probe_versions_detects_mismatch_and_unknown():
     old_fe = scout.probe_versions(
         "https://fe.example",
         "https://api.example",
-        expected_frontend_sha="new9999",
+        expected_frontend_sha="9999aaa",
         expected_api_sha="def5678",
         fetcher=fetcher,
         scout_sha="scout99",
@@ -95,6 +95,20 @@ def test_probe_versions_detects_mismatch_and_unknown():
     assert old_fe["version_ok"] is False
     assert "dirty=true" in scout.format_version_header(old_fe)
     assert any("frontend_sha_mismatch" in str(x) for x in old_fe["version_issues"])
+
+    malformed = scout.probe_versions(
+        "https://bad.example",
+        "https://bad-api.example",
+        fetcher=lambda url: (
+            (200, '{"git_sha": "latest"}') if url.endswith("/version.json") else (200, '{"git_sha": "123"}')
+        ),
+        scout_sha="scout99",
+        git_dirty=False,
+        scout_digest="deadbeef1234",
+    )
+    assert malformed["version_ok"] is False
+    assert any("frontend_sha_invalid" in str(x) for x in malformed["version_issues"])
+    assert any("api_sha_invalid" in str(x) for x in malformed["version_issues"])
 
     unknown = scout.probe_versions(
         "https://unknown.example",

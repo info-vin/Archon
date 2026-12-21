@@ -1,4 +1,5 @@
 # python/src/server/core/health.py
+import os
 from datetime import datetime
 from typing import Any, cast
 
@@ -93,5 +94,6 @@ async def check_system_health() -> dict[str, Any]:
         "timestamp": datetime.now().isoformat(),
         "ready": True,
         "credentials_loaded": True,
+        "git_sha": os.getenv("ARCHON_BUILD_SHA", "").strip() or None,
         "schema_valid": True,
     }

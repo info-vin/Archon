@@ -6,11 +6,12 @@ set -e
 
 # Configuration
 SOURCE_BRANCH=$(git branch --show-current)
+SOURCE_SHA=$(git rev-parse --short=8 HEAD)
 TEMP_BRANCH="deploy-hf"
 REMOTE_NAME="hf"
 
 echo "=== Hugging Face Spaces Auto-Deployer ==="
-echo "Current branch: $SOURCE_BRANCH"
+echo "Current branch: $SOURCE_BRANCH ($SOURCE_SHA)"
 
 # Check if hf remote exists
 if ! git remote | grep -q "^$REMOTE_NAME$"; then
@@ -69,6 +70,11 @@ echo "ENV START_MCP=true" >> Dockerfile
 echo "ENV MCP_DISABLED_MODULES=notebooklm,google_drive,design,infra,feature" >> Dockerfile
 echo "ENV START_AGENTS=true" >> Dockerfile
 echo "ENV AGENTS_SERVICE_URL=http://127.0.0.1:8052" >> Dockerfile
+if [ -z "$SOURCE_SHA" ]; then
+  echo "❌ Error: Unable to determine SOURCE_SHA for ARCHON_BUILD_SHA."
+  exit 1
+fi
+echo "ENV ARCHON_BUILD_SHA=$SOURCE_SHA" >> Dockerfile
 
 echo "5. Generating metadata README.md..."
 cat << 'EOF' > README.md

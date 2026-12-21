@@ -3,6 +3,19 @@ import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { existsSync } from 'fs';
+import { execSync } from 'child_process';
+
+function resolveBuildSha(): string {
+  const fromEnv = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || '').trim();
+  if (/^[0-9a-fA-F]{7,40}$/.test(fromEnv)) return fromEnv.slice(0, 8).toLowerCase();
+  try {
+    const out = execSync('git rev-parse --short=8 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    if (/^[0-9a-fA-F]{7,40}$/.test(out)) return out.toLowerCase();
+  } catch {
+    // Fall back to UNKNOWN so Twin Scout refuses sign-off.
+  }
+  return 'UNKNOWN';
+}
 
 export default defineConfig(({ mode }) => {
     const rootEnvDir = existsSync(path.resolve(__dirname, '../.env')) ? path.resolve(__dirname, '..') : process.cwd();
@@ -17,7 +30,19 @@ export default defineConfig(({ mode }) => {
 
     return {
       envDir: rootEnvDir,
-      plugins: [react()],
+      plugins: [
+        react(),
+        {
+          name: 'archon-build-version',
+          generateBundle() {
+            this.emitFile({
+              type: 'asset',
+              fileName: 'version.json',
+              source: JSON.stringify({ git_sha: resolveBuildSha() }),
+            });
+          },
+        },
+      ],
       define: {
         'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY),
         'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY)
