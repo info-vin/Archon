@@ -144,3 +144,30 @@
 ### 7.3 驗收標準（已實證通過，2026-12-21）
 - [x] `pytest` 一次全綠：`test_enrichment_service.py`（unit + integration）、`test_commercial_pipeline.py`、`test_telegram_lead_closed_loop.py`、`test_briefing_renderer.py`、`test_leads_patrol_and_triggers_batch4.py`、`test_core_invariants.py`（**`68 passed`**）。
 - [x] `ruff check`、`mypy`（315 檔 0 錯）、`preflight_cross_container.py`、`phase_audit.py --offline`（Exit 0）全綠。
+
+---
+
+## 8. 穩定化、Readiness Gate 與 Non-Compensatory Lead Rubric 收斂（`2026-12-22`，原提交前綴 `phase-7.4` 已併入本 PRP）
+
+### 8.1 Pi 4 邊緣穩定化與動態排程（`0cce6d21` / `ac3381f1` / `7bd11025`）
+- **Wi-Fi 與電源診斷**：移除 `bootfs/user-data` 異常 `bootcmd`；啟用 `CHT15681_5G1`（priority `100`）+ `netplan-wlan0-CHT15681`（priority `10`）雙向 `autoconnect` 與 `*/5` 守門 cron；建立 `/etc/NetworkManager/conf.d/wifi-powersave-off.conf`（`wifi.powersave = 2`），實測 `brcmf_cfg80211_set_power_mgmt: power save disabled`。`vcgencmd get_throttled` 實測 `0x50000`（開機尖峰 3 次欠壓＋曾降頻），**待更換足瓦 5V/3A 電源＋短粗線材後複測至 `0x0`**。
+- **SSOT / DRY 與 Readiness Gate**：移除 `pi4 .env` 3 行重複覆寫（`HARVESTER_BATCH_SIZE`、`HARVESTER_INGEST_TIMEOUT_SECS`、`HARVESTER_MAX_TOTAL_JOBS`）；`grok_vm_lead_harvester.py` 新增 `wait_for_api_ready()`（指數退避 + jitter 輪詢 `GET /health` 至 `200` 且 `ready==true`，上限 `1800s`，實機探針通過）；`rpi_run_harvester.sh` 解析 `.github/workflows/hf-restart.yml`（UTC → `Asia/Taipei`）動態同步 `crontab` 為 `21 7 * * *`（以腳本檔名 `rpi_run_harvester.sh` 比對，不依賴絕對路徑）。
+- **12/22 實跑紀錄（第 1/3 天）**：`09:34–10:05 CST` 實跑 `150` 筆、`15/15 批 200 OK`、零 `429`、`saved=2`、`downstream_triggered=True`、`liveness checked=8 closed=0`。
+
+### 8.2 統計檢定與非補償式規格落地（`da945f6c` / `89581f0a` / `b22457dd`）
+- **實測根因（Cloud Supabase `n=111`）**：
+  - 分布漂移（`<=11/30 n=43` vs `>=12/02 n=68`）：**`PSI = 0.6522`**（`>=0.25` 警戒線 2.6 倍）、**`KS D = 0.3461, p = 0.00255`**；`[80,100]` 由 `34.9%` 降至 `7.4%`。
+  - 反向指標：`qualified (n=8)` vs `telegram_skipped (n=11)` 的 `enrichment_score` **`AUC = 0.330`**（`Cliff's δ = -0.341`），`emp` 中位數 `135 vs 70`、公開薪資中位數 `60k vs 44k`、雙北 `8/8 (100%)`。
+  - 台灣市場對照（2025–2026）：入門執行帶 `50k–80k`、中階／架構／主管 `90k–150k+`；DB 公開薪資 `n=45`（`P75=70k, P90=86k`），`待遇面議` 佔 `56.8%`（`63/111`）。
+- **實作範圍**（對應既有已執行 SQL `migration/20261222_phase_7_4_non_compensatory_lead_rubric.sql`）：
+  1. `settings.py`（`CrawlerJobConfig`）：`LEAD_MIN_EMPLOYEES=50`、`LEAD_MIN_MONTHLY_SALARY_CAP=80000`、`LEAD_MIN_OPEN_SALARY_FLOOR=60000`。
+  2. `lead_triage.py`：抽出共用 `parse_monthly_salary_bounds()`（DRY 重用於 `detect_title_inflation_warning()`）；Layer 1.5 Pre-LLM 硬閘門擋 `<50 人`、封頂 `<80k`、`元以上 <60k`（`面議` 與 `暫不提供` 放行）。
+  3. `prompts/__init__.py` & `lead_evaluator.py`：不封殺特定產業，導入 `LeadRoleLevel` / `LeadTechDepth` `StrEnum`（通過 Step 8 SSOT）；`LeadJudgeResult.is_qualified` 實作 Non-Compensatory Veto（`ic_executor` 或 `shallow_glue` 任一成立即否決）；`decisions_client` 僅 `C`/`X` 早退，`A`/`B` 必補跑 `ALICE_LEAD_JUDGE` JSON。
+  4. `job_board_service.py`：攔截 `judge_result.category == "X" or veto_reason is not None`，防止否決項目漏入 `qualified`。
+- **雲端處置**：已封存 6 筆不符名單（`龍星`、`正風`、`輝葉`、`福又達`、`拓緯`、`全日物流`），剩餘 `qualified=2`（`士盟`、`衛利`）。
+
+### 8.3 驗收標準（已實證通過，2026-12-22）
+- [x] `ruff check src/ tests/`、`mypy src`（316 檔 0 錯）、`phase_audit.py --offline`（Exit 0，Step 8 SSOT 通過）。
+- [x] `pytest`：`test_phase_5_14_lead_scoring.py`、`test_job_board_service.py`、`test_commercial_pipeline.py`、`test_phase_5_23_leads_ingest.py`（**`63 passed`**）；`test_decisions_api_fallback.py`（**`4 passed`**）。
+- [x] HF Space `/health` 部署 `b22457dd` 通過（`HTTP 200`, `ready=true`, `schema_valid=true`）；雲端 SQL 實測生效且 `.format()` 無 `KeyError`。
+- [ ] 待辦：更換 `pi4` 足瓦 5V/3A 電源至 `vcgencmd get_throttled` 回傳 `0x0`；觀察 `12/23`（首次 `07:21` 冷啟動＋新 rubric）與 `12/24` 完成連續 3 天驗收。

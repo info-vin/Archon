@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-12-22，`dev/twins`（`b22457dd`）已部署 HF（`chiawei6/myrmidon`，`/health=200`, `ready=true`, `schema_valid=true`）。`pi4` 已移除 3 行重複 `.env` 覆寫、改由 `hf-restart.yml` 動態同步 `crontab`（`21 7 * * *` `07:21 CST`）並加 `/health` readiness gate（`0cce6d21` / `ac3381f1` / `7bd11025`），Wi-Fi 已關閉省電（`power save disabled`），但仍偵測到 `Undervoltage detected!` 待換足瓦 5V/3A 電源。Phase 7.4 Non-Compensatory Lead Rubric（`da945f6c` / `89581f0a` / `b22457dd`）與雲端 SQL 已生效，已封存 6 筆不符名單（`龍星`、`正風`、`輝葉`、`福又達`、`拓緯`、`全日物流`），剩餘 `qualified=2`（`士盟`、`衛利`）。
-*   **今日目標 (Today's Goal)**: 觀察明日 `pi4` 首次 `07:21 CST` 冷啟動 `readiness gate` + Phase 7.4 新 rubric 實跑（`12/23`、`12/24` 連兩日無重複／無 `429` 即完成 `Phase_7.2`），並更換 `pi4` 5V/3A 電源解決 `Undervoltage`。
+*   **當前狀態 (Current Context)**: 2026-12-22，`dev/twins`（`b22457dd`）已部署 HF（`chiawei6/myrmidon`，`/health=200`, `ready=true`, `schema_valid=true`）。`pi4` 已移除 3 行重複 `.env` 覆寫、改由 `hf-restart.yml` 動態同步 `crontab`（`21 7 * * *` `07:21 CST`）並加 `/health` readiness gate（`0cce6d21` / `ac3381f1` / `7bd11025`），Wi-Fi 已關閉省電（`power save disabled`），但仍偵測到 `Undervoltage detected!` 待換足瓦 5V/3A 電源。Non-Compensatory Lead Rubric（`da945f6c` / `89581f0a` / `b22457dd`，已統一收斂至 `Phase_7.2` 第 8 節）與雲端 SQL 已生效，已封存 6 筆不符名單（`龍星`、`正風`、`輝葉`、`福又達`、`拓緯`、`全日物流`），剩餘 `qualified=2`（`士盟`、`衛利`）。
+*   **今日目標 (Today's Goal)**: 觀察明日 `pi4` 首次 `07:21 CST` 冷啟動 `readiness gate` + 新 rubric 實跑（`12/23`、`12/24` 連兩日無重複／無 `429` 即完成 `Phase_7.2`），並更換 `pi4` 5V/3A 電源解決 `Undervoltage`。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -115,9 +115,9 @@
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
 
-### 2026-12-22：Pi 4 穩定化／Readiness Gate 與 Phase 7.4 Non-Compensatory Lead Rubric（`0cce6d21` → `b22457dd`）
+### 2026-12-22：Phase 7.2 穩定化／Readiness Gate 與 Non-Compensatory Lead Rubric 收斂（`0cce6d21` → `b22457dd`）
 1.  **Pi 4 Wi-Fi 診斷與 SSOT 動態排程（`0cce6d21` / `ac3381f1` / `7bd11025`）**：移除 `bootfs/user-data` 異常 `bootcmd`、`pi4` 啟用 `CHT15681_5G1`（100）+ `netplan-wlan0-CHT15681`（10）雙向 `autoconnect` 與 `*/5` 守門 cron，並永久關閉 Wi-Fi 省電（`power save disabled`）；`dmesg` 實證仍有 `Undervoltage detected!` 待換足瓦 5V/3A 電源。移除 `pi4 .env` 3 行重複覆寫，於 `grok_vm_lead_harvester.py` 新增 `/health` `wait_for_api_ready()` 退避輪詢，並由 `rpi_run_harvester.sh` 解析 `hf-restart.yml` 自動對齊 `crontab`（`21 7 * * *`）。今日 `09:34–10:05` 實跑 `150` 筆 `15/15 200 OK`、零 `429`、downstream 觸發成功。
-2.  **Phase 7.4 統計檢定與 Non-Compensatory Rubric（`da945f6c` / `89581f0a` / `b22457dd`）**：實測 `PSI=0.6522`（`KS D=0.3461, p=0.00255`）與 `qualified` vs `telegram_skipped` `AUC=0.330`（`emp` / 公開薪資反向），對照台灣市場基準落地 Layer 1.5（`LEAD_MIN_EMPLOYEES=50`、`LEAD_MIN_MONTHLY_SALARY_CAP=80000`、`LEAD_MIN_OPEN_SALARY_FLOOR=60000`）與 `LeadRoleLevel` / `LeadTechDepth` `StrEnum` 非補償式 Veto（`job_board_service.py` 攔截 `effective_veto_reason`）。雲端 SQL 已生效、HF 已部署 `b22457dd`；已封存 6 筆不符名單（剩餘 `qualified=2`：`士盟`、`衛利`）。
+2.  **統計檢定與 Non-Compensatory Rubric（`da945f6c` / `89581f0a` / `b22457dd`，已收斂至 `Phase_7.2` 第 8 節）**：實測 `PSI=0.6522`（`KS D=0.3461, p=0.00255`）與 `qualified` vs `telegram_skipped` `AUC=0.330`（`emp` / 公開薪資反向），對照台灣市場基準落地 Layer 1.5（`LEAD_MIN_EMPLOYEES=50`、`LEAD_MIN_MONTHLY_SALARY_CAP=80000`、`LEAD_MIN_OPEN_SALARY_FLOOR=60000`）與 `LeadRoleLevel` / `LeadTechDepth` `StrEnum` 非補償式 Veto（`job_board_service.py` 攔截 `effective_veto_reason`）。雲端 SQL 已生效、HF 已部署 `b22457dd`；已封存 6 筆不符名單（剩餘 `qualified=2`：`士盟`、`衛利`）。
 3.  **品質門禁實測**：`ruff`、`mypy`（316 檔 0 錯）、`phase_audit.py --offline`（Exit 0）、`test_decisions_api_fallback.py`（4 passed）、`test_phase_5_14/job_board/commercial/leads_ingest`（63 passed）。
 
 ### 2026-12-21：Phase 7.2 下游觸發、`502` 重試、`round-robin` 去重與防呆（`8d85c5df` + 本次提交）
