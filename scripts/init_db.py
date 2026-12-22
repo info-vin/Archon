@@ -252,85 +252,77 @@ def sync_auth_users(cursor: PGCursor) -> None:
     """)
     profiles = cursor.fetchall()
 
-    DEFAULT_PW = "qwer45tyuiop"
+    default_pw = os.getenv("TWIN_SCOUT_PASSWORD", "").strip()
+    if not default_pw:
+        raise RuntimeError("TWIN_SCOUT_PASSWORD must be set in environment for Auth sync (hardcoded passwords removed)")
+
+    failures: list[str] = []
     for p_id, email, name, role in profiles:
+        auth_uid: str | None = None
         try:
-            # Physical Parity: Try to create, if fails, we update.
             try:
-                auth_service.create_user_by_admin(email=email, password=DEFAULT_PW, name=name, role=role)
+                created = auth_service.create_user_by_admin(email=email, password=default_pw, name=name, role=role)
                 logger.info(f"✅ Created Auth User: {email}")
+                if isinstance(created, tuple) and len(created) == 2 and created[0]:
+                    dto = created[1]
+                    auth_uid = str(getattr(dto, "id", None) or (dto.get("id") if isinstance(dto, dict) else "") or "") or None
             except Exception as e:
                 if "already registered" in str(e).lower() or "already exists" in str(e).lower():
                     logger.info(f"🔄 User {email} already exists, syncing ID and password...")
                 else:
-                    raise e
-            
-            # Update password for existing users to match DX-001 requirement
-            auth_uid = _find_auth_id(supabase, email)
-            if auth_uid:
-                supabase.auth.admin.update_user_by_id(auth_uid, {"password": DEFAULT_PW})
-                logger.info(f"🔑 Reset password for existing user: {email}")
-            
+                    raise
+
+            if not auth_uid:
+                auth_uid = _find_auth_id(supabase, email)
+            if not auth_uid:
+                raise RuntimeError(f"Auth ID not found after sync for {email}")
+
+            supabase.auth.admin.update_user_by_id(auth_uid, {"password": default_pw})
+            logger.info(f"🔑 Synced password for user: {email}")
+
+            if str(p_id) != str(auth_uid):
+                logger.info(f"🛠 Fixing ID mismatch for {email} (DB: {p_id} -> Auth: {auth_uid})")
+                _fix_id_mismatch(cursor, str(p_id), str(auth_uid), email, name)
         except Exception as err:
-            logger.warning(f"⚠️ Could not sync auth for {email}: {err}")
-            continue
+            logger.error(f"❌ Failed to sync auth for {email}: {type(err).__name__}: {err}", exc_info=True)
+            failures.append(f"{email}: {type(err).__name__}")
 
-        auth_uid = _find_auth_id(supabase, email)
-        if not auth_uid:
-            logger.warning(f"⚠️ Auth ID not found for {email}, skipping fix.")
-            continue
-
-        if str(p_id) != str(auth_uid):
-            logger.info(f"🛠 Fixing ID mismatch for {email} (DB: {p_id} -> Auth: {auth_uid})")
-            _fix_id_mismatch(cursor, str(p_id), str(auth_uid), email, name)
-
+    if failures:
+        raise RuntimeError(f"Auth sync failed for {len(failures)} user(s): {', '.join(failures)}")
     logger.info("✅ Auth Sync Complete.")
 
 def _find_auth_id(supabase, email: str) -> str | None:
+    target = email.strip().casefold()
+    matches: list[str] = []
     page = 1
     while True:
-        try:
-            res = supabase.auth.admin.list_users(page=page, per_page=50)
-            users = res if isinstance(res, list) else getattr(res, 'users', [])
-            if not users:
-                break
-            for u in users:
-                if u.email == email:
-                    return str(u.id)
-            if len(users) < 50:
-                break
-            page += 1
-        except Exception:
-            return None
-    return None
+        res = supabase.auth.admin.list_users(page=page, per_page=50)
+        users = res if isinstance(res, list) else getattr(res, "users", None)
+        if users is None:
+            raise RuntimeError(f"Unexpected GoTrue list_users response type: {type(res).__name__}")
+        if not users:
+            break
+        for u in users:
+            u_email = str(getattr(u, "email", "") or "").strip().casefold()
+            if u_email == target:
+                matches.append(str(u.id))
+        if len(users) < 50:
+            break
+        page += 1
+    if len(matches) > 1:
+        raise RuntimeError(f"Duplicate Auth users found for {email}: count={len(matches)}")
+    return matches[0] if matches else None
 
 def _fix_id_mismatch(cursor: PGCursor, old_id: str, new_id: str, email: str, name: str) -> None:
     """Safely updates profile ID and re-links tasks without breaking FK constraints."""
-    try:
-        # Physical Alignment: Standardize ID across Auth and Profiles
-        # 1. Update the profile ID itself (the source of truth)
-        cursor.execute("UPDATE profiles SET id = %s WHERE email = %s", (new_id, email))
-        
-        # 2. Update any tasks that were assigned to the OLD (mismatched) ID
-        cursor.execute("UPDATE archon_tasks SET assignee_id = %s WHERE assignee_id = %s", (new_id, old_id))
-        
-        # 3. Fallback: Update by name for legacy task entries
-        cursor.execute("UPDATE archon_tasks SET assignee_id = %s WHERE assignee = %s", (new_id, name))
-        
-        logger.info(f"✅ Successfully aligned physical ID for {email}")
-    except Exception as e:
-        logger.error(f"❌ Failed to fix physical ID alignment for {email}: {e}")
-        # We don't raise here to allow other users to sync, but we log the failure
+    cursor.execute("UPDATE profiles SET id = %s WHERE email = %s", (new_id, email))
+    cursor.execute("UPDATE archon_tasks SET assignee_id = %s WHERE assignee_id = %s", (new_id, old_id))
+    cursor.execute("UPDATE archon_tasks SET assignee_id = %s WHERE assignee = %s AND assignee_id IS NULL", (new_id, name))
+    logger.info(f"✅ Successfully aligned physical ID for {email}")
 
 def print_dev_token() -> None:
-    if not HAS_SERVER_DEPS:
-        return
-    try:
-        res = get_supabase_client().auth.sign_in_with_password({"email": "admin@archon.com", "password": "qwer45tyuiop"})
-        if res.session:
-            print(f"\n🔑 Dev Auto-Login URL: http://localhost:3737/dev-token?token={res.session.access_token}")
-    except Exception:
-        pass
+    """Access token stdout output removed to avoid leaking secrets in logs."""
+    return
 
 def main():
     if "--clean" in sys.argv:
