@@ -91,7 +91,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 wf_path = Path(sys.argv[1])
-runner_marker = sys.argv[2]
+runner_marker = Path(sys.argv[2]).name
 if not wf_path.exists():
     print(f"[WARN] Missing workflow SSOT: {wf_path}; keeping existing crontab.")
     sys.exit(0)
