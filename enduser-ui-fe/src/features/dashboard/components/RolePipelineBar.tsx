@@ -99,7 +99,10 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
   useEffect(() => {
     let active = true;
     const isActive = () => active;
-    void Promise.allSettled([loadLeads(isActive), loadVisitLogs(isActive), loadBlogs(isActive)]);
+    void loadLeads(isActive).finally(() => {
+      if (isActive()) void loadVisitLogs(isActive);
+    });
+    void loadBlogs(isActive);
     return () => {
       active = false;
     };
