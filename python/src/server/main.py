@@ -142,21 +142,36 @@ app.include_router(test_api_router)  # NEW ROUTER
 app.include_router(internal_llm_router)
 
 
-# Add middleware to skip logging for health checks
+# Add middleware to propagate x-request-id, log slow/error requests, and skip noisy health check access logs
 @app.middleware("http")
 async def skip_health_check_logs(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-    # Skip logging for health check endpoints
-    if request.url.path in ["/health", "/api/health"]:
-        # Temporarily suppress the log
-        import logging
+    import time
+    import uuid
 
-        logger = logging.getLogger("uvicorn.access")
-        old_level = logger.level
-        logger.setLevel(logging.ERROR)
+    req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:8]
+    t0 = time.perf_counter()
+    if request.url.path in ["/health", "/api/health"]:
+        access_logger = logging.getLogger("uvicorn.access")
+        old_level = access_logger.level
+        access_logger.setLevel(logging.ERROR)
+        try:
+            response = await call_next(request)
+        finally:
+            access_logger.setLevel(old_level)
+    else:
         response = await call_next(request)
-        logger.setLevel(old_level)
-        return response
-    return await call_next(request)
+    duration_ms = (time.perf_counter() - t0) * 1000
+    response.headers.setdefault("x-request-id", req_id)
+    if duration_ms >= 500 or response.status_code >= 400:
+        logging.getLogger("api").info(
+            "req_timing method=%s path=%s status=%d duration_ms=%.1f x_request_id=%s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration_ms,
+            req_id,
+        )
+    return response
 
 
 # --- API Routing Standardized (Phase 4.6.34) ---

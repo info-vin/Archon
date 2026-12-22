@@ -2,6 +2,7 @@
 Shared DRY & SSOT utilities for Scheduler Jobs and Agent Task Routing.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -164,7 +165,7 @@ async def get_last_run_flow(last_run_key: str, supabase: Any = None) -> datetime
     try:
         from src.server.services.settings_service import SettingsService
 
-        val = SettingsService(supabase).get_setting(last_run_key)
+        val = await asyncio.to_thread(SettingsService(supabase).get_setting, last_run_key)
         if val:
             return datetime.fromisoformat(val.replace("Z", "+00:00"))
     except Exception:

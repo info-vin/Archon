@@ -109,23 +109,45 @@ class StatsService(BaseRepository):
             # PERFORMANCE: Extract string conversion outside loop and unroll nested generator
             active_sources_lower = [s.lower() for s in active_sources]
 
-            from ..agent_registry import FALLBACK_AGENT_CONFIG, get_agent_config
+            from ..agent_registry import FALLBACK_AGENT_CONFIG
 
-            agents_manifest: list[dict[str, Any]] = []
-            for key, fallback_cfg in FALLBACK_AGENT_CONFIG.items():
-                cfg = get_agent_config(key) or fallback_cfg
-                agents_manifest.append(
-                    {
-                        "id": key,
-                        "name": str(cfg.get("name", fallback_cfg["name"])).split(" (")[0],
-                        "role": str(cfg.get("model_tier", fallback_cfg.get("model_tier", "agent"))),
-                    }
-                )
+            agents_ok, agents_res = await self.execute_query_async(
+                self.supabase.table("archon_agents").select("agent_key, name, model_tier"),  # 合法
+                "Fetch agents manifest",
+                require_data=False,
+            )
+            db_agents = {
+                str(row["agent_key"]): row
+                for row in (agents_res.get("data") or [] if agents_ok and isinstance(agents_res, dict) else [])
+                if isinstance(row, dict) and row.get("agent_key")
+            }
+            agents_manifest: list[dict[str, Any]] = [
+                {
+                    "id": key,
+                    "name": str(db_agents.get(key, {}).get("name") or fallback_cfg["name"]).split(" (")[0],
+                    "role": str(db_agents.get(key, {}).get("model_tier") or fallback_cfg.get("model_tier", "agent")),
+                }
+                for key, fallback_cfg in FALLBACK_AGENT_CONFIG.items()
+            ]
 
-            # 4. Phase 5.1.15: Clockwork Jobs Snapshot
+            # 4. Phase 5.1.15: Clockwork Jobs Snapshot (single batched query, zero N+1)
             clockwork_jobs: list[dict[str, Any]] = []
             try:
                 from ..scheduler_service import scheduler_service
+
+                last_run_prefix = scheduler_service.last_run_prefix()
+                success_db, db_keys_res = await self.execute_query_async(
+                    self.supabase.table("archon_settings").select("key, value").like("key", f"{last_run_prefix}%"),  # 合法
+                    "Get db keys",
+                )
+                last_run_rows = db_keys_res.get("data", []) if success_db and isinstance(db_keys_res, dict) else []
+                last_run_map: dict[str, str | None] = {
+                    str(row["key"]).replace(last_run_prefix, "").lower(): (
+                        str(row["value"]) if row.get("value") is not None else None
+                    )
+                    for row in last_run_rows
+                    if isinstance(row, dict) and row.get("key")
+                }
 
                 # Get memory state of scheduler jobs
                 active_job_ids = set()
@@ -155,32 +177,23 @@ class StatsService(BaseRepository):
                             existing_job["status"] = "scheduled"
                             continue
 
-                        # Fetch Last Run from DB
-                        last_run_db = await scheduler_service._get_last_run(display_id)
-                        last_run_iso = last_run_db.isoformat() if last_run_db else None
-
                         clockwork_jobs.append({
                             "id": display_id,
                             "name": display_id.replace("_", " ").title(),
                             "type": job_type,
-                            "last_run": last_run_iso,
+                            "last_run": last_run_map.get(display_id.lower()),
                             "next_run": next_run,
                             "status": "scheduled" if next_run else "idle"
                         })
 
                 # Find DB-only jobs that might have completed and been removed from scheduler
-                last_run_prefix = scheduler_service.last_run_prefix()
-
-                success_db, db_keys_res = await self.execute_query_async(self.supabase.table("archon_settings").select("key, value").like("key", f"{last_run_prefix}%"), "Get db keys") # 合法
-                for row in (db_keys_res.get("data", []) if success_db else []):
-                    job_id = row["key"].replace(last_run_prefix, "").lower()
+                for job_id, last_run_val in last_run_map.items():
                     if not any(j["id"] == job_id for j in clockwork_jobs):
-                        # Job is not in memory (likely completed for the day)
                         clockwork_jobs.append({
                             "id": job_id,
                             "name": job_id.replace("_", " ").title(),
                             "type": "stateful_daily",
-                            "last_run": row["value"],
+                            "last_run": last_run_val,
                             "next_run": None,
                             "status": "completed"
                         })
