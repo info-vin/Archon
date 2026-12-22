@@ -232,8 +232,7 @@ def seed_data(cursor: PGCursor) -> None:
 
 def sync_auth_users(cursor: PGCursor) -> None:
     if not HAS_SERVER_DEPS:
-        logger.warning("⚠️ Skipping Auth Sync (Server dependencies missing)")
-        return
+        raise RuntimeError("Server dependencies missing for Auth sync")
 
     logger.info("🔄 Starting Robust Auth Sync...")
     supabase = get_supabase_client()
@@ -260,19 +259,23 @@ def sync_auth_users(cursor: PGCursor) -> None:
     for p_id, email, name, role in profiles:
         auth_uid: str | None = None
         try:
+            created_new = False
             try:
                 created = auth_service.create_user_by_admin(email=email, password=default_pw, name=name, role=role)
+                created_new = True
                 logger.info(f"✅ Created Auth User: {email}")
-                if isinstance(created, tuple) and len(created) == 2 and created[0]:
-                    dto = created[1]
-                    auth_uid = str(getattr(dto, "id", None) or (dto.get("id") if isinstance(dto, dict) else "") or "") or None
+                if not isinstance(created, dict) or not str(created.get("id") or "").strip():
+                    raise RuntimeError(f"create_user_by_admin returned invalid profile dict for {email}")
+                auth_uid = str(created["id"]).strip()
             except Exception as e:
+                if created_new:
+                    raise
                 if "already registered" in str(e).lower() or "already exists" in str(e).lower():
                     logger.info(f"🔄 User {email} already exists, syncing ID and password...")
                 else:
                     raise
 
-            if not auth_uid:
+            if not created_new:
                 auth_uid = _find_auth_id(supabase, email)
             if not auth_uid:
                 raise RuntimeError(f"Auth ID not found after sync for {email}")
