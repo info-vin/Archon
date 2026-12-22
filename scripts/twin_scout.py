@@ -118,8 +118,10 @@ def aggregate(required, results):
     return Verdict(complete and all(r.passed for r in results.values()), detail)
 
 
-def verify_agent_account_non_interactive(email: str, *, db=None) -> Verdict:
-    """Verify an AI agent profile exists, stays excluded from Supabase Auth, and has valid tasks."""
+def verify_agent_account_non_interactive(
+    email: str, *, db=None, expected_role: str = "system_admin"
+) -> Verdict:
+    """Verify an AI agent profile exists with expected role, stays excluded from Auth, and has valid tasks."""
     client = db if db is not None else get_supabase_client()
     try:
         rows = client.table("profiles").select("id, role").eq("email", email).execute().data or []
@@ -130,6 +132,12 @@ def verify_agent_account_non_interactive(email: str, *, db=None) -> Verdict:
     profile_id = rows[0].get("id")
     if not profile_id:
         return Verdict(False, "role=AGENT stage=profile_lookup error=missing_profile_id")
+    actual_role = str(rows[0].get("role") or "").strip().lower()
+    if actual_role != expected_role.strip().lower():
+        return Verdict(
+            False,
+            f"role=AGENT stage=role_check expected={expected_role} observed={actual_role or 'missing'}",
+        )
 
     try:
         auth_res = client.auth.admin.get_user_by_id(profile_id)
@@ -160,7 +168,61 @@ def verify_agent_account_non_interactive(email: str, *, db=None) -> Verdict:
         return Verdict(False, f"role=AGENT stage=tasks_reconcile error={type(exc).__name__}: {_sanitize_error_text(str(exc), 120)}")
     if type(count) is not int or count < 0:
         return Verdict(False, f"role=AGENT stage=tasks_reconcile error=invalid_count observed={count}")
-    return Verdict(True, f"role=AGENT profile_exists=True auth_excluded=True tasks={count}")
+    return Verdict(True, f"role=AGENT profile_exists=True profile_role={actual_role} auth_excluded=True tasks={count}")
+
+
+_OVERVIEW_REQUIRED_FIELDS = ("status", "rag", "errors_24h", "active_agents", "cost_24h", "timestamp")
+
+
+def reconcile_system_overview_response(
+    status_code: int,
+    payload: object,
+    *,
+    expected_agent_ids: set[str],
+    dom_registered_text: str,
+) -> Verdict:
+    """Reconcile browser /api/stats/system-overview response against Agent Registry SSOT and DOM."""
+    import re
+
+    if status_code != 200:
+        return Verdict(False, f"stage=overview_http http_{status_code} expected=200")
+    if not isinstance(payload, dict):
+        return Verdict(False, "stage=overview_schema error=non_dict_payload")
+    missing = [k for k in _OVERVIEW_REQUIRED_FIELDS if k not in payload]
+    if missing:
+        return Verdict(False, f"stage=overview_schema missing_fields={missing}")
+    biz_status = str(payload.get("status") or "").strip().lower()
+    if biz_status not in ("healthy", "degraded") or payload.get("error"):
+        return Verdict(
+            False,
+            f"stage=overview_status invalid_status={biz_status or 'empty'} error={payload.get('error')}",
+        )
+    agents = payload.get("active_agents")
+    if not isinstance(agents, list) or not all(
+        isinstance(a, dict) and isinstance(a.get("id"), str) and a["id"].strip() and isinstance(a.get("status"), str)
+        for a in agents
+    ):
+        return Verdict(False, "stage=overview_schema error=invalid_active_agents")
+    actual_ids = {str(a["id"]).strip() for a in agents}
+    if actual_ids != set(expected_agent_ids):
+        return Verdict(
+            False,
+            f"stage=overview_ids agent_id_mismatch expected={sorted(expected_agent_ids)} actual={sorted(actual_ids)}",
+        )
+    match = re.search(r"\b(\d+)\s+registered system entities\b", dom_registered_text.strip())
+    if not match:
+        return Verdict(False, f"stage=overview_dom error=unparsed_dom_text observed={dom_registered_text!r}")
+    dom_count = int(match.group(1))
+    if dom_count != len(actual_ids):
+        return Verdict(
+            False,
+            f"stage=overview_dom dom_count_mismatch expected={len(actual_ids)} observed={dom_count}",
+        )
+    active_count = sum(1 for a in agents if str(a.get("status")).strip().lower() == "active")
+    return Verdict(
+        True,
+        f"status={biz_status} registered={len(actual_ids)} active={active_count} ids_match=True",
+    )
 
 
 async def finish(result, filename, *, local_report=False):
@@ -858,13 +920,48 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
             from src.server.services.agent_registry import FALLBACK_AGENT_CONFIG
 
             stage = "health_tab"
+            overview_responses: list[tuple[int, object]] = []
+
+            async def _capture_overview(resp) -> None:
+                if "/api/stats/system-overview" in resp.url and resp.request.method == "GET":
+                    try:
+                        body = await resp.json()
+                    except Exception:
+                        body = None
+                    overview_responses.append((int(resp.status), body))
+
+            pg.on("response", lambda r: asyncio.create_task(_capture_overview(r)))
             await pg.get_by_role("button", name="System Health", exact=True).click()
-            expected = len(FALLBACK_AGENT_CONFIG)
+            expected_ids = set(FALLBACK_AGENT_CONFIG.keys())
+            expected = len(expected_ids)
             stage = "metric_check"
             from playwright.async_api import expect
             label = pg.get_by_text(f"{expected} registered system entities", exact=True)
             await expect(label).to_be_visible()
-            observed = f"{expected} registered system entities"
+            for _ in range(20):
+                if overview_responses:
+                    break
+                await asyncio.sleep(0.05)
+            dom_text = (await label.inner_text()).strip()
+            observed = dom_text
+            if not overview_responses:
+                return Verdict(
+                    False,
+                    f"role={role} stage=overview_capture route={_safe_route(pg.url)} "
+                    f"expected={expected} observed={observed} error=missing_overview_response | "
+                    f"{observer.summary(primary_path=primary_path, dom_rendered=False)}",
+                )
+            ov_status, ov_payload = overview_responses[-1]
+            reconcile = reconcile_system_overview_response(
+                ov_status, ov_payload, expected_agent_ids=expected_ids, dom_registered_text=dom_text
+            )
+            if not reconcile.passed:
+                return Verdict(
+                    False,
+                    f"role={role} stage=overview_reconcile route={_safe_route(pg.url)} "
+                    f"{reconcile.detail} | {observer.summary(primary_path=primary_path, dom_rendered=True)}",
+                )
+            observed = f"{dom_text} ({reconcile.detail})"
             dom_rendered = True
         else:
             db = get_supabase_client()

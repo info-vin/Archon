@@ -477,3 +477,154 @@ def test_release_number_is_not_a_build_sha():
     )
     assert not versions["version_ok"]
     assert "api_sha_unknown" in versions["version_issues"]
+
+
+def test_verify_agent_account_rejects_wrong_profile_role():
+    class _Res:
+        def __init__(self, data=None, count=None, user=None):
+            self.data = data
+            self.count = count
+            self.user = user
+
+    class _Query:
+        def __init__(self, table):
+            self.table = table
+
+        def select(self, *_a, **_kw):
+            return self
+
+        def eq(self, *_a, **_kw):
+            return self
+
+        def limit(self, *_a, **_kw):
+            return self
+
+        def execute(self):
+            if self.table == "profiles":
+                return _Res(data=[{"id": "agent-1", "role": "sales"}])
+            return _Res(data=[], count=10)
+
+    class _AuthAdmin:
+        def get_user_by_id(self, _uid):
+            raise RuntimeError("User not found")
+
+    class _Auth:
+        admin = _AuthAdmin()
+
+    class _DB:
+        auth = _Auth()
+
+        def table(self, name):
+            return _Query(name)
+
+    verdict = scout.verify_agent_account_non_interactive("archondevbot@archon.ai", db=_DB())
+    assert verdict.passed is False
+    assert "role_check" in verdict.detail
+
+
+@pytest.mark.parametrize(
+    "case,status_code,payload,expected_ids,dom_text,expect_pass,snippet",
+    [
+        (
+            "same_count_diff_ids",
+            200,
+            {
+                "status": "healthy",
+                "rag": {"status": "healthy"},
+                "errors_24h": 0,
+                "cost_24h": 0.0,
+                "timestamp": "2026-12-22T00:00:00Z",
+                "active_agents": [
+                    {"id": "a", "name": "A", "status": "active"},
+                    {"id": "b", "name": "B", "status": "standby"},
+                ],
+            },
+            {"a", "c"},
+            "2 registered system entities",
+            False,
+            "agent_id_mismatch",
+        ),
+        (
+            "http_200_unknown_status",
+            200,
+            {
+                "status": "unknown",
+                "rag": {},
+                "errors_24h": 0,
+                "cost_24h": 0.0,
+                "timestamp": "2026-12-22T00:00:00Z",
+                "active_agents": [{"id": "a", "name": "A", "status": "standby"}],
+            },
+            {"a"},
+            "1 registered system entities",
+            False,
+            "invalid_status",
+        ),
+        (
+            "http_503",
+            503,
+            {"detail": "Service unavailable"},
+            {"a"},
+            "1 registered system entities",
+            False,
+            "http_503",
+        ),
+        (
+            "missing_required_fields",
+            200,
+            {"status": "healthy", "active_agents": [{"id": "a", "name": "A", "status": "active"}]},
+            {"a"},
+            "1 registered system entities",
+            False,
+            "missing_fields",
+        ),
+        (
+            "expected_3_dom_13",
+            200,
+            {
+                "status": "healthy",
+                "rag": {"status": "healthy"},
+                "errors_24h": 0,
+                "cost_24h": 0.0,
+                "timestamp": "2026-12-22T00:00:00Z",
+                "active_agents": [
+                    {"id": "a", "name": "A", "status": "active"},
+                    {"id": "b", "name": "B", "status": "standby"},
+                    {"id": "c", "name": "C", "status": "standby"},
+                ],
+            },
+            {"a", "b", "c"},
+            "13 registered system entities",
+            False,
+            "dom_count_mismatch",
+        ),
+        (
+            "legitimate_zero_active",
+            200,
+            {
+                "status": "healthy",
+                "rag": {"status": "healthy"},
+                "errors_24h": 0,
+                "cost_24h": 0.0,
+                "timestamp": "2026-12-22T00:00:00Z",
+                "active_agents": [
+                    {"id": "a", "name": "A", "status": "standby"},
+                    {"id": "b", "name": "B", "status": "standby"},
+                ],
+            },
+            {"a", "b"},
+            "2 registered system entities",
+            True,
+            "active=0",
+        ),
+    ],
+)
+def test_reconcile_system_overview_parity_contract(case, status_code, payload, expected_ids, dom_text, expect_pass, snippet):
+    verdict = scout.reconcile_system_overview_response(
+        status_code,
+        payload,
+        expected_agent_ids=expected_ids,
+        dom_registered_text=dom_text,
+    )
+    assert verdict.passed is expect_pass, f"{case}: {verdict.detail}"
+    assert snippet in verdict.detail
