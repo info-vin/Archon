@@ -223,7 +223,12 @@ def reconcile_system_overview_response(
             f"stage=overview_dom dom_count_mismatch expected={len(actual_ids)} observed={dom_count}",
         )
     active_count = sum(1 for a in agents if str(a.get("status")).strip().lower() == "active")
-    if dom_active_count is not None and dom_active_count != active_count:
+    if dom_active_count is None or isinstance(dom_active_count, bool) or not isinstance(dom_active_count, int) or dom_active_count < 0:
+        return Verdict(
+            False,
+            f"stage=overview_dom missing_dom_active_count expected={active_count} observed={dom_active_count}",
+        )
+    if dom_active_count != active_count:
         return Verdict(
             False,
             f"stage=overview_dom dom_active_mismatch expected={active_count} observed={dom_active_count}",
@@ -957,6 +962,19 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
         await pg.click('button[type="submit"]')
         await pg.wait_for_function('window.location.hash !== "#/auth"')
         stage = "navigate_route"
+        pipeline_responses: list[tuple[int, object, str]] = []
+        if primary_path in ("/api/marketing/leads", "/api/blogs"):
+            async def _capture_pipeline(resp) -> None:
+                if primary_path and primary_path in resp.url and resp.request.method == "GET":
+                    raw_headers = getattr(resp, "headers", None) or {}
+                    req_id = str(raw_headers.get("x-request-id") or "UNKNOWN")
+                    try:
+                        body = await resp.json()
+                    except Exception:
+                        body = None
+                    pipeline_responses.append((int(resp.status), body, req_id))
+
+            pg.on("response", lambda r: asyncio.create_task(_capture_pipeline(r)))
         await pg.goto(f"{url}/#{route}", wait_until="domcontentloaded")
         if metric == "agents":
             from src.server.services.agent_registry import FALLBACK_AGENT_CONFIG
@@ -980,20 +998,15 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
             from playwright.async_api import expect
             label = pg.get_by_text(f"{expected} registered system entities", exact=True)
             await expect(label).to_be_visible()
+            active_el = pg.get_by_test_id("scout-active-agents")
+            await expect(active_el).to_be_visible()
+            active_raw = (await active_el.inner_text()).strip()
+            dom_active_count: int | None = int(active_raw) if active_raw.isdigit() else None
             for _ in range(20):
                 if overview_responses:
                     break
                 await asyncio.sleep(0.05)
             dom_text = (await label.inner_text()).strip()
-            dom_active_count: int | None = None
-            try:
-                card_text = await label.locator("xpath=ancestor::div[2]").inner_text()
-                import re as _re
-                active_m = _re.search(r"Active Agents\s+(\d+)", card_text)
-                if active_m:
-                    dom_active_count = int(active_m.group(1))
-            except Exception:
-                dom_active_count = None
             observed = dom_text
             if not overview_responses:
                 return Verdict(
@@ -1020,17 +1033,80 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
             dom_rendered = True
         else:
             db = get_supabase_client()
+            scoped_ids: set[str] | None = None
             if metric == "tasks":
                 profile = db.table("profiles").select("id").eq("email", email).single().execute()
                 query = db.table("archon_tasks").select("id", count="exact").eq("assignee_id", profile.data["id"])
+                expected = query.limit(1).execute().count
             else:
                 table, status = metric
-                query = db.table(table).select("id", count="exact").eq("status", status)
                 metric_name = status
-            expected = query.limit(1).execute().count
+                if table == "leads" and role.upper() == "SALES":
+                    profile = db.table("profiles").select("id").eq("email", email).single().execute()
+                    sales_uid = profile.data["id"]
+                    scoped_rows = (
+                        db.table("leads")
+                        .select("id, status")
+                        .or_(f"assigned_sales_id.eq.{sales_uid},assigned_sales_id.is.null")
+                        .execute()
+                        .data
+                        or []
+                    )
+                    scoped_ids = {str(r["id"]) for r in scoped_rows if isinstance(r, dict) and r.get("id")}
+                    expected = sum(1 for r in scoped_rows if str(r.get("status") or "").strip().lower() == status.lower())
+                else:
+                    scoped_rows = db.table(table).select("id, status").execute().data or []
+                    scoped_ids = {str(r["id"]) for r in scoped_rows if isinstance(r, dict) and r.get("id")}
+                    expected = sum(1 for r in scoped_rows if str(r.get("status") or "").strip().lower() == status.lower())
             stage = "metric_check"
-            await verify_metric(pg.get_by_test_id(f"scout-{metric_name}"), expected)
-            observed = str(expected)
+            metric_el = pg.get_by_test_id(f"scout-{metric_name}")
+            await verify_metric(metric_el, expected)
+            dom_raw = (await metric_el.inner_text()).strip()
+            dom_count = int(dom_raw) if dom_raw.isdigit() else -1
+            if primary_path in ("/api/marketing/leads", "/api/blogs"):
+                for _ in range(20):
+                    if pipeline_responses:
+                        break
+                    await asyncio.sleep(0.05)
+                if not pipeline_responses:
+                    return Verdict(
+                        False,
+                        f"role={role} stage=pipeline_capture route={_safe_route(pg.url)} "
+                        f"expected={expected} observed={dom_raw} error=missing_pipeline_response | "
+                        f"{observer.summary(primary_path=primary_path, dom_rendered=True)}",
+                    )
+                pl_status, pl_payload, pl_req_id = pipeline_responses[-1]
+                role_scope_ok = False
+                if isinstance(pl_payload, list) and scoped_ids is not None:
+                    api_ids = {str(r["id"]) for r in pl_payload if isinstance(r, dict) and r.get("id")}
+                    role_scope_ok = api_ids.issubset(scoped_ids)
+                pl_verdict = reconcile_pipeline_response(
+                    pl_status,
+                    pl_payload,
+                    status_filter=metric_name,
+                    db_expected_count=expected,
+                    dom_count=dom_count,
+                    role_scope_ok=role_scope_ok,
+                )
+                api_count = (
+                    sum(1 for r in pl_payload if isinstance(r, dict) and str(r.get("status") or "").strip().lower() == metric_name.lower())
+                    if isinstance(pl_payload, list)
+                    else "invalid"
+                )
+                if not pl_verdict.passed:
+                    return Verdict(
+                        False,
+                        f"role={role} stage=pipeline_reconcile route={_safe_route(pg.url)} "
+                        f"api_count={api_count} db_count={expected} dom_count={dom_count} "
+                        f"scope_check={role_scope_ok} x_request_id={pl_req_id} {pl_verdict.detail} | "
+                        f"{observer.summary(primary_path=primary_path, dom_rendered=True)}",
+                    )
+                observed = (
+                    f"{dom_count} (api_count={api_count} db_count={expected} dom_count={dom_count} "
+                    f"scope_check={role_scope_ok} x_request_id={pl_req_id})"
+                )
+            else:
+                observed = str(expected)
             dom_rendered = True
         stage = "complete"
     except Exception as exc:

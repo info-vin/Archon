@@ -268,21 +268,32 @@ async def test_inspect_accepts_legitimate_zero_when_dom_matches(monkeypatch):
     monkeypatch.setenv("TWIN_SCOUT_PASSWORD", "super-secret-value")
 
     class _ZeroCountQuery:
+        def __init__(self, table):
+            self._table = table
+
         def select(self, *args, **kwargs):
             return self
 
         def eq(self, *args, **kwargs):
             return self
 
+        def or_(self, *args, **kwargs):
+            return self
+
+        def single(self):
+            return self
+
         def limit(self, *args, **kwargs):
             return self
 
         def execute(self):
-            return type("Res", (), {"count": 0})()
+            if self._table == "profiles":
+                return type("Res", (), {"data": {"id": "sales-1"}, "count": 1})()
+            return type("Res", (), {"data": [], "count": 0})()
 
     class _ZeroDB:
         def table(self, name):
-            return _ZeroCountQuery()
+            return _ZeroCountQuery(name)
 
     class _PassExpect:
         async def to_be_visible(self):
@@ -295,6 +306,28 @@ async def test_inspect_accepts_legitimate_zero_when_dom_matches(monkeypatch):
     monkeypatch.setattr("playwright.async_api.expect", lambda _locator: _PassExpect())
 
     page = _FakePage(scenario="leads_200")
+    orig_get_by_test_id = getattr(page, "get_by_test_id", None)
+    class _ZeroEl:
+        async def wait_for(self, **_kw):
+            return None
+        async def inner_text(self):
+            return "0"
+    page.get_by_test_id = lambda _tid: _ZeroEl()
+    orig_on = page.on
+    def _wrap_on(event, handler):
+        if event == "response":
+            def _h(resp):
+                if not hasattr(resp, "headers"):
+                    resp.headers = {"x-request-id": "req-zero"}
+                if not hasattr(resp, "json"):
+                    async def _j():
+                        return []
+                    resp.json = _j
+                return handler(resp)
+            return orig_on(event, _h)
+        return orig_on(event, handler)
+    page.on = _wrap_on
+    _ = orig_get_by_test_id
 
     verdict = await scout.inspect_and_analyze(
         page,
@@ -625,9 +658,116 @@ def test_reconcile_system_overview_parity_contract(case, status_code, payload, e
         payload,
         expected_agent_ids=expected_ids,
         dom_registered_text=dom_text,
+        dom_active_count=0,
     )
     assert verdict.passed is expect_pass, f"{case}: {verdict.detail}"
     assert snippet in verdict.detail
+
+
+def test_reconcile_system_overview_rejects_missing_dom_active_count():
+    payload = {
+        "status": "healthy",
+        "rag": {"status": "healthy"},
+        "errors_24h": 0,
+        "cost_24h": 0.0,
+        "timestamp": "2026-12-22T00:00:00Z",
+        "active_agents": [{"id": "a", "name": "A", "status": "active"}],
+    }
+    verdict = scout.reconcile_system_overview_response(
+        200, payload, expected_agent_ids={"a"}, dom_registered_text="1 registered system entities", dom_active_count=None
+    )
+    assert verdict.passed is False
+    assert "missing_dom_active_count" in verdict.detail
+
+
+@pytest.mark.asyncio
+async def test_inspect_and_analyze_fails_when_leads_api_500_even_if_dom_matches(monkeypatch):
+    monkeypatch.setenv("ENDUSER_UI_URL", "https://fe.example")
+    monkeypatch.setenv("TWIN_SCOUT_PASSWORD", "pw")
+
+    class _FakeResp:
+        url = "https://api.example/api/marketing/leads?pipeline=true"
+        status = 500
+        headers = {"x-request-id": "req-500"}
+        request = type("Req", (), {"method": "GET"})()
+
+        async def json(self):
+            return {"error": "boom"}
+
+    class _FakeEl:
+        async def wait_for(self, **_kw):
+            return None
+
+        async def inner_text(self):
+            return "2"
+
+    class _FakePage:
+        url = "https://fe.example/#/dashboard"
+
+        def __init__(self):
+            self._handlers = {}
+
+        def on(self, event, handler):
+            self._handlers.setdefault(event, []).append(handler)
+
+        async def goto(self, target, **_kw):
+            if "/dashboard" in target:
+                for h in self._handlers.get("response", []):
+                    h(_FakeResp())
+
+        async def fill(self, *_a, **_kw):
+            return None
+
+        async def click(self, *_a, **_kw):
+            return None
+
+        async def wait_for_function(self, *_a, **_kw):
+            return None
+
+        def get_by_test_id(self, _tid):
+            return _FakeEl()
+
+    class _FakeQuery:
+        def __init__(self, table):
+            self.table = table
+
+        def select(self, *_a, **_kw):
+            return self
+
+        def eq(self, *_a, **_kw):
+            return self
+
+        def or_(self, *_a, **_kw):
+            return self
+
+        def single(self):
+            return self
+
+        def execute(self):
+            if self.table == "profiles":
+                return type("R", (), {"data": {"id": "sales-1"}})()
+            return type(
+                "R",
+                (),
+                {"data": [{"id": "l1", "status": "qualified"}, {"id": "l2", "status": "qualified"}]},
+            )()
+
+    class _FakeDB:
+        def table(self, name):
+            return _FakeQuery(name)
+
+    monkeypatch.setattr(scout, "get_supabase_client", lambda: _FakeDB())
+    monkeypatch.setattr(scout, "verify_metric", AsyncMock(return_value=None))
+
+    verdict = await scout.inspect_and_analyze(
+        _FakePage(),
+        ("sales@example.com", "/dashboard", ("leads", "qualified")),
+        role_label="SALES",
+    )
+    assert verdict.passed is False
+    assert "stage=pipeline_reconcile" in verdict.detail
+    assert "http_500" in verdict.detail
+    assert "req-500" in verdict.detail
 
 
 def test_probe_versions_require_expected_shas():
@@ -690,7 +830,7 @@ def test_reconcile_system_overview_duplicate_ids_and_active_dom():
         ],
     }
     dup_verdict = scout.reconcile_system_overview_response(
-        200, dup_payload, expected_agent_ids={"a"}, dom_registered_text="1 registered system entities"
+        200, dup_payload, expected_agent_ids={"a"}, dom_registered_text="1 registered system entities", dom_active_count=1
     )
     assert dup_verdict.passed is False
     assert "duplicate_agent_ids" in dup_verdict.detail
@@ -774,6 +914,17 @@ def test_init_db_isolation_guard():
     assert any("SUPABASE_URL" in i for i in issues)
     assert any("ENDUSER_UI_URL" in i for i in issues)
     assert any("ARCHON_API_URL" in i for i in issues)
+
+    unknown_host_env = {
+        "SUPABASE_DB_SESSION_URL": "postgresql://u:p@127.0.0.1:54322/postgres",
+        "SUPABASE_DB_URL": "postgresql://u:p@127.0.0.1:54323/postgres",
+        "SUPABASE_URL": "https://staging.example.com",
+        "ENDUSER_UI_URL": "http://127.0.0.1:5173",
+        "ARCHON_API_URL": "http://127.0.0.1:8181",
+    }
+    unknown_issues = init_db.check_isolation_targets(unknown_host_env)
+    assert "db_target_mismatch" in unknown_issues
+    assert any("SUPABASE_URL" in i for i in unknown_issues)
 
     local_env = {
         "SUPABASE_DB_SESSION_URL": "postgresql://postgres:postgres@127.0.0.1:54322/postgres",

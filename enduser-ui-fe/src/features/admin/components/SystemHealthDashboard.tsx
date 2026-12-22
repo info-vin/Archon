@@ -183,6 +183,7 @@ export const SystemHealthDashboard: React.FC = () => {
                     status="neutral"
                     value={(overview?.active_agents || []).filter((a: any) => a.status === 'active').length.toString()}
                     subtext={`${(overview?.active_agents || []).length} registered system entities`}
+                    valueTestId="scout-active-agents"
                 />
                 <StatusCard
                     title="Token Cost (24h)"

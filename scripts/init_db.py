@@ -14,30 +14,48 @@ logger = logging.getLogger("init_db")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("src.server.services.auth_service").setLevel(logging.ERROR)
 
-_REQUIRED_ISOLATION_VARS = (
-    "SUPABASE_DB_SESSION_URL",
-    "SUPABASE_DB_URL",
-    "SUPABASE_URL",
-    "ENDUSER_UI_URL",
-    "ARCHON_API_URL",
-)
-_PROD_HOST_MARKERS = ("supabase.co", "hf.space", "vercel.app")
+_REQUIRED_DB_VARS = ("SUPABASE_DB_SESSION_URL", "SUPABASE_DB_URL")
+_REQUIRED_HTTP_VARS = ("SUPABASE_URL", "ENDUSER_UI_URL", "ARCHON_API_URL")
+_ALLOWED_ISOLATED_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def check_isolation_targets(env: dict[str, str] | None = None) -> list[str]:
-    """Validate all target URLs point to isolated non-production environments."""
+    """Allowlist check proving all DB, Auth, API, and Frontend targets are strictly local/isolated."""
+    from urllib.parse import urlsplit
+
     src = env if env is not None else dict(os.environ)
     issues: list[str] = []
     if str(src.get("FORCE_PROD_INIT") or "").strip().lower() == "true":
         issues.append("force_prod_init_forbidden")
-    for key in _REQUIRED_ISOLATION_VARS:
+
+    db_targets: dict[str, tuple[str | None, int | None]] = {}
+    for key in _REQUIRED_DB_VARS:
         val = str(src.get(key) or "").strip()
         if not val:
             issues.append(f"missing_target:{key}")
             continue
-        low = val.lower()
-        if any(marker in low for marker in _PROD_HOST_MARKERS):
-            issues.append(f"production_target_forbidden:{key}")
+        parsed = urlsplit(val)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("postgres", "postgresql"):
+            issues.append(f"invalid_scheme:{key}")
+        elif host not in _ALLOWED_ISOLATED_HOSTS:
+            issues.append(f"non_isolated_host:{key}")
+        else:
+            db_targets[key] = (host, parsed.port)
+    if len(db_targets) == 2 and db_targets["SUPABASE_DB_SESSION_URL"] != db_targets["SUPABASE_DB_URL"]:
+        issues.append("db_target_mismatch")
+
+    for key in _REQUIRED_HTTP_VARS:
+        val = str(src.get(key) or "").strip()
+        if not val:
+            issues.append(f"missing_target:{key}")
+            continue
+        parsed = urlsplit(val)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("http", "https"):
+            issues.append(f"invalid_scheme:{key}")
+        elif host not in _ALLOWED_ISOLATED_HOSTS:
+            issues.append(f"non_isolated_host:{key}")
     return issues
 
 
