@@ -244,3 +244,24 @@ async def test_format_projects_with_sources_uses_async_query() -> None:
     assert out[0]["technical_sources"] == []
     assert out[0]["business_sources"] == []
     svc.execute_query_async.assert_awaited_once()
+
+
+def test_get_supabase_client_reuses_thread_local_instance() -> None:
+    """get_supabase_client must reuse a client per (url, key) on the same thread."""
+    from src.server.services import client_manager
+
+    client_manager._THREAD_LOCAL_CLIENTS.clients = {}
+    fake_cfg = SimpleNamespace(supabase_url="https://example.supabase.co", supabase_service_key="k1")
+    with (
+        patch("src.server.config.config.get_config", return_value=fake_cfg),
+        patch.object(client_manager, "create_client", side_effect=lambda u, k: MagicMock(url=u, key=k)) as mock_create,
+    ):
+        c1 = client_manager.get_supabase_client()
+        c2 = client_manager.get_supabase_client()
+        assert c1 is c2
+        assert mock_create.call_count == 1
+        fake_cfg.supabase_service_key = "k2"
+        c3 = client_manager.get_supabase_client()
+        assert c3 is not c1
+        assert mock_create.call_count == 2
+    client_manager._THREAD_LOCAL_CLIENTS.clients = {}

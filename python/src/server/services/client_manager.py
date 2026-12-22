@@ -5,6 +5,7 @@ Manages database and API client connections.
 """
 
 import re
+import threading
 import time
 from functools import wraps
 from typing import Any
@@ -41,12 +42,13 @@ SyncQueryRequestBuilder.execute = _robust_execute  # type: ignore
 # ...
 
 
+_THREAD_LOCAL_CLIENTS = threading.local()
+
+
 def get_supabase_client() -> Client:
     """
-    Get a Supabase client instance.
-
-    Returns:
-        Supabase client instance
+    Get a thread-local Supabase client instance keyed by (url, key) to reuse
+    HTTP/TLS connections safely across calls on the same thread.
     """
     from ..config.config import get_config
 
@@ -57,9 +59,19 @@ def get_supabase_client() -> Client:
     if not url or not key:
         raise ValueError("SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in environment variables")
 
+    cache: dict[tuple[str, str], Client] | None = getattr(_THREAD_LOCAL_CLIENTS, "clients", None)
+    if cache is None:
+        cache = {}
+        _THREAD_LOCAL_CLIENTS.clients = cache
+
+    cache_key = (url, key)
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     try:
-        # Let Supabase handle connection pooling internally
         client = create_client(url, key)
+        cache[cache_key] = client
 
         # Extract project ID from URL for logging purposes only
         match = re.match(r"https://([^.]+)\.supabase\.co", url)
