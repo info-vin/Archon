@@ -1428,6 +1428,29 @@ async def run_scout_session():
         print("⏳ [Scout] Cooling down 15s for backend stability (Anti-503)...")
         await asyncio.sleep(15)
 
+    if mode == "scenario":
+        with open(args.scenario, encoding="utf-8") as _f:
+            _sc_cfg = yaml.safe_load(_f) or {}
+        _sc_hooks = _sc_cfg.get("hooks") or {}
+        _sc_write = (
+            bool(_sc_hooks.get("before_auth"))
+            or bool(_sc_cfg.get("auth"))
+            or str(_sc_cfg.get("mode") or "").strip().lower() in ("scenario", "action")
+        )
+        if _sc_write:
+            try:
+                from scripts.isolation_guard import check_isolation_targets
+            except ModuleNotFoundError:
+                from isolation_guard import check_isolation_targets  # type: ignore[import-not-found,no-redef]
+            _iso_issues = check_isolation_targets()
+            if _iso_issues:
+                await finish(
+                    Verdict(False, f"stage=isolation_guard blocked={_iso_issues}"),
+                    "report_scenario",
+                    local_report=True,
+                )
+                return
+
     if mode == "scenario" and not await initialize_services():
         raise RuntimeError("Scout initialization failed")
     if not args.local_report:

@@ -2,11 +2,8 @@ name: "David RBAC Matrix E2E Verification"
 mode: "scenario"
 description: "Verify David Howard (Admin) navigating to User Management, switching to the RBAC Matrix, toggling a permission, and saving it."
 
-hooks:
-  before_auth:
-    - type: "python_function"
-      module: "scripts.setup_personas"
-      function: "setup_david"
+# Requires isolated DB seeded via scripts/init_db.py (setup_personas.py removed in 87ad04e5).
+hooks: {}
 
 auth:
   url: "/#/auth"

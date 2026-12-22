@@ -2,11 +2,8 @@ name: "Charlie Content Review and Rejection E2E Verification"
 mode: "scenario"
 description: "Verify Charlie reviewing content, requesting AI-suggested improvements, and returning it."
 
-hooks:
-  before_auth:
-    - type: "python_function"
-      module: "scripts.setup_personas"
-      function: "setup_charlie"
+# Requires isolated DB seeded via scripts/init_db.py (setup_personas.py removed in 87ad04e5).
+hooks: {}
 
 auth:
   url: "/#/auth"
