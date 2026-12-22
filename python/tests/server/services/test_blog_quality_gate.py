@@ -203,6 +203,14 @@ async def test_layer2_eeat_judge_blocks_dry_tech_spec_and_approves_marketing_rew
         assert "Successfully" in msg
         mock_tg.assert_awaited_once()
         assert mock_tg.await_args.kwargs["ai_score"] >= 85
+        eeat_inserted = mock_sb.table.return_value.insert.call_args.args[0]
+        eeat_audit = eeat_inserted["generation_metadata"]["quality_audit"]
+        assert eeat_audit["layer2_used"] is True
+        assert eeat_audit["rewritten"] is True
+        assert eeat_audit["kept_rewrite"] is True
+        assert eeat_audit["passed"] is True
+        assert eeat_audit["initial_score"] < 85
+        assert eeat_audit["final_score"] >= 85
 
 
 @pytest.mark.asyncio
@@ -253,6 +261,14 @@ async def test_draft_daily_market_report_gates_low_score_and_self_heals_on_rewri
         assert "Successfully" in msg
         mock_tg.assert_awaited_once()
         assert mock_tg.await_args.kwargs["ai_score"] >= 85
+        eeat_inserted = mock_sb.table.return_value.insert.call_args.args[0]
+        eeat_audit = eeat_inserted["generation_metadata"]["quality_audit"]
+        assert eeat_audit["layer2_used"] is False
+        assert eeat_audit["rewritten"] is True
+        assert eeat_audit["kept_rewrite"] is True
+        assert eeat_audit["passed"] is True
+        assert eeat_audit["initial_score"] < 85
+        assert eeat_audit["final_score"] >= 85
 
     # Now verify: if rewrite STILL fails < 85, status is 'draft' and Telegram is NOT called
     mock_tg_blocked = AsyncMock()
@@ -268,6 +284,17 @@ async def test_draft_daily_market_report_gates_low_score_and_self_heals_on_rewri
         inserted_payload = mock_sb.table.return_value.insert.call_args.args[0]
         assert inserted_payload["status"] == "draft"
         assert inserted_payload["ai_score"] < 85
+        audit = inserted_payload["generation_metadata"]["quality_audit"]
+        assert audit["final_score"] == inserted_payload["ai_score"]
+        assert audit["initial_score"] < 85
+        assert audit["passed"] is False
+        assert audit["rewritten"] is True
+        assert audit["kept_rewrite"] is True
+        assert audit["layer2_used"] is False
+        assert audit["min_score"] == 85
+        assert isinstance(audit["reasons"], list) and audit["reasons"]
+        assert isinstance(audit["git_sha"], str) and audit["git_sha"]
+        assert isinstance(audit["evaluated_at"], str) and audit["evaluated_at"]
 
 
 def test_generic_terms_capped_below_100() -> None:

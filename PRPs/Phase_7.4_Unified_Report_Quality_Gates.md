@@ -69,10 +69,9 @@ flowchart LR
   3. 統一將 `quality_audit` 寫入 `archon_tasks.metadata` 與 `archon_logs.details`；**Daily** 結案回寫 `description = gated_daily`。
   4. **未達標處理一致化**：Daily / Weekly / Monthly 皆不 silently send；未達標統一 `held_for_review=true`、`status="review"`（不再只有 `logger.warning` 後照送）。
   5. 修復 `pm_prompts.py:37` 錯字 `商業開發線告`。
-- **Wave 2（收斂 `leads_patrol.py` Bob 每日市場情報 — 已實查結論，避免重複造輪子）**
-  - 經實查 [leads_patrol.py](file:///Users/vincenta/GoogleKwok022/Archon/python/src/server/services/scheduler/jobs/leads_patrol.py#L182-L203)：該任務僅建立派工 Prompt 工單（`LEADS_PATROL_PROMPT`），**真正報告本文是在 `BlogGenerator.draft_daily_market_report`（`blog_generator.py:249` / `blog_research_audit.py:205`）產出**，且已內建兩層審查（Layer 1 `score_b2b_article` + Layer 2 E-E-A-T Judge）並落盤 `ai_score`。
-  - 故不在 `leads_patrol.py` 重複掛載 LLM Judge（防止把 Prompt 指令誤當報告評分，浪費 Token）。
-  - *註：`sales_radar_patrol`（純結構化模板）與 `sentinel_patrol`（規則告警）屬於確定性渲染，不需要 LLM Layer 2 Judge（YAGNI）。*
+- **Wave 2（統一 `blog_posts.generation_metadata.quality_audit` — 已落地，SSOT / DRY）**
+  - 複用共用 `report_guardrail.build_quality_audit_payload()`，將 `blog_generator.py`（`draft_daily_market_report`）與 `blog_research_audit.py`（`revise_rejected_blog`）對齊同一套 `quality_audit` schema（含 `final_score / min_score / passed / reasons / git_sha / evaluated_at`，零新表、零重複 LLM Judge）。
+  - *註：`leads_patrol.py` 僅建立 `LEADS_PATROL_PROMPT` 工單，本文由 `BlogGenerator` 產出並審查；`sales_radar_patrol` 與 `sentinel_patrol` 屬確定性渲染，不需 LLM Judge。*
 
 ---
 

@@ -220,13 +220,30 @@ def score_monthly_report(
     return max(0, min(100, score)), reasons
 
 
+def build_quality_audit_payload(
+    *, initial_score: int, final_score: int, min_score: int, passed: bool,
+    rewritten: bool, kept_rewrite: bool, layer2_used: bool, reasons: list[str],
+    git_sha: str | None = None,
+) -> dict[str, Any]:
+    """SSOT schema for quality_audit JSON persisted in archon_tasks.metadata and blog_posts.generation_metadata."""
+    from datetime import UTC, datetime
+
+    from ..core.health import get_build_sha
+
+    return {
+        "initial_score": initial_score, "final_score": final_score, "min_score": min_score,
+        "passed": passed, "rewritten": rewritten, "kept_rewrite": kept_rewrite,
+        "layer2_used": layer2_used, "reasons": list(reasons),
+        "git_sha": git_sha or get_build_sha(), "evaluated_at": datetime.now(UTC).isoformat(),
+    }
+
+
 async def run_two_layer_report_gate(
     *, content: str, context_text: str, l1_score_fn: Any, rewrite_fn: Any,
     min_score: int, max_rewrite_attempts: int, label: str,
     enable_fact_judge: bool = True, git_sha: str = "unknown",
 ) -> tuple[str, bool, dict[str, Any]]:
     """Execute Format (L1) -> Fact (L2) -> Targeted Repair+KeepBetter -> Audit payload."""
-    from datetime import UTC, datetime
 
     async def _eval(text: str) -> tuple[int, list[str], bool]:
         l1_score, l1_reasons = l1_score_fn(text)
@@ -261,12 +278,10 @@ async def run_two_layer_report_gate(
             min_score,
             "; ".join(best_reasons),
         )
-    audit: dict[str, Any] = {
-        "initial_score": initial_score, "final_score": best_score, "min_score": min_score,
-        "passed": passed, "rewritten": rewritten, "kept_rewrite": kept_rewrite,
-        "layer2_used": l2_used, "reasons": best_reasons, "git_sha": git_sha,
-        "evaluated_at": datetime.now(UTC).isoformat(),
-    }
+    audit = build_quality_audit_payload(
+        initial_score=initial_score, final_score=best_score, min_score=min_score, passed=passed,
+        rewritten=rewritten, kept_rewrite=kept_rewrite, layer2_used=l2_used, reasons=best_reasons, git_sha=git_sha,
+    )
     return best_text, passed, audit
 
 

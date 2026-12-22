@@ -246,15 +246,18 @@ class BlogGenerator(BaseRepository):
                 if not raw_text:
                     failed_attempts.append((company_label, 0, ["AI 回傳空白內容"]))
                     continue
+                audit_payload: dict[str, Any] = {}
                 result, final_title, final_content, final_score, final_reasons = await score_and_rewrite_draft(
                     result, raw_text, full_context, sys_prompt, default_title, blog_config,
                     generate_json_fn=_gen_grounded, evaluate_judge_fn=self._evaluate_eeat_judge,
+                    audit_out=audit_payload,
                 )
                 passes_gate = final_score >= blog_config.blog_min_send_score
                 cover_url = await self._resolve_cover_url(final_title, str(result.get("excerpt", "")))
                 new_post = {
                     "title": final_title, "content": final_content, "excerpt": str(result.get("excerpt", "")),
                     "status": "review" if passes_gate else "draft", "ai_score": final_score, "image_url": cover_url,
+                    "generation_metadata": {"quality_audit": audit_payload},
                 }
                 ok, insert_res = self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert daily market report")  # 合法
                 if not ok:

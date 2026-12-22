@@ -79,17 +79,23 @@ async def score_and_rewrite_draft(
     *,
     generate_json_fn: GenerateJsonFn,
     evaluate_judge_fn: EvaluateJudgeFn,
+    audit_out: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str, str, int, list[str]]:
     """Two-layer cascade: Layer 1 deterministic floor -> Layer 2 E-E-A-T judge, with guided rewrite."""
     t0, c0 = str(result.get("title", default_title)), str(result.get("content", ""))
     s0, reasons0 = GuardrailService.score_b2b_article(t0, c0, context_text=full_context, config=blog_config)
+    layer2_used = False
     feedback = list(reasons0) if s0 < blog_config.blog_min_send_score else []
     if not feedback:
         l2 = await evaluate_judge_fn(t0, c0, full_context, blog_config)
         if l2 is not None:
+            layer2_used = True
             s0, feedback = l2[0], (l2[1] if l2[0] < blog_config.blog_min_send_score else [])
 
+    did_rewrite = False
+    kept_rewrite = False
     if feedback and blog_config.blog_max_rewrite_attempts > 0:
+        did_rewrite = True
         rewrite_prompt = (
             f"Instruction:\n{full_context}\n\nPrevious JSON:\n{raw_text}\n\n"
             f"[Quality Gate Feedback (Score {s0}/{blog_config.blog_min_send_score}) — "
@@ -100,12 +106,24 @@ async def score_and_rewrite_draft(
         )
         if rewritten:
             result = rewritten
+            kept_rewrite = True
     ft, fc = str(result.get("title", default_title)), str(result.get("content", ""))
     fs, freasons = GuardrailService.score_b2b_article(ft, fc, context_text=full_context, config=blog_config)
     if fs >= blog_config.blog_min_send_score and feedback:
         l2_final = await evaluate_judge_fn(ft, fc, full_context, blog_config)
         if l2_final is not None:
+            layer2_used = True
             fs, freasons = l2_final
+    if audit_out is not None:
+        from ..report_guardrail import build_quality_audit_payload
+
+        audit_out.update(
+            build_quality_audit_payload(
+                initial_score=s0, final_score=fs, min_score=blog_config.blog_min_send_score,
+                passed=fs >= blog_config.blog_min_send_score, rewritten=did_rewrite,
+                kept_rewrite=kept_rewrite, layer2_used=layer2_used, reasons=freasons,
+            )
+        )
     return result, ft, fc, fs, freasons
 
 
@@ -202,6 +220,7 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
     )
     if not raw_text:
         return False
+    audit_payload: dict[str, Any] = {}
     result, final_title, final_content, final_score, final_reasons = await score_and_rewrite_draft(
         draft_obj,
         raw_text,
@@ -211,11 +230,11 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
         blog_cfg,
         generate_json_fn=_gen_rev,
         evaluate_judge_fn=gen._evaluate_eeat_judge,
+        audit_out=audit_payload,
     )
     passes = final_score >= blog_cfg.blog_min_send_score
     from ..shared_constants import BlogStatusEnum
     from .blog_lifecycle_service import BlogLifecycleService
-
     excerpt_str = str(result.get("excerpt") or orig.get("excerpt") or "")
     cover_url = str(orig.get("image_url") or "") or await gen._resolve_cover_url(final_title, excerpt_str)
     updated_post: dict[str, Any] = {
@@ -225,7 +244,12 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
         "status": BlogStatusEnum.REVIEW.value if passes else BlogStatusEnum.DRAFT.value,
         "ai_score": final_score,
         "image_url": cover_url,
-        "generation_metadata": {**meta, "revision_count": rev_count + 1, "last_revision_notes": effective_notes[:240]},
+        "generation_metadata": {
+            **meta,
+            "revision_count": rev_count + 1,
+            "last_revision_notes": effective_notes[:240],
+            "quality_audit": audit_payload,
+        },
     }
     upd_ok, _ = BlogLifecycleService(supabase_client).apply_revision_result(post_id, payload=updated_post)
     if not upd_ok:
