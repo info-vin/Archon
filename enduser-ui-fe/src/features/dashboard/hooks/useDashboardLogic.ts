@@ -26,7 +26,7 @@ const matchesRoleScope = (task: Task, scope: RoleScopeFilter, userId?: string): 
   return scope === 'sales' ? SALES_FEATURES.has(feat) : MARKETING_FEATURES.has(feat);
 };
 
-export const useDashboardLogic = (selectedProjectId: string) => {
+export const useDashboardLogic = (selectedProjectId: string, deferInitialFetch: boolean = false) => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [users, setUsers] = useState<Employee[]>([]);
@@ -70,10 +70,10 @@ export const useDashboardLogic = (selectedProjectId: string) => {
   }, [user]);
 
   useEffect(() => {
-    if (user) {
+    if (user && !deferInitialFetch) {
       fetchData();
     }
-  }, [fetchData, user]);
+  }, [fetchData, user, deferInitialFetch]);
 
   const userMap = useMemo(() => {
     const map: Record<string, any> = {};

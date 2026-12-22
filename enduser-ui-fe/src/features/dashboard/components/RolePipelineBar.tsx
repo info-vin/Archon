@@ -5,6 +5,7 @@ import { api } from '@/services/api';
 interface RolePipelineBarProps {
   role?: string;
   scopeFilter: 'all' | 'sales' | 'marketing';
+  onPrimarySettled?: () => void;
 }
 
 interface LeadRow {
@@ -26,7 +27,7 @@ interface BlogRow {
   review_notes?: string | null;
 }
 
-export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFilter }) => {
+export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFilter, onPrimarySettled }) => {
   const normalizedRole = (role || '').toLowerCase();
   const isManagerOrAdmin = normalizedRole === 'manager' || normalizedRole === 'system_admin' || normalizedRole === 'admin';
   const showSales = normalizedRole === 'sales' || (isManagerOrAdmin && (scopeFilter === 'all' || scopeFilter === 'sales'));
@@ -99,14 +100,22 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
   useEffect(() => {
     let active = true;
     const isActive = () => active;
-    void loadLeads(isActive).finally(() => {
+    const notifyPrimary = () => {
+      if (isActive()) onPrimarySettled?.();
+    };
+    const leadsDone = loadLeads(isActive).finally(() => {
       if (isActive()) void loadVisitLogs(isActive);
+      if (showSales) notifyPrimary();
     });
-    void loadBlogs(isActive);
+    const blogsDone = loadBlogs(isActive).finally(() => {
+      if (!showSales && showMarketing) notifyPrimary();
+    });
+    void leadsDone;
+    void blogsDone;
     return () => {
       active = false;
     };
-  }, [loadLeads, loadVisitLogs, loadBlogs]);
+  }, [loadLeads, loadVisitLogs, loadBlogs, onPrimarySettled, showSales, showMarketing]);
 
   const handleLeadTransition = async (leadId: string, nextStatus: 'contacted' | 'archived') => {
     if (typeof api.updateLead !== 'function') return;

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Task, ViewMode } from '../types';
 import { GanttChartIcon, KanbanIcon, ListIcon, TableIcon, PlusIcon, ChevronDownIcon } from '../components/Icons';
@@ -23,6 +23,18 @@ const DashboardPage: React.FC = () => {
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
+  const [pipelineSettled, setPipelineSettled] = useState(false);
+
+  const normalizedRole = (user?.role || '').toLowerCase();
+  const deferInitialTasks = normalizedRole === 'sales' || normalizedRole === 'marketing';
+
+  useEffect(() => {
+    setPipelineSettled(false);
+  }, [user?.id, normalizedRole]);
+
+  const handlePrimarySettled = useCallback(() => {
+    setPipelineSettled(true);
+  }, []);
 
   const {
     projects,
@@ -39,7 +51,7 @@ const DashboardPage: React.FC = () => {
     fetchData,
     requestSort,
     updateTaskStatus
-  } = useDashboardLogic(selectedProjectId);
+  } = useDashboardLogic(selectedProjectId, deferInitialTasks && !pipelineSettled);
 
   const currentProject = useMemo(() => 
     projects.find(p => p.id === selectedProjectId), 
@@ -191,7 +203,7 @@ const DashboardPage: React.FC = () => {
             ))}
           </div>
         </div>
-        <RolePipelineBar role={user?.role} scopeFilter={roleScope} />
+        <RolePipelineBar role={user?.role} scopeFilter={roleScope} onPrimarySettled={handlePrimarySettled} />
         <div className="mt-2">
           {isLoading && sortedTasks.length === 0 ? (
             <div className="flex items-center justify-center py-16">
