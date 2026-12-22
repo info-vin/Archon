@@ -29,38 +29,58 @@ export const SystemHealthDashboard: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
+    const isMountedRef = React.useRef(true);
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+        };
+    }, []);
+
     const fetchData = async () => {
         setLoading(true);
         setError(null);
         try {
             // Physically protect against partial API failures (404/500)
             const safeFetch = async (promise: Promise<any>) => {
-                try { return await promise; } 
+                try { return await promise; }
                 catch (e) { console.warn("Partial Dashboard Fetch Failure:", e); return null; }
             };
 
-            const [ov, ai, logs, xp, recent] = await Promise.all([
-                safeFetch(api.getSystemOverview()),
+            // Stage 1: Fetch core overview first so the primary HUD renders without competing with secondary widgets
+            const ov = await safeFetch(api.getSystemOverview());
+            if (!isMountedRef.current) return;
+            if (ov) {
+                setOverview(ov);
+                setLoading(false);
+            }
+
+            // Stage 2: Load secondary panels after overview completes
+            const [ai, logs, xp, recent] = await Promise.all([
                 safeFetch(api.getAiUsage()),
                 safeFetch(api.getConnectivityLogs()),
                 safeFetch(api.getAgentXPStats()),
                 safeFetch(api.getRecentTokenUsage())
             ]);
-            
-            if (ov) setOverview(ov);
+            if (!isMountedRef.current) return;
+
             if (ai) setAiStats(ai);
             setConnectivityLogs(logs || []);
             setAgentXp(xp || []);
             setRecentUsage(recent || []);
-            
+
             if (!ov && !ai) {
                 throw new Error("Core health services are currently unreachable.");
             }
         } catch (err: any) {
-
-            setError(err.message || "Failed to load system health data");
+            if (isMountedRef.current) {
+                setError(err.message || "Failed to load system health data");
+            }
         } finally {
-            setLoading(false);
+            if (isMountedRef.current) {
+                setLoading(false);
+            }
         }
     };
 

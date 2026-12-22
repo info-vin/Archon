@@ -265,3 +265,34 @@ def test_get_supabase_client_reuses_thread_local_instance() -> None:
         assert c3 is not c1
         assert mock_create.call_count == 2
     client_manager._THREAD_LOCAL_CLIENTS.clients = {}
+
+
+@pytest.mark.asyncio
+async def test_system_overview_cache_coalesces_concurrent_requests() -> None:
+    """StatsService.get_system_health_overview must reuse 30s TTL cache and coalesce concurrent calls."""
+    import sys
+
+    svc = StatsService.__new__(StatsService)
+    calls = 0
+
+    async def _slow_compute() -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.05)
+        return {"status": "healthy", "errors_24h": 0}
+
+    StatsService._overview_cache = None
+    StatsService._overview_inflight.clear()
+    with (
+        patch.dict(sys.modules),
+        patch.object(svc, "_compute_system_health_overview", side_effect=_slow_compute),
+    ):
+        sys.modules.pop("pytest", None)
+        results = await asyncio.gather(*[svc.get_system_health_overview() for _ in range(5)])
+        assert len(results) == 5 and all(r["status"] == "healthy" for r in results)
+        assert calls == 1
+        warm = await svc.get_system_health_overview()
+        assert warm["status"] == "healthy"
+        assert calls == 1
+    StatsService._overview_cache = None
+    StatsService._overview_inflight.clear()

@@ -80,8 +80,46 @@ class StatsService(BaseRepository):
     async def get_business_risks(self) -> list[dict[str, Any]]:
         return await self.performance.get_business_risks()
 
-    async def get_system_health_overview(self) -> dict[str, Any]:
-        """Consolidated health and performance overview for Admin (1:1 Restoration)."""
+    _OVERVIEW_CACHE_TTL_SECONDS = 30.0
+    _overview_cache: tuple[float, dict[str, Any]] | None = None
+    _overview_inflight: dict[int, Any] = {}
+
+    async def get_system_health_overview(self, force_refresh: bool = False) -> dict[str, Any]:
+        """Consolidated health and performance overview for Admin with 30s TTL cache and singleflight."""
+        import asyncio
+        import sys
+        import time
+
+        use_cache = not force_refresh and "pytest" not in sys.modules
+        if use_cache:
+            cached = StatsService._overview_cache
+            if cached is not None and (time.monotonic() - cached[0]) < self._OVERVIEW_CACHE_TTL_SECONDS:
+                return cached[1]
+            loop = asyncio.get_running_loop()
+            loop_id = id(loop)
+            inflight = StatsService._overview_inflight.get(loop_id)
+            if inflight is not None:
+                return await asyncio.shield(inflight)
+            fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+            StatsService._overview_inflight[loop_id] = fut
+            try:
+                result = await self._compute_system_health_overview()
+            except BaseException as exc:
+                if not fut.done():
+                    fut.set_exception(exc)
+                raise
+            else:
+                if result.get("status") in ("healthy", "degraded"):
+                    StatsService._overview_cache = (time.monotonic(), result)
+                if not fut.done():
+                    fut.set_result(result)
+                return result
+            finally:
+                StatsService._overview_inflight.pop(loop_id, None)
+        return await self._compute_system_health_overview()
+
+    async def _compute_system_health_overview(self) -> dict[str, Any]:
+        """Compute consolidated health and performance overview using concurrent DB reads."""
         try:
             import asyncio
 
