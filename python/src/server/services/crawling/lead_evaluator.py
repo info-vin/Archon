@@ -2,6 +2,7 @@ import json
 import math
 import os
 import re
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,8 +20,16 @@ from .helpers.lead_triage import (  # noqa: F401
 logger = get_logger(__name__)
 
 
-RoleLevel = Literal["architect_lead", "ic_executor", "unknown"]
-TechDepth = Literal["system_architecture", "shallow_glue", "unknown"]
+class LeadRoleLevel(StrEnum):
+    ARCHITECT_LEAD = "architect_lead"
+    IC_EXECUTOR = "ic_executor"
+    UNKNOWN = "unknown"
+
+
+class LeadTechDepth(StrEnum):
+    SYSTEM_ARCHITECTURE = "system_architecture"
+    SHALLOW_GLUE = "shallow_glue"
+    UNKNOWN = "unknown"
 
 
 class LeadJudgeResult(BaseModel):
@@ -29,18 +38,18 @@ class LeadJudgeResult(BaseModel):
     category: Literal["A", "B", "C", "X"] = "X"  # 合法
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     reason: str = ""
-    role_level: RoleLevel = "unknown"
-    tech_depth: TechDepth = "unknown"
+    role_level: LeadRoleLevel = LeadRoleLevel.UNKNOWN
+    tech_depth: LeadTechDepth = LeadTechDepth.UNKNOWN
     veto_reason: str | None = None
 
     @property
     def effective_veto_reason(self) -> str | None:
         if self.veto_reason:
             return self.veto_reason
-        if self.role_level == "ic_executor":
-            return "role_level:ic_executor"
-        if self.tech_depth == "shallow_glue":
-            return "tech_depth:shallow_glue"
+        if self.role_level == LeadRoleLevel.IC_EXECUTOR:
+            return f"role_level:{LeadRoleLevel.IC_EXECUTOR.value}"
+        if self.tech_depth == LeadTechDepth.SHALLOW_GLUE:
+            return f"tech_depth:{LeadTechDepth.SHALLOW_GLUE.value}"
         return None
 
     @property
@@ -68,22 +77,24 @@ def parse_judge_response(raw: str | None) -> LeadJudgeResult:
         cat = str(data.get("category", "X")).strip().upper()
         if cat not in ("A", "B", "C", "X"):
             cat = "X"
-        role_raw = str(data.get("role_level", "unknown")).strip().lower()
-        role_level: RoleLevel = (
-            role_raw if role_raw in ("architect_lead", "ic_executor", "unknown") else "unknown"  # type: ignore[assignment]
-        )
-        depth_raw = str(data.get("tech_depth", "unknown")).strip().lower()
-        tech_depth: TechDepth = (
-            depth_raw if depth_raw in ("system_architecture", "shallow_glue", "unknown") else "unknown"  # type: ignore[assignment]
-        )
+        role_raw = str(data.get("role_level", LeadRoleLevel.UNKNOWN.value)).strip().lower()
+        try:
+            role_level = LeadRoleLevel(role_raw)
+        except ValueError:
+            role_level = LeadRoleLevel.UNKNOWN
+        depth_raw = str(data.get("tech_depth", LeadTechDepth.UNKNOWN.value)).strip().lower()
+        try:
+            tech_depth = LeadTechDepth(depth_raw)
+        except ValueError:
+            tech_depth = LeadTechDepth.UNKNOWN
         raw_conf = float(data.get("confidence", 0.0))
         conf = max(0.0, min(1.0, raw_conf))
         reason = str(data.get("reason") or "").strip() or "No reason provided"
         veto_reason: str | None = None
-        if role_level == "ic_executor":
-            veto_reason = "role_level:ic_executor"
-        elif tech_depth == "shallow_glue":
-            veto_reason = "tech_depth:shallow_glue"
+        if role_level == LeadRoleLevel.IC_EXECUTOR:
+            veto_reason = f"role_level:{LeadRoleLevel.IC_EXECUTOR.value}"
+        elif tech_depth == LeadTechDepth.SHALLOW_GLUE:
+            veto_reason = f"tech_depth:{LeadTechDepth.SHALLOW_GLUE.value}"
         return LeadJudgeResult(
             category=cat,  # type: ignore[arg-type]
             confidence=conf,
