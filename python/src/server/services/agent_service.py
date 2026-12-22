@@ -315,7 +315,8 @@ class AgentService:
             gated_daily, passed, audit = await report_service.enforce_daily_quality_gate_with_audit(
                 str(final_result), str(task_data.get("description", ""))
             )
-            existing_meta = task_data.get("metadata") if isinstance(task_data.get("metadata"), dict) else {}
+            raw_meta = task_data.get("metadata")
+            existing_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
             await task_service.update_task(
                 task_id,
                 {
