@@ -313,12 +313,23 @@ class AgentService:
             logger.info(
                 f"ReportService: Dispatching finished Daily Executive Summary{source_label} to Telegram for task {task_id}"
             )
-            gated_daily = await report_service.enforce_daily_quality_gate(
+            gated_daily, passed, audit = await report_service.enforce_daily_quality_gate_with_audit(
                 str(final_result), str(task_data.get("description", ""))
             )
-            await report_service.send_summary_telegram(
-                title_prefix="Daily", content=gated_daily, task_id=task_id
+            await task_service.update_task(
+                task_id,
+                {
+                    "description": gated_daily,
+                    "status": "done" if passed else "review",
+                    "metadata": {"quality_audit": audit, "held_for_review": not passed},
+                },
             )
+            if passed:
+                await report_service.send_summary_telegram(
+                    title_prefix="Daily", content=gated_daily, task_id=task_id
+                )
+            else:
+                logger.warning(f"ReportService: Daily task {task_id} held for review (score={audit['final_score']}).")
         else:
             from .system.telegram_bot_gateway import telegram_bot_gateway
 

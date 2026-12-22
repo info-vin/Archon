@@ -187,3 +187,62 @@ async def test_enforce_daily_quality_gate_triggers_single_rewrite() -> None:
     out = await svc.enforce_daily_quality_gate(weak_daily, context_text=d_ctx)
     svc._rewrite_summary_once.assert_awaited_once()
     assert "靜安健康" in out
+
+
+@pytest.mark.asyncio
+async def test_phase_74_four_stage_gate_order_keep_better_and_audit_fields() -> None:
+    """Verify Format (L1) -> Fact (L2) -> Repair+KeepBetter -> Audit trail contract."""
+    from src.server.services.report_guardrail import run_two_layer_report_gate
+
+    # 1. L1 failure MUST skip L2 fact judge (save tokens), then rewrite & keep better
+    l1_calls = 0
+
+    def _l1(txt: str) -> tuple[int, list[str]]:
+        nonlocal l1_calls
+        l1_calls += 1
+        return (70, ["missing table"]) if "BAD" in txt else (96, [])
+
+    with patch(
+        "src.server.services.report_guardrail.evaluate_fact_consistency_judge",
+        new_callable=AsyncMock,
+    ) as mock_l2:
+        mock_l2.return_value = (60, ["429 不得歸因為 contacted=0", "內文 0% 與表格 N/A 矛盾"])
+        best, passed, audit = await run_two_layer_report_gate(
+            content="BAD draft",
+            context_text="x" * 100,
+            l1_score_fn=_l1,
+            rewrite_fn=AsyncMock(return_value="GOOD draft"),
+            min_score=95,
+            max_rewrite_attempts=1,
+            label="unit_wbr",
+        )
+
+    assert l1_calls == 2
+    mock_l2.assert_awaited_once()  # Only called after rewrite passed L1
+    assert best == "BAD draft"  # Keep-Better: L2=60 < initial L1=70, so keep original draft
+    assert passed is False
+    assert audit["initial_score"] == 70
+    assert audit["final_score"] == 70
+    assert audit["rewritten"] is True
+    assert audit["kept_rewrite"] is False
+    assert audit["layer2_used"] is True
+    assert "git_sha" in audit and "evaluated_at" in audit
+
+    # 2. L2 unavailable must honestly record layer2_used=False (never fake 100)
+    with patch(
+        "src.server.services.report_guardrail.evaluate_fact_consistency_judge",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        _, passed2, audit2 = await run_two_layer_report_gate(
+            content="GOOD draft",
+            context_text="x" * 100,
+            l1_score_fn=lambda _t: (96, []),
+            rewrite_fn=AsyncMock(),
+            min_score=95,
+            max_rewrite_attempts=1,
+            label="unit_wbr_offline",
+        )
+    assert passed2 is True
+    assert audit2["layer2_used"] is False
+    assert audit2["final_score"] == 96

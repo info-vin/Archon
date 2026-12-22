@@ -81,6 +81,7 @@ class ReportService(BaseRepository):
         self, days: int, title_prefix: str, task_desc: str,
         log_details: SummaryLogDetailsDTO | dict[str, Any],
         auto_complete: bool = False, dispatch_agent: bool = False, feature: str | None = None,
+        quality_audit: dict[str, Any] | None = None,
     ) -> None:
         import asyncio
 
@@ -116,19 +117,32 @@ class ReportService(BaseRepository):
         )
         if success:
             task_id = tr["task"]["id"]
+            update_payload: dict[str, Any] = {}
+            if quality_audit is not None:
+                update_payload["metadata"] = {
+                    "quality_audit": quality_audit,
+                    "held_for_review": not bool(quality_audit.get("passed", True)),
+                }
             if auto_complete:
+                update_payload["status"] = "done"
+            elif quality_audit is not None and not quality_audit.get("passed", True):
+                update_payload["status"] = "review"
+            if update_payload:
                 await asyncio.sleep(0)
-                await task_service.update_task(task_id, {"status": "done"})
+                await task_service.update_task(task_id, update_payload)
             logger.info(f"✅ ReportService: Created {title_prefix} Executive Summary task {task_id}.")
+            details_out = dict(cast(dict[str, Any], log_details))
+            if quality_audit is not None:
+                details_out["quality_audit"] = quality_audit
             insert_query = self.supabase_client.table("archon_logs").insert( # 合法
                 {
                     "source": "report-service", "level": "INFO",
                     "message": f"{title_prefix} Executive Summary processed. Task: {task_id}",
-                    "details": cast(dict[str, Any], log_details),
+                    "details": details_out,
                 }
             )
             self.execute_query(insert_query, "Failed to record summary log")
-            if not dispatch_agent:
+            if not dispatch_agent and (quality_audit is None or quality_audit.get("passed", True)):
                 await self.send_summary_telegram(
                     title_prefix=title_prefix, content=task_desc, task_id=task_id, start_date=start_date, end_date=end_date
                 )
@@ -237,76 +251,93 @@ class ReportService(BaseRepository):
             logger.warning(f"ReportService: Quality rewrite ({label}) failed: {rw_err}")
             return None
 
-    async def enforce_daily_quality_gate(self, content: str, context_text: str = "") -> str:
-        """Score Daily Executive Summary (>= 85) and trigger 1 targeted rewrite if below threshold."""
+    async def run_two_layer_report_gate(
+        self,
+        *,
+        content: str,
+        context_text: str,
+        l1_score_fn: Any,
+        min_score: int,
+        max_rewrite_attempts: int,
+        sys_prompt_key: str,
+        label: str,
+        enable_fact_judge: bool = True,
+    ) -> tuple[str, bool, dict[str, Any]]:
+        """Delegate 4-stage Format->Fact->Repair+KeepBetter->Audit gate to report_guardrail."""
+        from src.server.services.report_guardrail import run_two_layer_report_gate as _run_gate
+
+        return await _run_gate(
+            content=content,
+            context_text=context_text,
+            l1_score_fn=l1_score_fn,
+            rewrite_fn=lambda draft, score, reasons: self._rewrite_summary_once(
+                sys_prompt_key=sys_prompt_key,
+                context_text=context_text,
+                draft=draft,
+                min_score=min_score,
+                score=score,
+                reasons=reasons,
+                label=label,
+            ),
+            min_score=min_score,
+            max_rewrite_attempts=max_rewrite_attempts,
+            label=label,
+            enable_fact_judge=enable_fact_judge,
+        )
+
+    async def enforce_daily_quality_gate_with_audit(
+        self, content: str, context_text: str = ""
+    ) -> tuple[str, bool, dict[str, Any]]:
+        """Score Daily Executive Summary (>= 85) with L1+L2 gate and return audit payload."""
         from src.server.schemas.wbr_settings import DailyReportConfig
         from src.server.services.guardrail_service import GuardrailService
         from src.server.services.settings_service import load_settings_model
 
         cfg = load_settings_model(DailyReportConfig, self.supabase_client)
-        score, reasons = GuardrailService.score_daily_report(content, context_text=context_text, config=cfg)
-        if score < cfg.daily_min_send_score and cfg.daily_max_rewrite_attempts > 0 and len(context_text) > 80:
-            rw = await self._rewrite_summary_once(
-                sys_prompt_key=PromptNameEnum.WORKFLOW_SUPERVISOR_DAILY.value,
-                context_text=context_text,
-                draft=content,
-                min_score=cfg.daily_min_send_score,
-                score=score,
-                reasons=reasons,
-                label="ReportService.daily_quality_rewrite",
-            )
-            if rw:
-                rw_score, rw_reasons = GuardrailService.score_daily_report(rw, context_text=context_text, config=cfg)
-                if rw_score >= score:
-                    content, score, reasons = rw, rw_score, rw_reasons
-        if score < cfg.daily_min_send_score:
-            logger.warning("ReportService: Daily scored %s (< %s). Reasons: %s", score, cfg.daily_min_send_score, "; ".join(reasons))
-        return content
+        return await self.run_two_layer_report_gate(
+            content=content,
+            context_text=context_text,
+            l1_score_fn=lambda txt: GuardrailService.score_daily_report(txt, context_text=context_text, config=cfg),
+            min_score=cfg.daily_min_send_score,
+            max_rewrite_attempts=cfg.daily_max_rewrite_attempts,
+            sys_prompt_key=PromptNameEnum.WORKFLOW_SUPERVISOR_DAILY.value,
+            label="ReportService.daily_quality_rewrite",
+        )
 
-    async def _enforce_map_reduce_quality_gate(self, title_prefix: str, output_str: str, context_md: str) -> tuple[str, bool]:
-        """Enforce >= 95 quality gate for Weekly WBR and Monthly MBR summaries."""
+    async def enforce_daily_quality_gate(self, content: str, context_text: str = "") -> str:
+        """Score Daily Executive Summary (>= 85) and trigger 1 targeted rewrite if below threshold."""
+        best_text, _, _ = await self.enforce_daily_quality_gate_with_audit(content, context_text=context_text)
+        return best_text
+
+    async def _enforce_map_reduce_quality_gate(
+        self, title_prefix: str, output_str: str, context_md: str
+    ) -> tuple[str, bool, dict[str, Any] | None]:
+        """Enforce >= 95 two-layer quality gate for Weekly WBR and Monthly MBR summaries."""
         if "Top Cost Drivers:" not in context_md or title_prefix not in ("Weekly", "Monthly"):
-            return output_str, True
+            return output_str, True, None
 
         from src.server.schemas.wbr_settings import MonthlyReportConfig, WBRBenchmarkConfig
         from src.server.services.guardrail_service import GuardrailService
         from src.server.services.settings_service import load_settings_model
 
-        is_weekly = title_prefix == "Weekly"
-        if is_weekly:
+        if title_prefix == "Weekly":
             w_cfg = load_settings_model(WBRBenchmarkConfig, self.supabase_client)
             min_score, max_rw = w_cfg.wbr_min_send_score, w_cfg.wbr_max_rewrite_attempts
-
-            def _score(txt: str) -> tuple[int, list[str]]:
-                return GuardrailService.score_wbr_report(txt, context_text=context_md, config=w_cfg)
+            score_fn = lambda txt: GuardrailService.score_wbr_report(txt, context_text=context_md, config=w_cfg)  # noqa: E731
         else:
             m_cfg = load_settings_model(MonthlyReportConfig, self.supabase_client)
             min_score, max_rw = m_cfg.monthly_min_send_score, m_cfg.monthly_max_rewrite_attempts
+            score_fn = lambda txt: GuardrailService.score_monthly_report(txt, context_text=context_md, config=m_cfg)  # noqa: E731
 
-            def _score(txt: str) -> tuple[int, list[str]]:
-                return GuardrailService.score_monthly_report(txt, context_text=context_md, config=m_cfg)
-
-        score, reasons = _score(output_str)
-
-        if score < min_score and max_rw > 0:
-            rw = await self._rewrite_summary_once(
-                sys_prompt_key=PromptNameEnum.MAP_REDUCE_SUPERVISOR_PROMPT.value,
-                context_text=context_md,
-                draft=output_str,
-                min_score=min_score,
-                score=score,
-                reasons=reasons,
-                label=f"ReportService.{title_prefix.lower()}_quality_rewrite",
-            )
-            if rw:
-                rw_score, rw_reasons = _score(rw)
-                if rw_score >= score:
-                    output_str, score, reasons = rw, rw_score, rw_reasons
-
-        if score < min_score:
-            logger.warning("ReportService: %s scored %s (< %s); held for review. Reasons: %s", title_prefix, score, min_score, "; ".join(reasons))
-            return output_str, False
-        return output_str, True
+        return await self.run_two_layer_report_gate(
+            content=output_str,
+            context_text=context_md,
+            l1_score_fn=score_fn,
+            min_score=min_score,
+            max_rewrite_attempts=max_rw,
+            sys_prompt_key=PromptNameEnum.MAP_REDUCE_SUPERVISOR_PROMPT.value,
+            label=f"ReportService.{title_prefix.lower()}_quality_rewrite",
+        )
 
     async def _execute_map_reduce_summary(self, days: int, title_prefix: str, prompt_key: str) -> None:
         logger.info(f"📊 ReportService: Triggering {title_prefix} (Map-Reduce)...")
@@ -335,7 +366,9 @@ class ReportService(BaseRepository):
             if not output_str or output_str.startswith("Failed to generate summary"):
                 raise RuntimeError(f"{title_prefix} Executive Summary generation failed: {output_str[:240]}")
 
-            output_str, auto_complete = await self._enforce_map_reduce_quality_gate(title_prefix, output_str, context_md)
+            output_str, auto_complete, quality_audit = await self._enforce_map_reduce_quality_gate(
+                title_prefix, output_str, context_md
+            )
             task_desc = await report_enrichment_service.attach_podcast_audio(output_str)
 
             log_type = f"{title_prefix.lower().replace(' ', '_')}_executive_summary"
@@ -344,7 +377,8 @@ class ReportService(BaseRepository):
                 "output_tokens": state.shared.output_tokens, "model": state.shared.model_used,
             }
             await self._create_summary_task_and_log(
-                days=days, title_prefix=title_prefix, task_desc=task_desc, log_details=log_details, auto_complete=auto_complete
+                days=days, title_prefix=title_prefix, task_desc=task_desc, log_details=log_details,
+                auto_complete=auto_complete, quality_audit=quality_audit,
             )
         except Exception as e:
             logger.error(f"💥 ReportService: {title_prefix} Executive Summary generation failed: {e}", exc_info=True)

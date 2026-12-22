@@ -1,8 +1,78 @@
 """Executive report scoring helpers (WBR / Daily / Monthly) extracted from GuardrailService."""
 
+import json
 import re
+from typing import Any
 
+from ..config.logfire_config import get_logger
 from ..schemas.wbr_settings import DailyReportConfig, MonthlyReportConfig, WBRBenchmarkConfig
+
+logger = get_logger(__name__)
+
+REPORT_FACT_JUDGE_SYSTEM_PROMPT = """你是一位嚴謹的企業報告事實查核員（Fact & Causality Auditor）。
+請僅根據提供的「原始數據上下文 (Context)」審查「報告草稿 (Draft)」，嚴格檢查三項：
+1. grounding（因果真實性，1-5 分）：報告中每個歸因是否都有 Context 數據直接支持？
+   （例如：若 Context 顯示 contacted=0 且僅有 SalesBot 429，不得宣稱「429 導致人工外聯中斷」或編造未出現的因果。）
+2. consistency（前後一致性，1-5 分）：內文敘述與表格中的數字、百分比、WoW 是否完全一致？
+   （例如：內文寫「WoW 持平為 0%」但表格寫「N/A」，必須扣分。）
+3. clarity（基準與可讀性，1-5 分）：預算／門檻單位（日 vs 週）、滯留公司清單是否交代清楚？
+
+請僅輸出嚴格 JSON（不要加說明或 Markdown）：
+{"grounding": 1到5整數, "consistency": 1到5整數, "clarity": 1到5整數, "weaknesses": ["具體繁體中文扣分原因"]}"""
+
+
+def _parse_fact_judge_json(raw: str | None) -> tuple[int, list[str]] | None:
+    if not raw or not raw.strip():
+        return None
+    text = raw.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    candidate = fence.group(1) if fence else text
+    if not candidate.startswith("{"):
+        brace = re.search(r"\{.*\}", candidate, re.DOTALL)
+        if brace:
+            candidate = brace.group(0)
+    try:
+        parsed: Any = json.loads(candidate)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    vals = [parsed.get(k) for k in ("grounding", "consistency", "clarity")]
+    nums = [max(1.0, min(5.0, float(v))) for v in vals if isinstance(v, (int, float))]
+    if len(nums) < 2:
+        return None
+    score = int(round((sum(nums) / (len(nums) * 5.0)) * 100))
+    weaknesses = [str(w).strip() for w in (parsed.get("weaknesses") or []) if str(w).strip()]
+    return max(0, min(100, score)), weaknesses
+
+
+async def evaluate_fact_consistency_judge(
+    report_text: str,
+    context_text: str,
+    *,
+    label: str = "report_guardrail.fact_judge",
+) -> tuple[int, list[str]] | None:
+    """Layer 2 LLM factuality/consistency/causality judge (1-5 -> 0-100); returns None if unavailable."""
+    if not (report_text or "").strip() or len((context_text or "").strip()) < 40:
+        return None
+    from ..config.model_ssot import SYSTEM_MODELS
+    from .llm.gemini_client import generate_content_with_fallback
+
+    user_prompt = (
+        f"原始數據上下文 (Context):\n{context_text[:2800]}\n\n"
+        f"報告草稿 (Draft):\n{report_text[:2400]}"
+    )
+    try:
+        resp = await generate_content_with_fallback(
+            model=SYSTEM_MODELS["DEFAULT_TEXT"],
+            contents=f"{REPORT_FACT_JUDGE_SYSTEM_PROMPT}\n\n{user_prompt}",
+            max_retries=2,
+            context_label=label,
+        )
+        return _parse_fact_judge_json(resp.text if resp else None)
+    except Exception as judge_err:
+        logger.warning("ReportGuardrail: Layer 2 fact judge skipped (%s); keeping Layer 1 score.", judge_err)
+        return None
 
 
 def extract_short_company_names(context_text: str) -> list[str]:
@@ -148,3 +218,66 @@ def score_monthly_report(
     else:
         score += cfg.monthly_score_clean_bonus
     return max(0, min(100, score)), reasons
+
+
+async def run_two_layer_report_gate(
+    *,
+    content: str,
+    context_text: str,
+    l1_score_fn: Any,
+    rewrite_fn: Any,
+    min_score: int,
+    max_rewrite_attempts: int,
+    label: str,
+    enable_fact_judge: bool = True,
+    git_sha: str = "unknown",
+) -> tuple[str, bool, dict[str, Any]]:
+    """Execute Format (L1) -> Fact (L2) -> Targeted Repair+KeepBetter -> Audit payload."""
+    from datetime import UTC, datetime
+
+    async def _eval(text: str) -> tuple[int, list[str], bool]:
+        l1_score, l1_reasons = l1_score_fn(text)
+        if l1_score < min_score or not enable_fact_judge:
+            return int(l1_score), list(l1_reasons), False
+        l2 = await evaluate_fact_consistency_judge(text, context_text, label=f"{label}.fact_judge")
+        if l2 is None:
+            return int(l1_score), list(l1_reasons), False
+        return int(l2[0]), list(l2[1]), True
+
+    best_text = content
+    initial_score, best_reasons, l2_used = await _eval(content)
+    best_score = initial_score
+    rewritten = False
+    kept_rewrite = False
+
+    if best_score < min_score and max_rewrite_attempts > 0 and len(context_text) > 80:
+        rw = await rewrite_fn(best_text, best_score, best_reasons)
+        if rw:
+            rewritten = True
+            rw_score, rw_reasons, rw_l2 = await _eval(rw)
+            l2_used = l2_used or rw_l2
+            if rw_score >= best_score:
+                best_text, best_score, best_reasons, kept_rewrite = rw, rw_score, rw_reasons, True
+
+    passed = best_score >= min_score
+    if not passed:
+        logger.warning(
+            "ReportGuardrail: %s scored %s (< %s); held for review. Reasons: %s",
+            label,
+            best_score,
+            min_score,
+            "; ".join(best_reasons),
+        )
+    audit: dict[str, Any] = {
+        "initial_score": initial_score,
+        "final_score": best_score,
+        "min_score": min_score,
+        "passed": passed,
+        "rewritten": rewritten,
+        "kept_rewrite": kept_rewrite,
+        "layer2_used": l2_used,
+        "reasons": best_reasons,
+        "git_sha": git_sha,
+        "evaluated_at": datetime.now(UTC).isoformat(),
+    }
+    return best_text, passed, audit

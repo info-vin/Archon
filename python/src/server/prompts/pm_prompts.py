@@ -34,7 +34,7 @@ REPORT_CONTEXT_DEFAULT = """### 系統運行上下文數據
 **資料區間**：{end_date_str} 前推 {days} 天 (從 {start_date_str} 至 {end_date_str})
 **報告產出日期**：{end_date_str}
 
-#### 1. 商業開發線告 (Leads)
+#### 1. 商業開發線報 (Leads)
 {leads_summary}
 
 #### 2. AI 運算用量與成本 (Token Usage)
