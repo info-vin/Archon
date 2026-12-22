@@ -92,11 +92,23 @@ class TestDualTrackFallback:
                 "src.server.services.llm.decisions_client.decisions_client.classify_choice",
                 AsyncMock(return_value=DecisionChoiceResult("A", 0.89, {"A": 0.89}, 120)),
             ),
+            patch.object(
+                evaluator,
+                "generate_llm_response",
+                AsyncMock(
+                    return_value=(
+                        '{"category": "A", "confidence": 0.89, "role_level": "architect_lead", '
+                        '"tech_depth": "system_architecture", "reason": "ERP workflow architecture"}'
+                    )
+                ),
+            ) as mock_rubric_llm,
         ):
             primary_res = await evaluator.evaluate_lead_structured(job)
 
+        mock_rubric_llm.assert_awaited_once()
         assert primary_res.category == "A"
         assert primary_res.confidence == pytest.approx(0.89)
+        assert primary_res.is_qualified is True
 
         with (
             patch.object(evaluator, "get_core_text", AsyncMock(return_value="Archon Core")),
