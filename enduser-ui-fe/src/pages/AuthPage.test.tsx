@@ -83,4 +83,26 @@ describe('AuthPage', () => {
 
     alertMock.mockRestore();
   });
+
+  it('redirects manager and admin to /admin and sales/marketing to /', async () => {
+    const user = userEvent.setup();
+    for (const [role, expected] of [
+      ['manager', '/admin'],
+      ['admin', '/admin'],
+      ['system_admin', '/admin'],
+      ['sales', '/'],
+      ['marketing', '/'],
+    ] as const) {
+      mockNavigate.mockClear();
+      (useAuth as any).mockReturnValue({
+        login: vi.fn().mockResolvedValue({ id: 'u-1', role }),
+      });
+      const { unmount } = render(<AuthPage />);
+      await user.type(screen.getByLabelText(/Email address/i), `${role}@example.com`);
+      await user.type(screen.getByLabelText(/Password/i), 'password');
+      await user.click(screen.getByRole('button', { name: /Sign in/i }));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith(expected));
+      unmount();
+    }
+  });
 });

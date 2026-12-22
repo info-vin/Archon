@@ -18,8 +18,9 @@ const AuthPage: React.FC = () => {
     setErrorMessage(null);
 
     try {
-      await login({ email, password });
-      navigate('/');
+      const loggedInUser = await login({ email, password });
+      const role = (loggedInUser?.role || '').toLowerCase();
+      navigate(role === 'manager' || role === 'admin' || role === 'system_admin' ? '/admin' : '/');
     } catch (error: any) {
       setErrorMessage(error.message || 'An authentication error occurred');
     } finally {

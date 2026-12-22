@@ -7,7 +7,7 @@ export const useAdminPageLogic = () => {
   const isOnlyManager = !isAdmin && (role === 'manager');
   const canManageUsers = isAdmin || role === 'manager';
   
-  const [activeTab, setActiveTab] = useState(isOnlyManager ? 'users' : 'prompts');
+  const [activeTab, setActiveTab] = useState('health');
 
   return {
     activeTab,

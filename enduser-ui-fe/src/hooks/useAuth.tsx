@@ -8,7 +8,7 @@ interface AuthContextType {
   user: Employee | null;
   isAuthenticated: boolean;
   isAdmin: boolean;
-  login: (credentials: any) => Promise<void>;
+  login: (credentials: any) => Promise<Employee | null | void>;
   logout: () => void;
   loading: boolean;
 }
@@ -86,11 +86,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, [syncIdentity]);
 
-  const login = async (credentials: any) => {
+  const login = async (credentials: any): Promise<Employee | null> => {
     loginInFlightRef.current = true;
     try {
       const loggedInUser = await api.login(credentials);
       setUser(loggedInUser);
+      return loggedInUser;
     } finally {
       loginInFlightRef.current = false;
     }
