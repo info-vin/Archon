@@ -993,3 +993,77 @@ async def test_yaml_scenario_runner_blocks_before_auth_hook_when_not_isolated(tm
     assert verdict.passed is False
     assert "stage=isolation_guard" in verdict.detail
     assert hook_calls == 0
+
+
+@pytest.mark.parametrize(
+    "case,payload,expected_statuses,db_count,dom_count,expect_pass,snippet",
+    [
+        (
+            "exact_match",
+            [{"id": "A", "status": "qualified"}, {"id": "B", "status": "new"}],
+            {"A": "qualified", "B": "new"},
+            1,
+            1,
+            True,
+            "count=1",
+        ),
+        (
+            "swapped_status",
+            [{"id": "A", "status": "new"}, {"id": "B", "status": "qualified"}],
+            {"A": "qualified", "B": "new"},
+            1,
+            1,
+            False,
+            "status_map_mismatch",
+        ),
+        (
+            "reordered_valid",
+            [{"id": "B", "status": "new"}, {"id": "A", "status": "qualified"}],
+            {"A": "qualified", "B": "new"},
+            1,
+            1,
+            True,
+            "count=1",
+        ),
+        (
+            "missing_status",
+            [{"id": "A", "status": "qualified"}, {"id": "B", "status": None}],
+            {"A": "qualified", "B": "new"},
+            1,
+            1,
+            False,
+            "missing_or_invalid_status",
+        ),
+    ],
+)
+def test_reconcile_pipeline_status_map_parity(case, payload, expected_statuses, db_count, dom_count, expect_pass, snippet):
+    verdict = scout.reconcile_pipeline_response(
+        200,
+        payload,
+        status_filter="qualified",
+        db_expected_count=db_count,
+        dom_count=dom_count,
+        role_scope_ok=True,
+        expected_ids=set(expected_statuses.keys()),
+        expected_statuses=expected_statuses,
+    )
+    assert verdict.passed is expect_pass, f"{case}: {verdict.detail}"
+    assert snippet in verdict.detail
+
+
+def test_init_db_cli_clean_env_fails_on_isolation_guard_not_import():
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[3]
+    proc = subprocess.run(
+        [sys.executable, "scripts/init_db.py"],
+        cwd=str(repo_root),
+        env={"PATH": "/usr/bin:/bin", "HOME": "/tmp"},
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    output = (proc.stdout or "") + (proc.stderr or "")
+    assert proc.returncode == 1
+    assert "ModuleNotFoundError" not in output
+    assert "missing_target:SUPABASE_DB_SESSION_URL" in output

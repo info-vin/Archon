@@ -9,7 +9,10 @@ from contextlib import contextmanager
 import psycopg2
 from psycopg2.extensions import cursor as PGCursor
 
-from scripts.isolation_guard import check_isolation_targets  # noqa: F401
+try:
+    from scripts.isolation_guard import check_isolation_targets  # noqa: F401
+except ModuleNotFoundError:
+    from isolation_guard import check_isolation_targets  # type: ignore[import-not-found,no-redef]
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("init_db")

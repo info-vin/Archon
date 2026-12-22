@@ -248,6 +248,7 @@ def reconcile_pipeline_response(
     dom_count: int,
     role_scope_ok: bool,
     expected_ids: set[str] | None = None,
+    expected_statuses: dict[str, str] | None = None,
 ) -> Verdict:
     """Reconcile browser /api/marketing/leads or /api/blogs response against DB and DOM."""
     if status_code != 200:
@@ -255,13 +256,20 @@ def reconcile_pipeline_response(
     if not isinstance(payload, list):
         return Verdict(False, "stage=pipeline_schema error=non_list_payload")
     raw_ids: list[str] = []
+    actual_statuses: dict[str, str] = {}
     for row in payload:
         if not isinstance(row, dict):
             return Verdict(False, "stage=pipeline_schema error=non_dict_row")
         rid = row.get("id")
         if not isinstance(rid, str) or not rid.strip():
             return Verdict(False, "stage=pipeline_schema error=missing_or_invalid_id")
-        raw_ids.append(rid.strip())
+        rid_clean = rid.strip()
+        raw_ids.append(rid_clean)
+        if expected_statuses is not None:
+            rstatus = row.get("status")
+            if not isinstance(rstatus, str) or not rstatus.strip():
+                return Verdict(False, "stage=pipeline_schema error=missing_or_invalid_status")
+            actual_statuses[rid_clean] = rstatus.strip().lower()
     unique_ids = set(raw_ids)
     if len(raw_ids) != len(unique_ids):
         return Verdict(
@@ -275,6 +283,13 @@ def reconcile_pipeline_response(
             False,
             f"stage=pipeline_ids id_set_mismatch expected={sorted(expected_ids)} actual={sorted(unique_ids)}",
         )
+    if expected_statuses is not None:
+        norm_expected = {str(k).strip(): str(v).strip().lower() for k, v in expected_statuses.items()}
+        if actual_statuses != norm_expected:
+            return Verdict(
+                False,
+                f"stage=pipeline_status status_map_mismatch expected={norm_expected} actual={actual_statuses}",
+            )
     if len(payload) == 0 and db_expected_count > 0:
         return Verdict(False, f"stage=pipeline_data api_empty_db_nonempty db={db_expected_count}")
     api_count = sum(
@@ -1096,6 +1111,15 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
                         f"{observer.summary(primary_path=primary_path, dom_rendered=True)}",
                     )
                 pl_status, pl_payload, pl_req_id = pipeline_responses[-1]
+                scoped_status_map = (
+                    {
+                        str(r["id"]).strip(): str(r.get("status") or "").strip().lower()
+                        for r in scoped_rows
+                        if isinstance(r, dict) and r.get("id")
+                    }
+                    if metric != "tasks"
+                    else None
+                )
                 role_scope_ok = False
                 if isinstance(pl_payload, list) and scoped_ids is not None:
                     valid_ids = [
@@ -1112,6 +1136,7 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
                     dom_count=dom_count,
                     role_scope_ok=role_scope_ok,
                     expected_ids=scoped_ids,
+                    expected_statuses=scoped_status_map,
                 )
                 api_count = (
                     sum(1 for r in pl_payload if isinstance(r, dict) and str(r.get("status") or "").strip().lower() == metric_name.lower())
@@ -1184,7 +1209,10 @@ class YAMLScenarioRunner:
             or str(self.config.get("mode") or "").strip().lower() in ("scenario", "action")
         )
         if is_write_capable:
-            from scripts.isolation_guard import check_isolation_targets
+            try:
+                from scripts.isolation_guard import check_isolation_targets
+            except ModuleNotFoundError:
+                from isolation_guard import check_isolation_targets  # type: ignore[import-not-found,no-redef]
 
             iso_issues = check_isolation_targets()
             if iso_issues:
