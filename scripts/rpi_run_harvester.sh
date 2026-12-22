@@ -97,12 +97,15 @@ if not wf_path.exists():
     sys.exit(0)
 
 text = wf_path.read_text(encoding="utf-8")
-m = re.search(r"cron:\s*['\"](\d+)\s+(\d+)\s+\*\s+\*\s+\*['\"]", text)
+m = re.search(r"^\s*-\s*cron:\s*['\"](\d+)\s+(\d+)\s+\*\s+\*\s+\*['\"]", text, re.MULTILINE)
 if not m:
     print(f"[WARN] Could not parse daily UTC cron in {wf_path}; keeping existing crontab.")
     sys.exit(0)
 
 utc_min, utc_hour = int(m.group(1)), int(m.group(2))
+if not (0 <= utc_min <= 59 and 0 <= utc_hour <= 23):
+    print(f"[WARN] Invalid UTC cron hour/minute ({utc_hour}:{utc_min}) in {wf_path}; keeping existing crontab.")
+    sys.exit(0)
 tpe = datetime(2026, 1, 1, utc_hour, utc_min, tzinfo=timezone.utc).astimezone(ZoneInfo("Asia/Taipei"))
 target_expr = f"{tpe.minute} {tpe.hour} * * *"
 

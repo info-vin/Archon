@@ -633,3 +633,38 @@ class TestPhase72LivenessLoop:
                 max_delay_secs=0.02,
                 http_client=mock_timeout_client,
             )
+
+    @pytest.mark.asyncio
+    async def test_run_harvester_waits_for_ready_before_harvesting(self) -> None:
+        events: list[str] = []
+
+        async def _fake_wait(*_args: object, **_kwargs: object) -> bool:
+            events.append("wait")
+            return True
+
+        async def _fake_harvest(*_args: object, **_kwargs: object) -> list[JobData]:
+            events.append("harvest")
+            return []
+
+        cfg = load_harvester_config(dry_run=True, keywords_arg="AI")
+        with (
+            patch("scripts.grok_vm_lead_harvester.wait_for_api_ready", side_effect=_fake_wait),
+            patch("scripts.grok_vm_lead_harvester.harvest_jobs", side_effect=_fake_harvest),
+        ):
+            res = await run_harvester(cfg, wait_for_ready=True)
+
+        assert res["status"] == "dry_run"
+        assert events == ["wait", "harvest"]
+
+        mock_harvest = AsyncMock()
+        with (
+            patch(
+                "scripts.grok_vm_lead_harvester.wait_for_api_ready",
+                side_effect=TimeoutError("Backend not ready"),
+            ),
+            patch("scripts.grok_vm_lead_harvester.harvest_jobs", mock_harvest),
+            pytest.raises(TimeoutError, match="Backend not ready"),
+        ):
+            await run_harvester(cfg, wait_for_ready=True)
+
+        mock_harvest.assert_not_awaited()

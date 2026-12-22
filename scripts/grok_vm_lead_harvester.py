@@ -484,7 +484,7 @@ async def wait_for_api_ready(
                     f"Backend not ready at {health_url} after {timeout_secs:.0f}s ({attempt} attempts; last={reason})"
                 )
 
-            capped = min(max_delay_secs, base_delay_secs * (2 ** (attempt - 1)))
+            capped = min(max_delay_secs, base_delay_secs * (2 ** min(attempt - 1, 20)))
             delay = min(remaining, random.uniform(min(base_delay_secs, capped), capped))
             logger.info(
                 "Waiting for backend readiness (%s, attempt %d); retrying in %.1fs",
