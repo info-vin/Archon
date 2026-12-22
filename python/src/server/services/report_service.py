@@ -225,85 +225,24 @@ class ReportService(BaseRepository):
         self, *, sys_prompt_key: str, context_text: str, draft: str, min_score: int, score: int, reasons: list[str], label: str
     ) -> str | None:
         """Perform a single targeted Gemini rewrite when a summary misses its quality gate."""
-        try:
-            from google import genai
-            from google.genai import types
+        from src.server.services.report_guardrail import rewrite_summary_once
 
-            from src.server.config.model_ssot import SYSTEM_MODELS
-            from src.server.services.llm.gemini_client import generate_content_with_fallback
-            from src.server.services.prompt_service import prompt_service
-
-            sys_p = prompt_service.get_prompt(sys_prompt_key)
-            rewrite_prompt = (
-                f"原始數據上下文：\n{context_text}\n\n初稿報告：\n{draft}\n\n"
-                f"[品質門禁退回（目前 {score}/{min_score} 分）— 請一次改寫補齊以下缺口，嚴禁出現「未追蹤」]：\n"
-                + "; ".join(reasons)
-            )
-            rw_resp = await generate_content_with_fallback(
-                model=SYSTEM_MODELS["DEFAULT_TEXT"],
-                contents=rewrite_prompt,
-                config=types.GenerateContentConfig(system_instruction=sys_p),
-                client_cls=genai.Client,
-                context_label=label,
-            )
-            return rw_resp.text.strip() if rw_resp.text else None
-        except Exception as rw_err:
-            logger.warning(f"ReportService: Quality rewrite ({label}) failed: {rw_err}")
-            return None
-
-    async def run_two_layer_report_gate(
-        self,
-        *,
-        content: str,
-        context_text: str,
-        l1_score_fn: Any,
-        min_score: int,
-        max_rewrite_attempts: int,
-        sys_prompt_key: str,
-        label: str,
-        enable_fact_judge: bool = True,
-    ) -> tuple[str, bool, dict[str, Any]]:
-        """Delegate 4-stage Format->Fact->Repair+KeepBetter->Audit gate to report_guardrail."""
-        from src.server.core.health import get_build_sha
-        from src.server.services.report_guardrail import run_two_layer_report_gate as _run_gate
-
-        return await _run_gate(
-            content=content,
-            context_text=context_text,
-            l1_score_fn=l1_score_fn,
-            rewrite_fn=lambda draft, score, reasons: self._rewrite_summary_once(
-                sys_prompt_key=sys_prompt_key,
-                context_text=context_text,
-                draft=draft,
-                min_score=min_score,
-                score=score,
-                reasons=reasons,
-                label=label,
-            ),
-            min_score=min_score,
-            max_rewrite_attempts=max_rewrite_attempts,
-            label=label,
-            enable_fact_judge=enable_fact_judge,
-            git_sha=get_build_sha(),
+        return await rewrite_summary_once(
+            sys_prompt_key=sys_prompt_key, context_text=context_text, draft=draft,
+            min_score=min_score, score=score, reasons=reasons, label=label,
         )
 
     async def enforce_daily_quality_gate_with_audit(
         self, content: str, context_text: str = ""
     ) -> tuple[str, bool, dict[str, Any]]:
         """Score Daily Executive Summary (>= 85) with L1+L2 gate and return audit payload."""
-        from src.server.schemas.wbr_settings import DailyReportConfig
-        from src.server.services.guardrail_service import GuardrailService
-        from src.server.services.settings_service import load_settings_model
+        from src.server.services.report_guardrail import enforce_daily_report_gate
 
-        cfg = load_settings_model(DailyReportConfig, self.supabase_client)
-        return await self.run_two_layer_report_gate(
+        return await enforce_daily_report_gate(
+            supabase_client=self.supabase_client,
             content=content,
             context_text=context_text,
-            l1_score_fn=lambda txt: GuardrailService.score_daily_report(txt, context_text=context_text, config=cfg),
-            min_score=cfg.daily_min_send_score,
-            max_rewrite_attempts=cfg.daily_max_rewrite_attempts,
-            sys_prompt_key=PromptNameEnum.WORKFLOW_SUPERVISOR_DAILY.value,
-            label="ReportService.daily_quality_rewrite",
+            rewrite_fn=self._rewrite_summary_once,
         )
 
     async def enforce_daily_quality_gate(self, content: str, context_text: str = "") -> str:
@@ -315,30 +254,14 @@ class ReportService(BaseRepository):
         self, title_prefix: str, output_str: str, context_md: str
     ) -> tuple[str, bool, dict[str, Any] | None]:
         """Enforce >= 95 two-layer quality gate for Weekly WBR and Monthly MBR summaries."""
-        if "Top Cost Drivers:" not in context_md or title_prefix not in ("Weekly", "Monthly"):
-            return output_str, True, None
+        from src.server.services.report_guardrail import enforce_map_reduce_report_gate
 
-        from src.server.schemas.wbr_settings import MonthlyReportConfig, WBRBenchmarkConfig
-        from src.server.services.guardrail_service import GuardrailService
-        from src.server.services.settings_service import load_settings_model
-
-        if title_prefix == "Weekly":
-            w_cfg = load_settings_model(WBRBenchmarkConfig, self.supabase_client)
-            min_score, max_rw = w_cfg.wbr_min_send_score, w_cfg.wbr_max_rewrite_attempts
-            score_fn = lambda txt: GuardrailService.score_wbr_report(txt, context_text=context_md, config=w_cfg)  # noqa: E731
-        else:
-            m_cfg = load_settings_model(MonthlyReportConfig, self.supabase_client)
-            min_score, max_rw = m_cfg.monthly_min_send_score, m_cfg.monthly_max_rewrite_attempts
-            score_fn = lambda txt: GuardrailService.score_monthly_report(txt, context_text=context_md, config=m_cfg)  # noqa: E731
-
-        return await self.run_two_layer_report_gate(
-            content=output_str,
-            context_text=context_md,
-            l1_score_fn=score_fn,
-            min_score=min_score,
-            max_rewrite_attempts=max_rw,
-            sys_prompt_key=PromptNameEnum.MAP_REDUCE_SUPERVISOR_PROMPT.value,
-            label=f"ReportService.{title_prefix.lower()}_quality_rewrite",
+        return await enforce_map_reduce_report_gate(
+            supabase_client=self.supabase_client,
+            title_prefix=title_prefix,
+            output_str=output_str,
+            context_md=context_md,
+            rewrite_fn=self._rewrite_summary_once,
         )
 
     async def _execute_map_reduce_summary(self, days: int, title_prefix: str, prompt_key: str) -> None:

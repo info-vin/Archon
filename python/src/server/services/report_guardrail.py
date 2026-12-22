@@ -221,16 +221,9 @@ def score_monthly_report(
 
 
 async def run_two_layer_report_gate(
-    *,
-    content: str,
-    context_text: str,
-    l1_score_fn: Any,
-    rewrite_fn: Any,
-    min_score: int,
-    max_rewrite_attempts: int,
-    label: str,
-    enable_fact_judge: bool = True,
-    git_sha: str = "unknown",
+    *, content: str, context_text: str, l1_score_fn: Any, rewrite_fn: Any,
+    min_score: int, max_rewrite_attempts: int, label: str,
+    enable_fact_judge: bool = True, git_sha: str = "unknown",
 ) -> tuple[str, bool, dict[str, Any]]:
     """Execute Format (L1) -> Fact (L2) -> Targeted Repair+KeepBetter -> Audit payload."""
     from datetime import UTC, datetime
@@ -269,15 +262,98 @@ async def run_two_layer_report_gate(
             "; ".join(best_reasons),
         )
     audit: dict[str, Any] = {
-        "initial_score": initial_score,
-        "final_score": best_score,
-        "min_score": min_score,
-        "passed": passed,
-        "rewritten": rewritten,
-        "kept_rewrite": kept_rewrite,
-        "layer2_used": l2_used,
-        "reasons": best_reasons,
-        "git_sha": git_sha,
+        "initial_score": initial_score, "final_score": best_score, "min_score": min_score,
+        "passed": passed, "rewritten": rewritten, "kept_rewrite": kept_rewrite,
+        "layer2_used": l2_used, "reasons": best_reasons, "git_sha": git_sha,
         "evaluated_at": datetime.now(UTC).isoformat(),
     }
     return best_text, passed, audit
+
+
+async def rewrite_summary_once(
+    *, sys_prompt_key: str, context_text: str, draft: str, min_score: int, score: int, reasons: list[str], label: str
+) -> str | None:
+    """Perform a single targeted Gemini rewrite when a summary misses its quality gate."""
+    try:
+        from google import genai
+        from google.genai import types
+
+        from ..config.model_ssot import SYSTEM_MODELS
+        from .llm.gemini_client import generate_content_with_fallback
+        from .prompt_service import prompt_service
+
+        sys_p = prompt_service.get_prompt(sys_prompt_key)
+        rewrite_prompt = (
+            f"原始數據上下文：\n{context_text}\n\n初稿報告：\n{draft}\n\n"
+            f"[品質門禁退回（目前 {score}/{min_score} 分）— 請一次改寫補齊以下缺口，嚴禁出現「未追蹤」]：\n"
+            + "; ".join(reasons)
+        )
+        rw_resp = await generate_content_with_fallback(
+            model=SYSTEM_MODELS["DEFAULT_TEXT"], contents=rewrite_prompt,
+            config=types.GenerateContentConfig(system_instruction=sys_p),
+            client_cls=genai.Client, context_label=label,
+        )
+        return rw_resp.text.strip() if rw_resp.text else None
+    except Exception as rw_err:
+        logger.warning(f"ReportGuardrail: Quality rewrite ({label}) failed: {rw_err}")
+        return None
+
+
+async def enforce_daily_report_gate(
+    *, supabase_client: Any, content: str, context_text: str, rewrite_fn: Any
+) -> tuple[str, bool, dict[str, Any]]:
+    """Run two-layer >=85 Daily Executive Summary gate using DailyReportConfig SSOT."""
+    from ..core.health import get_build_sha
+    from .settings_service import load_settings_model
+    from .shared_constants import PromptNameEnum
+
+    cfg = load_settings_model(DailyReportConfig, supabase_client)
+
+    def _score_daily(txt: str) -> tuple[int, list[str]]:
+        return score_daily_report(txt, context_text=context_text, config=cfg)
+
+    return await run_two_layer_report_gate(
+        content=content, context_text=context_text, l1_score_fn=_score_daily,
+        rewrite_fn=lambda draft, score, reasons: rewrite_fn(
+            sys_prompt_key=PromptNameEnum.WORKFLOW_SUPERVISOR_DAILY.value, context_text=context_text,
+            draft=draft, min_score=cfg.daily_min_send_score, score=score, reasons=reasons,
+            label="ReportService.daily_quality_rewrite",
+        ),
+        min_score=cfg.daily_min_send_score, max_rewrite_attempts=cfg.daily_max_rewrite_attempts,
+        label="ReportService.daily_quality_rewrite", git_sha=get_build_sha(),
+    )
+
+
+async def enforce_map_reduce_report_gate(
+    *, supabase_client: Any, title_prefix: str, output_str: str, context_md: str, rewrite_fn: Any
+) -> tuple[str, bool, dict[str, Any] | None]:
+    """Run two-layer >=95 gate for Weekly WBR and Monthly MBR summaries."""
+    if "Top Cost Drivers:" not in context_md or title_prefix not in ("Weekly", "Monthly"):
+        return output_str, True, None
+
+    from ..core.health import get_build_sha
+    from .settings_service import load_settings_model
+    from .shared_constants import PromptNameEnum
+
+    if title_prefix == "Weekly":
+        w_cfg = load_settings_model(WBRBenchmarkConfig, supabase_client)
+        min_score, max_rw = w_cfg.wbr_min_send_score, w_cfg.wbr_max_rewrite_attempts
+
+        def _score_fn(txt: str) -> tuple[int, list[str]]:
+            return score_wbr_report(txt, context_text=context_md, config=w_cfg)
+    else:
+        m_cfg = load_settings_model(MonthlyReportConfig, supabase_client)
+        min_score, max_rw = m_cfg.monthly_min_send_score, m_cfg.monthly_max_rewrite_attempts
+
+        def _score_fn(txt: str) -> tuple[int, list[str]]:
+            return score_monthly_report(txt, context_text=context_md, config=m_cfg)
+
+    label = f"ReportService.{title_prefix.lower()}_quality_rewrite"
+    return await run_two_layer_report_gate(
+        content=output_str, context_text=context_md, l1_score_fn=_score_fn,
+        rewrite_fn=lambda draft, score, reasons: rewrite_fn(
+            sys_prompt_key=PromptNameEnum.MAP_REDUCE_SUPERVISOR_PROMPT.value, context_text=context_md,
+            draft=draft, min_score=min_score, score=score, reasons=reasons, label=label,
+        ),
+        min_score=min_score, max_rewrite_attempts=max_rw, label=label, git_sha=get_build_sha(),
+    )
