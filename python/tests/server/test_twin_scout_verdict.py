@@ -934,3 +934,62 @@ def test_init_db_isolation_guard():
         "ARCHON_API_URL": "http://127.0.0.1:8181",
     }
     assert init_db.check_isolation_targets(local_env) == []
+
+
+@pytest.mark.parametrize(
+    "case,payload,expected_ids,db_count,dom_count,expect_pass,snippet",
+    [
+        ("exact_ab", [{"id": "A", "status": "qualified"}, {"id": "B", "status": "qualified"}], {"A", "B"}, 2, 2, True, "count=2"),
+        ("dup_aa", [{"id": "A", "status": "qualified"}, {"id": "A", "status": "qualified"}], {"A", "B"}, 2, 2, False, "duplicate_ids"),
+        ("missing_none", [{"id": "A", "status": "qualified"}, {"id": None, "status": "qualified"}], {"A", "B"}, 2, 2, False, "missing_or_invalid_id"),
+        ("mismatch_ac", [{"id": "A", "status": "qualified"}, {"id": "C", "status": "qualified"}], {"A", "B"}, 2, 2, False, "id_set_mismatch"),
+        ("empty_ok", [], set(), 0, 0, True, "count=0"),
+        ("wrong_status", [{"id": "A", "status": "qualified"}, {"id": "B", "status": "archived"}], {"A", "B"}, 2, 2, False, "count_mismatch"),
+    ],
+)
+def test_reconcile_pipeline_id_integrity(case, payload, expected_ids, db_count, dom_count, expect_pass, snippet):
+    verdict = scout.reconcile_pipeline_response(
+        200,
+        payload,
+        status_filter="qualified",
+        db_expected_count=db_count,
+        dom_count=dom_count,
+        role_scope_ok=True,
+        expected_ids=expected_ids,
+    )
+    assert verdict.passed is expect_pass, f"{case}: {verdict.detail}"
+    assert snippet in verdict.detail
+
+
+@pytest.mark.asyncio
+async def test_yaml_scenario_runner_blocks_before_auth_hook_when_not_isolated(tmp_path, monkeypatch):
+    scenario_file = tmp_path / "write_scenario.yaml"
+    scenario_file.write_text(
+        "name: Write Test\n"
+        "mode: scenario\n"
+        "hooks:\n"
+        "  before_auth:\n"
+        "    - type: python_function\n"
+        "      module: fake_mod\n"
+        "      function: seed\n"
+        "steps: []\n",
+        encoding="utf-8",
+    )
+    hook_calls = 0
+
+    class _FakeMod:
+        @staticmethod
+        def seed():
+            nonlocal hook_calls
+            hook_calls += 1
+
+    monkeypatch.setenv("SUPABASE_URL", "https://prod.supabase.co")
+    monkeypatch.delenv("SUPABASE_DB_SESSION_URL", raising=False)
+    monkeypatch.setattr(scout.importlib, "import_module", lambda _name: _FakeMod)
+
+    runner = scout.YAMLScenarioRunner(str(scenario_file), None, "model", False, True)
+    verdict, video = await runner.run()
+    assert video is None
+    assert verdict.passed is False
+    assert "stage=isolation_guard" in verdict.detail
+    assert hook_calls == 0

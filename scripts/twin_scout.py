@@ -246,20 +246,40 @@ def reconcile_pipeline_response(
     status_filter: str,
     db_expected_count: int,
     dom_count: int,
-    role_scope_ok: bool = True,
+    role_scope_ok: bool,
+    expected_ids: set[str] | None = None,
 ) -> Verdict:
     """Reconcile browser /api/marketing/leads or /api/blogs response against DB and DOM."""
     if status_code != 200:
         return Verdict(False, f"stage=pipeline_http http_{status_code} expected=200")
     if not isinstance(payload, list):
         return Verdict(False, "stage=pipeline_schema error=non_list_payload")
+    raw_ids: list[str] = []
+    for row in payload:
+        if not isinstance(row, dict):
+            return Verdict(False, "stage=pipeline_schema error=non_dict_row")
+        rid = row.get("id")
+        if not isinstance(rid, str) or not rid.strip():
+            return Verdict(False, "stage=pipeline_schema error=missing_or_invalid_id")
+        raw_ids.append(rid.strip())
+    unique_ids = set(raw_ids)
+    if len(raw_ids) != len(unique_ids):
+        return Verdict(
+            False,
+            f"stage=pipeline_ids duplicate_ids total={len(raw_ids)} unique={len(unique_ids)}",
+        )
     if not role_scope_ok:
         return Verdict(False, "stage=pipeline_scope role_scope_mismatch")
+    if expected_ids is not None and unique_ids != set(expected_ids):
+        return Verdict(
+            False,
+            f"stage=pipeline_ids id_set_mismatch expected={sorted(expected_ids)} actual={sorted(unique_ids)}",
+        )
     if len(payload) == 0 and db_expected_count > 0:
         return Verdict(False, f"stage=pipeline_data api_empty_db_nonempty db={db_expected_count}")
     api_count = sum(
         1 for row in payload
-        if isinstance(row, dict) and str(row.get("status") or "").strip().lower() == status_filter.strip().lower()
+        if str(row.get("status") or "").strip().lower() == status_filter.strip().lower()
     )
     if api_count != db_expected_count or dom_count != api_count:
         return Verdict(
@@ -1078,8 +1098,12 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
                 pl_status, pl_payload, pl_req_id = pipeline_responses[-1]
                 role_scope_ok = False
                 if isinstance(pl_payload, list) and scoped_ids is not None:
-                    api_ids = {str(r["id"]) for r in pl_payload if isinstance(r, dict) and r.get("id")}
-                    role_scope_ok = api_ids.issubset(scoped_ids)
+                    valid_ids = [
+                        r["id"].strip()
+                        for r in pl_payload
+                        if isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"].strip()
+                    ]
+                    role_scope_ok = len(valid_ids) == len(pl_payload) and set(valid_ids) == scoped_ids
                 pl_verdict = reconcile_pipeline_response(
                     pl_status,
                     pl_payload,
@@ -1087,6 +1111,7 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
                     db_expected_count=expected,
                     dom_count=dom_count,
                     role_scope_ok=role_scope_ok,
+                    expected_ids=scoped_ids,
                 )
                 api_count = (
                     sum(1 for r in pl_payload if isinstance(r, dict) and str(r.get("status") or "").strip().lower() == metric_name.lower())
@@ -1153,6 +1178,18 @@ class YAMLScenarioRunner:
 
         # Pre-hooks
         hooks = self.config.get("hooks", {})
+        is_write_capable = (
+            bool(hooks.get("before_auth"))
+            or bool(self.config.get("auth"))
+            or str(self.config.get("mode") or "").strip().lower() in ("scenario", "action")
+        )
+        if is_write_capable:
+            from scripts.isolation_guard import check_isolation_targets
+
+            iso_issues = check_isolation_targets()
+            if iso_issues:
+                return Verdict(False, f"stage=isolation_guard blocked={iso_issues}"), None
+
         if "before_auth" in hooks:
             for hook in hooks["before_auth"]:
                 if hook["type"] == "python_function":
