@@ -14,12 +14,40 @@ logger = logging.getLogger("init_db")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("src.server.services.auth_service").setLevel(logging.ERROR)
 
+_REQUIRED_ISOLATION_VARS = (
+    "SUPABASE_DB_SESSION_URL",
+    "SUPABASE_DB_URL",
+    "SUPABASE_URL",
+    "ENDUSER_UI_URL",
+    "ARCHON_API_URL",
+)
+_PROD_HOST_MARKERS = ("supabase.co", "hf.space", "vercel.app")
+
+
+def check_isolation_targets(env: dict[str, str] | None = None) -> list[str]:
+    """Validate all target URLs point to isolated non-production environments."""
+    src = env if env is not None else dict(os.environ)
+    issues: list[str] = []
+    if str(src.get("FORCE_PROD_INIT") or "").strip().lower() == "true":
+        issues.append("force_prod_init_forbidden")
+    for key in _REQUIRED_ISOLATION_VARS:
+        val = str(src.get(key) or "").strip()
+        if not val:
+            issues.append(f"missing_target:{key}")
+            continue
+        low = val.lower()
+        if any(marker in low for marker in _PROD_HOST_MARKERS):
+            issues.append(f"production_target_forbidden:{key}")
+    return issues
+
+
 DB_URL = os.getenv("SUPABASE_DB_SESSION_URL") or os.getenv("SUPABASE_DB_URL")
 
-if DB_URL and "supabase.co" in DB_URL and os.getenv("FORCE_PROD_INIT") != "true":
-    logger.error("🚨 致命錯誤：偵測到遠端生產環境 URL (supabase.co)，拒絕執行初始化或遷移操作。")
-    logger.error("如果要強制執行，請設定環境變數 FORCE_PROD_INIT=true")
-    sys.exit(1)
+if __name__ == "__main__":
+    _isolation_issues = check_isolation_targets()
+    if _isolation_issues:
+        logger.error("🚨 致命錯誤：隔離檢查失敗，拒絕執行初始化或遷移操作：%s", ", ".join(_isolation_issues))
+        sys.exit(1)
 
 
 try:

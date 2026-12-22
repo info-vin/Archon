@@ -628,3 +628,158 @@ def test_reconcile_system_overview_parity_contract(case, status_code, payload, e
     )
     assert verdict.passed is expect_pass, f"{case}: {verdict.detail}"
     assert snippet in verdict.detail
+
+
+def test_probe_versions_require_expected_shas():
+    responses_match = {
+        "https://fe.example/version.json": (200, '{"git_sha": "bbbbbbb"}'),
+        "https://api.example/health": (200, '{"git_sha": "bbbbbbb"}'),
+    }
+    responses_split = {
+        "https://fe.example/version.json": (200, '{"git_sha": "bbbbbbb"}'),
+        "https://api.example/health": (200, '{"git_sha": "aaaaaaa"}'),
+    }
+
+    unpinned = scout.probe_versions(
+        "https://fe.example",
+        "https://api.example",
+        fetcher=lambda url: responses_match[url],
+        scout_sha="bbbbbbb",
+        require_expected=True,
+    )
+    assert unpinned["version_ok"] is False
+    assert "expected_frontend_sha_missing" in unpinned["version_issues"]
+    assert "expected_api_sha_missing" in unpinned["version_issues"]
+    assert "UNVERIFIED" in scout.format_version_header(unpinned)
+
+    split = scout.probe_versions(
+        "https://fe.example",
+        "https://api.example",
+        expected_frontend_sha="bbbbbbb",
+        expected_api_sha="bbbbbbb",
+        fetcher=lambda url: responses_split[url],
+        scout_sha="bbbbbbb",
+        require_expected=True,
+    )
+    assert split["version_ok"] is False
+    assert any("api_sha_mismatch" in str(x) for x in split["version_issues"])
+
+    aligned = scout.probe_versions(
+        "https://fe.example",
+        "https://api.example",
+        expected_frontend_sha="bbbbbbb",
+        expected_api_sha="bbbbbbb",
+        fetcher=lambda url: responses_match[url],
+        scout_sha="bbbbbbb",
+        require_expected=True,
+    )
+    assert aligned["version_ok"] is True
+    assert "VERIFIED" in scout.format_version_header(aligned)
+
+
+def test_reconcile_system_overview_duplicate_ids_and_active_dom():
+    dup_payload = {
+        "status": "healthy",
+        "rag": {"status": "healthy"},
+        "errors_24h": 0,
+        "cost_24h": 0.0,
+        "timestamp": "2026-12-22T00:00:00Z",
+        "active_agents": [
+            {"id": "a", "name": "A", "status": "active"},
+            {"id": "a", "name": "A2", "status": "standby"},
+        ],
+    }
+    dup_verdict = scout.reconcile_system_overview_response(
+        200, dup_payload, expected_agent_ids={"a"}, dom_registered_text="1 registered system entities"
+    )
+    assert dup_verdict.passed is False
+    assert "duplicate_agent_ids" in dup_verdict.detail
+
+    valid_payload = {
+        "status": "healthy",
+        "rag": {"status": "healthy"},
+        "errors_24h": 0,
+        "cost_24h": 0.0,
+        "timestamp": "2026-12-22T00:00:00Z",
+        "active_agents": [
+            {"id": "a", "name": "A", "status": "active"},
+            {"id": "b", "name": "B", "status": "standby"},
+        ],
+    }
+    active_mismatch = scout.reconcile_system_overview_response(
+        200,
+        valid_payload,
+        expected_agent_ids={"a", "b"},
+        dom_registered_text="2 registered system entities",
+        dom_active_count=2,
+    )
+    assert active_mismatch.passed is False
+    assert "dom_active_mismatch" in active_mismatch.detail
+
+    zero_payload = {
+        **valid_payload,
+        "active_agents": [
+            {"id": "a", "name": "A", "status": "standby"},
+            {"id": "b", "name": "B", "status": "standby"},
+        ],
+    }
+    zero_ok = scout.reconcile_system_overview_response(
+        200,
+        zero_payload,
+        expected_agent_ids={"a", "b"},
+        dom_registered_text="2 registered system entities",
+        dom_active_count=0,
+    )
+    assert zero_ok.passed is True
+    assert "active=0" in zero_ok.detail
+
+
+@pytest.mark.parametrize(
+    "case,status_code,payload,db_count,dom_count,role_scope_ok,expect_pass,snippet",
+    [
+        ("http_500", 500, {"error": "boom"}, 2, 0, True, False, "http_500"),
+        ("empty_api_nonempty_db", 200, [], 2, 0, True, False, "api_empty_db_nonempty"),
+        ("wrong_role_scope", 200, [{"id": "1", "status": "qualified"}, {"id": "2", "status": "qualified"}], 2, 2, False, False, "role_scope_mismatch"),
+        ("pagination_mismatch", 200, [{"id": "1", "status": "qualified"}], 2, 1, True, False, "count_mismatch"),
+        ("legitimate_empty", 200, [], 0, 0, True, True, "count=0"),
+    ],
+)
+def test_reconcile_pipeline_response_contract(case, status_code, payload, db_count, dom_count, role_scope_ok, expect_pass, snippet):
+    verdict = scout.reconcile_pipeline_response(
+        status_code,
+        payload,
+        status_filter="qualified",
+        db_expected_count=db_count,
+        dom_count=dom_count,
+        role_scope_ok=role_scope_ok,
+    )
+    assert verdict.passed is expect_pass, f"{case}: {verdict.detail}"
+    assert snippet in verdict.detail
+
+
+def test_init_db_isolation_guard():
+    from scripts import init_db
+
+    bad_env = {
+        "SUPABASE_DB_SESSION_URL": "postgresql://u:p@db.prod.supabase.co:5432/postgres",
+        "SUPABASE_DB_URL": "postgresql://u:p@localhost:54322/postgres",
+        "SUPABASE_URL": "https://prod.supabase.co",
+        "ENDUSER_UI_URL": "https://archon-enduser.vercel.app",
+        "ARCHON_API_URL": "https://chiawei6-myrmidon.hf.space",
+        "FORCE_PROD_INIT": "true",
+    }
+    issues = init_db.check_isolation_targets(bad_env)
+    assert any("force_prod_init_forbidden" in i for i in issues)
+    assert any("SUPABASE_DB_SESSION_URL" in i for i in issues)
+    assert any("SUPABASE_URL" in i for i in issues)
+    assert any("ENDUSER_UI_URL" in i for i in issues)
+    assert any("ARCHON_API_URL" in i for i in issues)
+
+    local_env = {
+        "SUPABASE_DB_SESSION_URL": "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
+        "SUPABASE_DB_URL": "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
+        "SUPABASE_URL": "http://127.0.0.1:54321",
+        "ENDUSER_UI_URL": "http://127.0.0.1:5173",
+        "ARCHON_API_URL": "http://127.0.0.1:8181",
+    }
+    assert init_db.check_isolation_targets(local_env) == []

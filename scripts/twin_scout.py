@@ -180,6 +180,7 @@ def reconcile_system_overview_response(
     *,
     expected_agent_ids: set[str],
     dom_registered_text: str,
+    dom_active_count: int | None = None,
 ) -> Verdict:
     """Reconcile browser /api/stats/system-overview response against Agent Registry SSOT and DOM."""
     import re
@@ -203,7 +204,10 @@ def reconcile_system_overview_response(
         for a in agents
     ):
         return Verdict(False, "stage=overview_schema error=invalid_active_agents")
-    actual_ids = {str(a["id"]).strip() for a in agents}
+    id_list = [str(a["id"]).strip() for a in agents]
+    actual_ids = set(id_list)
+    if len(id_list) != len(actual_ids):
+        return Verdict(False, f"stage=overview_ids duplicate_agent_ids total={len(id_list)} unique={len(actual_ids)}")
     if actual_ids != set(expected_agent_ids):
         return Verdict(
             False,
@@ -219,10 +223,45 @@ def reconcile_system_overview_response(
             f"stage=overview_dom dom_count_mismatch expected={len(actual_ids)} observed={dom_count}",
         )
     active_count = sum(1 for a in agents if str(a.get("status")).strip().lower() == "active")
+    if dom_active_count is not None and dom_active_count != active_count:
+        return Verdict(
+            False,
+            f"stage=overview_dom dom_active_mismatch expected={active_count} observed={dom_active_count}",
+        )
     return Verdict(
         True,
         f"status={biz_status} registered={len(actual_ids)} active={active_count} ids_match=True",
     )
+
+
+def reconcile_pipeline_response(
+    status_code: int,
+    payload: object,
+    *,
+    status_filter: str,
+    db_expected_count: int,
+    dom_count: int,
+    role_scope_ok: bool = True,
+) -> Verdict:
+    """Reconcile browser /api/marketing/leads or /api/blogs response against DB and DOM."""
+    if status_code != 200:
+        return Verdict(False, f"stage=pipeline_http http_{status_code} expected=200")
+    if not isinstance(payload, list):
+        return Verdict(False, "stage=pipeline_schema error=non_list_payload")
+    if not role_scope_ok:
+        return Verdict(False, "stage=pipeline_scope role_scope_mismatch")
+    if len(payload) == 0 and db_expected_count > 0:
+        return Verdict(False, f"stage=pipeline_data api_empty_db_nonempty db={db_expected_count}")
+    api_count = sum(
+        1 for row in payload
+        if isinstance(row, dict) and str(row.get("status") or "").strip().lower() == status_filter.strip().lower()
+    )
+    if api_count != db_expected_count or dom_count != api_count:
+        return Verdict(
+            False,
+            f"stage=pipeline_count count_mismatch api={api_count} db={db_expected_count} dom={dom_count}",
+        )
+    return Verdict(True, f"status={status_filter} count={api_count} scope_ok=True")
 
 
 async def finish(result, filename, *, local_report=False):
@@ -352,6 +391,7 @@ def probe_versions(
     scout_sha: str | None = None,
     git_dirty: bool | None = None,
     scout_digest: str | None = None,
+    require_expected: bool = False,
 ) -> dict[str, object]:
     """Identify deployed frontend/API versions and local code digest without guessing."""
     import json
@@ -413,6 +453,8 @@ def probe_versions(
             mismatches.append(f"{label}_sha_unknown")
         elif not sha_pattern.match(actual_clean):
             mismatches.append(f"{label}_sha_invalid(actual={actual_clean})")
+        elif require_expected:
+            mismatches.append(f"expected_{label}_sha_missing")
 
     mismatches: list[str] = []
     _validate_component_sha("frontend", fe_sha, expected_frontend_sha)
@@ -943,6 +985,15 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
                     break
                 await asyncio.sleep(0.05)
             dom_text = (await label.inner_text()).strip()
+            dom_active_count: int | None = None
+            try:
+                card_text = await label.locator("xpath=ancestor::div[2]").inner_text()
+                import re as _re
+                active_m = _re.search(r"Active Agents\s+(\d+)", card_text)
+                if active_m:
+                    dom_active_count = int(active_m.group(1))
+            except Exception:
+                dom_active_count = None
             observed = dom_text
             if not overview_responses:
                 return Verdict(
@@ -953,7 +1004,11 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
                 )
             ov_status, ov_payload = overview_responses[-1]
             reconcile = reconcile_system_overview_response(
-                ov_status, ov_payload, expected_agent_ids=expected_ids, dom_registered_text=dom_text
+                ov_status,
+                ov_payload,
+                expected_agent_ids=expected_ids,
+                dom_registered_text=dom_text,
+                dom_active_count=dom_active_count,
             )
             if not reconcile.passed:
                 return Verdict(
@@ -1262,6 +1317,7 @@ async def run_scout_session():
             api_base,
             expected_frontend_sha=os.getenv("EXPECTED_FRONTEND_SHA") or None,
             expected_api_sha=os.getenv("EXPECTED_API_SHA") or None,
+            require_expected=not args.local_report,
         )
         version_header = format_version_header(version_info)
         results = {}
