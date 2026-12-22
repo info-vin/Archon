@@ -34,12 +34,13 @@ async def test_supervisor_routes_to_workflow_engine(mock_workflow_engine, mock_t
 
 
 @pytest.mark.asyncio
+@patch("src.server.services.report_service.report_service.enforce_daily_quality_gate_with_audit", new_callable=AsyncMock)
 @patch("src.server.services.report_service.report_service.send_summary_telegram", new_callable=AsyncMock)
 @patch("src.server.services.projects.task_service.task_service", new_callable=AsyncMock)
 @patch("src.server.services.agent_service.AgentService._award_agent_xp", new_callable=AsyncMock)
 @patch("httpx.AsyncClient.post", new_callable=AsyncMock)
 async def test_workflow_engine_dispatches_telegram_on_daily_summary_completion(
-    mock_post, mock_award_xp, mock_task_service, mock_send_telegram
+    mock_post, mock_award_xp, mock_task_service, mock_send_telegram, mock_daily_gate
 ):
     from unittest.mock import MagicMock
 
@@ -53,6 +54,7 @@ async def test_workflow_engine_dispatches_telegram_on_daily_summary_completion(
         "description": "Daily details",
         "feature": TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY,
     }
+    mock_daily_gate.return_value = ("Charlie's complete summary", True, {"final_score": 92, "passed": True})
 
     resp = MagicMock()
     resp.status_code = 200
@@ -67,6 +69,15 @@ async def test_workflow_engine_dispatches_telegram_on_daily_summary_completion(
     agent_service = AgentService()
     await agent_service._run_workflow_engine_task(task_id, mock_task_data, agent_id)
 
+    mock_daily_gate.assert_awaited_once()
+    mock_task_service.update_task.assert_awaited_with(
+        task_id,
+        {
+            "description": "Charlie's complete summary",
+            "status": "done",
+            "metadata": {"quality_audit": {"final_score": 92, "passed": True}, "held_for_review": False},
+        },
+    )
     mock_send_telegram.assert_awaited_once_with(
         title_prefix="Daily",
         content="Charlie's complete summary",
@@ -115,13 +126,14 @@ async def test_workflow_engine_fallback_telegram_on_failure(
 
 
 @pytest.mark.asyncio
+@patch("src.server.services.report_service.report_service.enforce_daily_quality_gate_with_audit", new_callable=AsyncMock)
 @patch("src.server.services.report_service.report_service.send_summary_telegram", new_callable=AsyncMock)
 @patch("src.server.services.projects.task_service.task_service", new_callable=AsyncMock)
 @patch("src.server.services.agent_service.AgentService._award_agent_xp", new_callable=AsyncMock)
 @patch("src.agents.workflow.engine.WorkflowEngine.run_workflow", new_callable=AsyncMock)
 @patch("httpx.AsyncClient.post", new_callable=AsyncMock)
 async def test_workflow_engine_in_process_fallback_on_network_error(
-    mock_post, mock_inproc_run, mock_award_xp, mock_task_service, mock_send_telegram
+    mock_post, mock_inproc_run, mock_award_xp, mock_task_service, mock_send_telegram, mock_daily_gate
 ):
     import httpx
 
@@ -135,6 +147,11 @@ async def test_workflow_engine_in_process_fallback_on_network_error(
         "description": "Daily metrics for fallback",
         "feature": TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY,
     }
+    mock_daily_gate.return_value = (
+        "Markdown table executive summary via in-process fallback",
+        True,
+        {"final_score": 90, "passed": True},
+    )
 
     # Simulate HTTP network error to 8052
     mock_post.side_effect = httpx.ConnectError("Connection refused to archon-agents:8052")
@@ -153,8 +170,15 @@ async def test_workflow_engine_in_process_fallback_on_network_error(
     # In-process engine must be called
     mock_inproc_run.assert_awaited_once()
 
-    # Task must be marked done
-    mock_task_service.update_task.assert_awaited_with(task_id, {"status": "done"})
+    # Task must be updated with final gated summary and audit metadata
+    mock_task_service.update_task.assert_awaited_with(
+        task_id,
+        {
+            "description": "Markdown table executive summary via in-process fallback",
+            "status": "done",
+            "metadata": {"quality_audit": {"final_score": 90, "passed": True}, "held_for_review": False},
+        },
+    )
 
     # Telegram must be sent with success output
     mock_send_telegram.assert_awaited_once_with(
