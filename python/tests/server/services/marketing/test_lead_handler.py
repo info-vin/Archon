@@ -171,3 +171,19 @@ async def test_promote_reset_and_score_branches(monkeypatch: pytest.MonkeyPatch)
         MagicMock(side_effect=RuntimeError("settings down")),
     )
     assert await scorer.calculate_lead_score("Founder") == 40
+
+
+async def test_list_leads_allows_loop_progress_during_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    from threading import Event
+
+    loop = asyncio.get_running_loop()
+    progressed = Event()
+    handler = LeadHandler(FakeSupabase())
+
+    def delayed_query(*args, **kwargs):
+        loop.call_soon_threadsafe(progressed.set)
+        assert progressed.wait(timeout=1), "event loop blocked by synchronous lead query"
+        return True, {"data": []}
+
+    monkeypatch.setattr(handler, "execute_query", delayed_query)
+    assert await handler.list_leads(user_id="sales-1", role="sales") == []

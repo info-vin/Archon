@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Any
 
@@ -23,7 +24,7 @@ class LeadHandler(BaseRepository):
             q = q.or_(f"assigned_sales_id.eq.{user_id},assigned_sales_id.is.null")
         query = q.order("created_at", desc=True)
 
-        success, res = self.execute_query(query, "Failed to fetch leads")
+        success, res = await self.execute_query_async(query, "Failed to fetch leads")
         rows = res.get("data", []) if success and isinstance(res, dict) else []
         if not rows:
             return []
@@ -34,7 +35,8 @@ class LeadHandler(BaseRepository):
         from ..settings_service import load_settings_model
         from ..shared_constants import LeadStatusEnum
 
-        threshold_days = max(1, load_settings_model(WBRBenchmarkConfig, self.supabase_client).wbr_max_stalled_days)
+        settings = await asyncio.to_thread(load_settings_model, WBRBenchmarkConfig, self.supabase_client)
+        threshold_days = max(1, settings.wbr_max_stalled_days)
         now = datetime.now(UTC)
         enriched: list[dict] = []
         for row in rows:
