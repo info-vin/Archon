@@ -72,18 +72,15 @@ class SystemOverviewResponse(BaseModel):
 @router.get("/system-overview", response_model=SystemOverviewResponse, dependencies=[Depends(requires_permission(TASK_READ_TEAM))])
 async def get_system_overview() -> SystemOverviewResponse:
     try:
-        return SystemOverviewResponse(**(await stats_service.get_system_health_overview()))
+        overview = await stats_service.get_system_health_overview()
     except Exception as e:
         logger.error(f"Failed system overview: {e}")
-        return SystemOverviewResponse(
-            status="unknown",
-            rag={},
-            errors_24h=0,
-            active_agents=[],
-            cost_24h=0.0,
-            timestamp="",
-            error=str(e)
-        )
+        raise HTTPException(status_code=503, detail=f"System overview unavailable: {e}") from e
+    if overview.get("status") in ("error", "unknown") or overview.get("error"):
+        err_detail = str(overview.get("error") or f"Invalid system overview status: {overview.get('status')}")
+        logger.error(f"System overview returned degraded error state: {err_detail}")
+        raise HTTPException(status_code=503, detail=err_detail)
+    return SystemOverviewResponse(**overview)
 
 
 class AIUsageResponse(BaseModel):

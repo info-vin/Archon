@@ -75,33 +75,23 @@ class HealthService(BaseRepository):
 
         logger.info("📊 Calculating Composite System Integrity Score (Read-Only)...")
 
-        # Run independent read-only DB probes concurrently
+        # Run independent read-only DB probes concurrently (db reachability and
+        # vector readiness are derived from these two queries to avoid redundant round-trips).
         query_sources = self.supabase_client.table("archon_sources").select("source_id", count="exact")  # 合法
         query_indexed = (
             self.supabase_client.table("archon_crawled_pages")  # 合法
             .select("source_id", count="exact")
             .not_.is_("embedding", "null")
         )
-        probe_q = (
-            self.supabase_client.table("archon_crawled_pages")  # 合法
-            .select("id")
-            .not_.is_("embedding", "null")
-            .limit(1)
-        )
-        db_ok, (success, res), (idx_success, idx_res), (probe_ok, probe_res) = await asyncio.gather(
-            self.check_db_health(),
+        (success, res), (idx_success, idx_res) = await asyncio.gather(
             self.execute_query_async(query_sources, "Error counting sources", require_data=False),
             self.execute_query_async(query_indexed, "Error counting indexed sources", require_data=False),
-            self.execute_query_async(probe_q, "Probe indexed vector readiness", require_data=False),
         )
+        db_ok = success
         db_score = 15.0 if db_ok else 0.0
 
         if not db_ok:
-            return {"status": "unhealthy", "score": 0.0, "details": {"error": "Critical: Database connection lost."}}
-
-        if not success:
-            logger.error("💥 System Integrity Calculation Failed")
-            return {"status": "unhealthy", "score": 0.0, "details": {"error": str(res.get("error") or "Unknown database error")}}
+            return {"status": "unhealthy", "score": 0.0, "details": {"error": str(res.get("error") or "Critical: Database connection lost.")}}
 
         total_count = int(res.get("count") or 0)
         data = res.get("data")
@@ -118,8 +108,7 @@ class HealthService(BaseRepository):
         else:
             alignment_score = 70.0
 
-        probe_rows = probe_res.get("data", []) if probe_ok and isinstance(probe_res, dict) else []
-        search_ok = bool(probe_ok and (len(probe_rows) > 0 or total_count == 0))
+        search_ok = bool(idx_success and (indexed_count > 0 or total_count == 0))
         search_score = 15.0 if search_ok else 0.0
 
         # 4. Composite Score
