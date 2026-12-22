@@ -302,7 +302,6 @@ class AgentService:
         from ..services.shared_constants import TaskFeatureEnum
 
         logger = get_logger(__name__)
-        await task_service.update_task(task_id, {"status": "done"})
         save_payload = {"content": final_result, "messages": messages, "step_count": step_count}
         await task_service.save_agent_output(task_id, save_payload, agent_id)
         await self._award_agent_xp(agent_id, task_data, str(final_result))
@@ -316,12 +315,13 @@ class AgentService:
             gated_daily, passed, audit = await report_service.enforce_daily_quality_gate_with_audit(
                 str(final_result), str(task_data.get("description", ""))
             )
+            existing_meta = task_data.get("metadata") if isinstance(task_data.get("metadata"), dict) else {}
             await task_service.update_task(
                 task_id,
                 {
                     "description": gated_daily,
                     "status": "done" if passed else "review",
-                    "metadata": {"quality_audit": audit, "held_for_review": not passed},
+                    "metadata": {**existing_meta, "quality_audit": audit, "held_for_review": not passed},
                 },
             )
             if passed:
@@ -333,6 +333,7 @@ class AgentService:
         else:
             from .system.telegram_bot_gateway import telegram_bot_gateway
 
+            await task_service.update_task(task_id, {"status": "done"})
             await telegram_bot_gateway.notify_task_completion(
                 task_id=task_id, task_title=task_title, content=str(final_result), success=True
             )

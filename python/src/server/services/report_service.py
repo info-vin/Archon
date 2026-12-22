@@ -264,6 +264,7 @@ class ReportService(BaseRepository):
         enable_fact_judge: bool = True,
     ) -> tuple[str, bool, dict[str, Any]]:
         """Delegate 4-stage Format->Fact->Repair+KeepBetter->Audit gate to report_guardrail."""
+        from src.server.core.health import get_build_sha
         from src.server.services.report_guardrail import run_two_layer_report_gate as _run_gate
 
         return await _run_gate(
@@ -283,6 +284,7 @@ class ReportService(BaseRepository):
             max_rewrite_attempts=max_rewrite_attempts,
             label=label,
             enable_fact_judge=enable_fact_judge,
+            git_sha=get_build_sha(),
         )
 
     async def enforce_daily_quality_gate_with_audit(

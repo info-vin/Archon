@@ -62,9 +62,15 @@ async def _check_database_schema() -> dict[str, Any]:
         return {"valid": True, "message": f"Schema check inconclusive: {str(e)}"}
 
 
+def get_build_sha() -> str:
+    """Return the deployed build SHA from ARCHON_BUILD_SHA SSOT env var."""
+    return os.getenv("ARCHON_BUILD_SHA", "").strip() or "unknown"
+
+
 async def check_system_health() -> dict[str, Any]:
     """Core health check logic shared between /health and /api/health."""
-    git_sha = os.getenv("ARCHON_BUILD_SHA", "").strip() or None
+    raw_sha = get_build_sha()
+    git_sha = None if raw_sha == "unknown" else raw_sha
     # Check if initialization is complete
     if not app_state.initialization_complete:
         return {
