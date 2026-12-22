@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -81,7 +82,7 @@ class SystemMetrics(BaseRepository):
 
         daily_costs = await TokenUsageService.get_daily_cost(days=days)
         try:
-            raw_settings = SettingsService(self.supabase).get_all_settings()
+            raw_settings = await asyncio.to_thread(SettingsService(self.supabase).get_all_settings)
             budget_cfg = BudgetConfig.model_validate(raw_settings)
         except Exception:
             budget_cfg = BudgetConfig()

@@ -89,3 +89,87 @@ async def test_system_overview_avoids_n_plus_one_sync_agent_and_scheduler_querie
     assert clockwork["status"] == "active"
     job_a = next(j for j in clockwork["jobs_snapshot"] if j["id"] == "job_a")
     assert job_a["last_run"] == "2026-12-22T07:00:00+00:00"
+
+
+@pytest.mark.asyncio
+async def test_agent_xp_stats_avoids_n_plus_one_sync_agent_lookups() -> None:
+    """get_agent_xp_stats must batch archon_agents once instead of calling sync get_agent_config/get_agent_uuid."""
+    from src.server.services.stats.performance import PerformanceManager
+
+    pm = PerformanceManager.__new__(PerformanceManager)
+    pm.supabase = MagicMock()
+    pm.execute_query_async = AsyncMock(
+        side_effect=[
+            (True, {"data": [{"details": {"agent_name": "Archon MarketBot", "xp_change": 10}}]}),
+            (True, {"data": []}),
+            (True, {"data": [{"user_id": "uuid-mb", "cost_usd": 0.5}]}),
+            (True, {"data": [{"id": "uuid-mb", "agent_key": "market-bot", "name": "Archon MarketBot"}]}),
+        ]
+    )
+
+    with (
+        patch("src.server.services.agent_registry.get_agent_config", side_effect=AssertionError("sync call")),
+        patch("src.server.services.agent_registry.get_agent_uuid", side_effect=AssertionError("sync call")),
+    ):
+        stats = await pm.get_agent_xp_stats()
+
+    assert len(stats) == 1
+    assert stats[0]["agent_id"] == "ai-market-bot"
+    assert stats[0]["total_xp"] == 10
+    assert stats[0]["total_cost"] == 0.5
+
+
+@pytest.mark.asyncio
+async def test_ai_usage_settings_and_visit_prompt_list_use_async_paths() -> None:
+    """get_detailed_ai_usage, list_logs, and list_prompts must not block the event loop."""
+    from src.server.services.prompt_service import PromptService
+    from src.server.services.stats.domains.system_metrics import SystemMetrics
+    from src.server.services.visit_log_service import VisitLogService
+
+    def _slow_all_settings() -> dict[str, str]:
+        time.sleep(0.2)
+        return {"WEEKLY_BUDGET_THRESHOLD": "10.0"}
+
+    sm = SystemMetrics.__new__(SystemMetrics)
+    sm.supabase = MagicMock()
+    fake_settings = MagicMock()
+    fake_settings.get_all_settings.side_effect = _slow_all_settings
+
+    max_gap = 0.0
+    stop = asyncio.Event()
+
+    async def _ticker() -> None:
+        nonlocal max_gap
+        last = time.perf_counter()
+        while not stop.is_set():
+            await asyncio.sleep(0.02)
+            now = time.perf_counter()
+            max_gap = max(max_gap, now - last)
+            last = now
+
+    with (
+        patch("src.server.services.token_usage_service.TokenUsageService.get_daily_cost", AsyncMock(return_value=[])),
+        patch("src.server.services.settings_service.SettingsService", return_value=fake_settings),
+    ):
+        t = asyncio.create_task(_ticker())
+        await asyncio.sleep(0.03)
+        res = await sm.get_detailed_ai_usage(days=30)
+        stop.set()
+        await t
+
+    assert res["budget_limit"] > 0
+    assert max_gap < 0.15, f"Event loop blocked for {max_gap:.3f}s during get_detailed_ai_usage"
+
+    vl = VisitLogService.__new__(VisitLogService)
+    vl.supabase_client = MagicMock()
+    vl.execute_query = MagicMock(side_effect=AssertionError("sync execute_query forbidden in list_logs"))  # type: ignore[method-assign]
+    vl.execute_query_async = AsyncMock(return_value=(True, {"data": []}))  # type: ignore[method-assign]
+    ok_vl, rows_vl = await vl.list_logs()
+    assert ok_vl is True and rows_vl == []
+
+    ps = PromptService.__new__(PromptService)
+    ps.supabase_client = MagicMock()
+    ps.execute_query = MagicMock(side_effect=AssertionError("sync execute_query forbidden in list_prompts"))  # type: ignore[method-assign]
+    ps.execute_query_async = AsyncMock(return_value=(True, {"data": []}))  # type: ignore[method-assign]
+    ok_ps, res_ps = await ps.list_prompts()
+    assert ok_ps is True and res_ps["prompts"] == []

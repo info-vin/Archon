@@ -89,7 +89,7 @@ class VisitLogService(BaseRepository):
             q = q.eq("user_id", user_id)
         query = q.order("created_at", desc=True)
 
-        success, res = self.execute_query(query, "Failed to list logs")
+        success, res = await self.execute_query_async(query, "Failed to list logs")
         if not success or not isinstance(res, dict):
             return success, str(res)
 

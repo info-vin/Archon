@@ -247,16 +247,28 @@ class PerformanceManager(BaseRepository):
             name_to_overrides = {r.get("name"): r.get("permission_overrides", {}) for r in o_data}
 
             success_c, cost_res = await self.execute_query_async(self.supabase.table("token_usage").select("user_id, cost_usd"), "Get token usage") # 合法
-            from ..agent_registry import FALLBACK_AGENT_CONFIG, get_agent_config, get_agent_uuid
+            from ..agent_registry import FALLBACK_AGENT_CONFIG
+
+            agents_ok, agents_res = await self.execute_query_async(
+                self.supabase.table("archon_agents").select("id, agent_key, name"),  # 合法
+                "Fetch agents for XP stats",
+                require_data=False,
+            )
+            db_agents = {
+                str(row["agent_key"]): row
+                for row in (agents_res.get("data") or [] if agents_ok and isinstance(agents_res, dict) else [])
+                if isinstance(row, dict) and row.get("agent_key")
+            }
 
             agent_id_to_name: dict[str, str] = {}
             agent_entries: list[tuple[str, str, str | None]] = []
-            for key in FALLBACK_AGENT_CONFIG:
-                config = get_agent_config(key)
-                if not config:
+            for key, fallback_cfg in FALLBACK_AGENT_CONFIG.items():
+                row = db_agents.get(key)
+                if not row:
                     continue
-                name = str(config.get("name", "Unknown"))
-                u_id = get_agent_uuid(key)
+                name = str(row.get("name") or fallback_cfg.get("name") or "Unknown")
+                raw_id = row.get("id")
+                u_id = str(raw_id) if raw_id else None
                 if u_id:
                     agent_id_to_name[u_id] = name
                 agent_entries.append((key, name, u_id))

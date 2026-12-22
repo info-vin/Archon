@@ -101,7 +101,7 @@ class PromptService(BaseRepository):
     async def list_prompts(self) -> tuple[bool, PromptListDTO]:
         """List all system prompts from the database."""
         query = self.supabase_client.table("archon_prompts").select("*")  # 合法
-        success, result = self.execute_query(query, "Failed to list prompts")
+        success, result = await self.execute_query_async(query, "Failed to list prompts")
         if success:
             return True, cast(PromptListDTO, {"prompts": result.get("data", [])})
         return False, cast(PromptListDTO, result)
