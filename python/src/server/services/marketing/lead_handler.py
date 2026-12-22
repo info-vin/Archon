@@ -19,23 +19,25 @@ class LeadHandler(BaseRepository):
         super().__init__(supabase_client)
 
     async def list_leads(self, user_id: str | None = None, role: str | None = None) -> list[dict]:
-        q = self.supabase_client.table("leads").select("*")  # 合法
-        if role == "sales" and user_id:
-            q = q.or_(f"assigned_sales_id.eq.{user_id},assigned_sales_id.is.null")
-        query = q.order("created_at", desc=True)
-
-        success, res = await self.execute_query_async(query, "Failed to fetch leads")
-        rows = res.get("data", []) if success and isinstance(res, dict) else []
-        if not rows:
-            return []
-
         from datetime import UTC, datetime
 
         from ...schemas.wbr_settings import WBRBenchmarkConfig
         from ..settings_service import load_settings_model
         from ..shared_constants import LeadStatusEnum
 
-        settings = await asyncio.to_thread(load_settings_model, WBRBenchmarkConfig, self.supabase_client)
+        q = self.supabase_client.table("leads").select("*")  # 合法
+        if role == "sales" and user_id:
+            q = q.or_(f"assigned_sales_id.eq.{user_id},assigned_sales_id.is.null")
+        query = q.order("created_at", desc=True)
+
+        (success, res), settings = await asyncio.gather(
+            self.execute_query_async(query, "Failed to fetch leads"),
+            asyncio.to_thread(load_settings_model, WBRBenchmarkConfig, self.supabase_client),
+        )
+        rows = res.get("data", []) if success and isinstance(res, dict) else []
+        if not rows:
+            return []
+
         threshold_days = max(1, settings.wbr_max_stalled_days)
         now = datetime.now(UTC)
         enriched: list[dict] = []
