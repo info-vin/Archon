@@ -254,12 +254,14 @@ def test_get_supabase_client_reuses_thread_local_instance() -> None:
     fake_cfg = SimpleNamespace(supabase_url="https://example.supabase.co", supabase_service_key="k1")
     with (
         patch("src.server.config.config.get_config", return_value=fake_cfg),
-        patch.object(client_manager, "create_client", side_effect=lambda u, k: MagicMock(url=u, key=k)) as mock_create,
+        patch.object(client_manager, "create_client", side_effect=lambda u, k, options=None: MagicMock(url=u, key=k, options=options)) as mock_create,
     ):
         c1 = client_manager.get_supabase_client()
         c2 = client_manager.get_supabase_client()
         assert c1 is c2
         assert mock_create.call_count == 1
+        passed_opts = mock_create.call_args.kwargs.get("options")
+        assert passed_opts is not None and passed_opts.httpx_client is not None
         fake_cfg.supabase_service_key = "k2"
         c3 = client_manager.get_supabase_client()
         assert c3 is not c1

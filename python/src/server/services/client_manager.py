@@ -10,8 +10,9 @@ import time
 from functools import wraps
 from typing import Any
 
+import httpx
 from postgrest._sync.request_builder import SyncQueryRequestBuilder
-from supabase import Client, create_client
+from supabase import Client, ClientOptions, create_client
 
 from ..config.logfire_config import search_logger
 
@@ -31,6 +32,7 @@ def _robust_execute(self: Any, *args: Any, **kwargs: Any) -> Any:
             if "connectionterminated" in err_str or "connection dropped" in err_str or "remote protocol error" in err_str or "eof occurred" in err_str:
                 if attempt < max_retries:
                     search_logger.warning(f"⚠️ Supabase Connection dropped (attempt {attempt + 1}). Retrying...")
+                    _THREAD_LOCAL_CLIENTS.clients = {}
                     time.sleep(0.5 * (2 ** attempt))
                     continue
             raise e
@@ -70,7 +72,8 @@ def get_supabase_client() -> Client:
         return cached
 
     try:
-        client = create_client(url, key)
+        http_client = httpx.Client(http2=False, timeout=httpx.Timeout(20.0, connect=5.0))
+        client = create_client(url, key, options=ClientOptions(httpx_client=http_client))
         cache[cache_key] = client
 
         # Extract project ID from URL for logging purposes only
