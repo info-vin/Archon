@@ -3,6 +3,7 @@ Task Dispatcher Job for Scheduler
 Handles reclamation of stuck tasks and dispatching of recurring tasks.
 """
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 from src.server.config.logfire_config import get_logger
@@ -22,13 +23,13 @@ async def run_task_dispatcher() -> None:
         from src.server.services.settings_service import SettingsService
         from src.server.services.system.telegram_service import telegram_service
 
-        supabase = get_supabase_client()
+        supabase = await asyncio.to_thread(get_supabase_client)
         repo = BaseRepository(supabase)
         settings = SettingsService(supabase)
 
         # 0. Flush Pending Telegram Alerts
         try:
-            success, pending_res = repo.execute_query(
+            success, pending_res = await repo.execute_query_async(
                 supabase.table("archon_tasks")
                 .select("id, description, created_at")
                 .eq("title", "[System] Pending Telegram Alert")
@@ -59,7 +60,7 @@ async def run_task_dispatcher() -> None:
                                 # Ensure timezone aware parsing
                                 task_time = datetime.fromisoformat(created_at_str.replace("Z", "+00:00"))
                                 if datetime.now(UTC) - task_time > timedelta(hours=24):
-                                    repo.execute_query(
+                                    await repo.execute_query_async(
                                         supabase.table("archon_tasks").update({"status": TaskStatusEnum.FAILED.value}).eq("id", t_id),
                                         f"Failed to cancel expired telegram task {t_id}"
                                     )
@@ -70,7 +71,7 @@ async def run_task_dispatcher() -> None:
 
                         is_sent = await telegram_service.send_message(text, parse_mode=p_mode, is_retry=True)
                         if is_sent:
-                            repo.execute_query(
+                            await repo.execute_query_async(
                                 supabase.table("archon_tasks").update({"status": "done"}).eq("id", t_id),
                                 f"Failed to update telegram task {t_id}"
                             )
@@ -79,7 +80,7 @@ async def run_task_dispatcher() -> None:
             logger.error(f"💥 TaskDispatcher: Error flushing telegram queue: {e}")
 
         # 1. Reclaim stuck tasks (Zombie management)
-        raw_settings = settings.get_all_settings()
+        raw_settings = await asyncio.to_thread(settings.get_all_settings)
         try:
             config = TaskDispatcherConfig.model_validate(raw_settings)
         except Exception as e:
@@ -89,7 +90,7 @@ async def run_task_dispatcher() -> None:
         timeout_mins = config.task_reclaim_timeout
         threshold = (datetime.now(UTC) - timedelta(minutes=timeout_mins)).isoformat()
 
-        success, reclaim_res = repo.execute_query(
+        success, reclaim_res = await repo.execute_query_async(
             supabase.table("archon_tasks") # 合法
             .update({"status": "todo", "updated_at": datetime.now(UTC).isoformat()})
             .in_("status", ["processing", "doing"]) # 合法
@@ -106,14 +107,14 @@ async def run_task_dispatcher() -> None:
                 meta = t.get("metadata") if isinstance(t.get("metadata"), dict) else {}
                 reclaim_count = int(meta.get("reclaim_count", 0)) + 1
                 if reclaim_count > config.max_reclaim_retries:
-                    repo.execute_query(
+                    await repo.execute_query_async(
                         supabase.table("archon_tasks")  # 合法
                         .update({"status": TaskStatusEnum.FAILED.value, "metadata": {**meta, "reclaim_count": reclaim_count, "reclaimed_retry": False}})
                         .eq("id", t["id"]),
                         f"Mark task {t['id']} failed after {reclaim_count} reclaims",
                     )
                 else:
-                    repo.execute_query(
+                    await repo.execute_query_async(
                         supabase.table("archon_tasks")  # 合法
                         .update({"metadata": {**meta, "reclaim_count": reclaim_count, "reclaimed_retry": True}})
                         .eq("id", t["id"]),
@@ -128,7 +129,7 @@ async def run_task_dispatcher() -> None:
                     }
                 )
             if log_payloads:
-                repo.execute_query(supabase.table("archon_logs").insert(log_payloads), "Log task reclamation") # 合法
+                await repo.execute_query_async(supabase.table("archon_logs").insert(log_payloads), "Log task reclamation") # 合法
 
             # Send Telegram Alert
             alert_threshold = config.zombie_task_alert_threshold
@@ -139,7 +140,7 @@ async def run_task_dispatcher() -> None:
                 await telegram_service.send_message(alert_msg)
 
         # 2. Dispatch recurring & reclaimed retry tasks
-        success, res = repo.execute_query(
+        success, res = await repo.execute_query_async(
             supabase.table("archon_tasks") # 合法
             .select("id, title, assignee_id, crawler_target_id, metadata")
             .eq("status", "todo")
@@ -157,7 +158,7 @@ async def run_task_dispatcher() -> None:
             task_id = task["id"]
             task_meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             if task_meta.get("reclaimed_retry"):
-                repo.execute_query(
+                await repo.execute_query_async(
                     supabase.table("archon_tasks")  # 合法
                     .update({"metadata": {**task_meta, "reclaimed_retry": False}})
                     .eq("id", task_id),
@@ -180,6 +181,6 @@ async def run_task_dispatcher() -> None:
                 }
             )
         if log_payloads:
-            repo.execute_query(supabase.table("archon_logs").insert(log_payloads), "Log task dispatch") # 合法
+            await repo.execute_query_async(supabase.table("archon_logs").insert(log_payloads), "Log task dispatch") # 合法
     except Exception as e:
         logger.error(f"💥 Clockwork: Task Dispatcher Failed: {e}")

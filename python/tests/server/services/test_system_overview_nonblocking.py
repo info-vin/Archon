@@ -229,3 +229,18 @@ async def test_auth_and_rbac_caches_coalesce_concurrent_cold_requests() -> None:
     assert len(matrices) == 8 and all("manager" in m for m in matrices)
     assert rbac_calls == 1, f"Expected 1 RBAC DB fetch, got {rbac_calls}"
     RBACService._matrix_cache = None
+
+
+@pytest.mark.asyncio
+async def test_format_projects_with_sources_uses_async_query() -> None:
+    """SourceLinkingService.format_projects_with_sources must use execute_query_async."""
+    from src.server.services.projects.source_linking_service import SourceLinkingService
+
+    svc = SourceLinkingService.__new__(SourceLinkingService)
+    svc.supabase_client = MagicMock()
+    svc.execute_query = MagicMock(side_effect=AssertionError("sync execute_query forbidden"))  # type: ignore[method-assign]
+    svc.execute_query_async = AsyncMock(return_value=(True, {"data": []}))  # type: ignore[method-assign]
+    out = await svc.format_projects_with_sources([{"id": "p-1", "title": "P1"}])
+    assert out[0]["technical_sources"] == []
+    assert out[0]["business_sources"] == []
+    svc.execute_query_async.assert_awaited_once()

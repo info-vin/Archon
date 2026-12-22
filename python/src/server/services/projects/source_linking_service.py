@@ -125,7 +125,7 @@ class SourceLinkingService(BaseRepository):
             .select("project_id, source_id, notes")
             .in_("project_id", project_ids)
         )
-        success, result = self.execute_query(query, "Failed to fetch batched project sources")
+        success, result = await self.execute_query_async(query, "Failed to fetch batched project sources")
 
         for p in projects:
             p["technical_sources"] = []

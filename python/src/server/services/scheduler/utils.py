@@ -246,15 +246,15 @@ async def acquire_job_lease_flow(job_id: str, cooldown_secs: int | None = None) 
         from src.server.schemas.scheduler_settings import SchedulerConfig
         from src.server.services.settings_service import SettingsService, load_settings_model
 
-        svc = SettingsService()
+        svc = await asyncio.to_thread(SettingsService)
         resolved_cooldown = (
             cooldown_secs
             if cooldown_secs is not None
-            else load_settings_model(SchedulerConfig, getattr(svc, "supabase_client", None)).scheduler_job_lease_seconds
+            else (await asyncio.to_thread(load_settings_model, SchedulerConfig, getattr(svc, "supabase_client", None))).scheduler_job_lease_seconds
         )
         lease_key = f"SCHEDULER_LEASE_{job_id.upper()}"
         now_utc = datetime.now(UTC)
-        raw = svc.get_setting(lease_key)
+        raw = await asyncio.to_thread(svc.get_setting, lease_key)
         if raw:
             lease_dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
             if (now_utc - lease_dt).total_seconds() < resolved_cooldown:
@@ -265,7 +265,7 @@ async def acquire_job_lease_flow(job_id: str, cooldown_secs: int | None = None) 
 
             bucket = int(now_utc.timestamp() // max(1, resolved_cooldown))
             lock_key = f"SCHEDULER_LOCK_{job_id.upper()}_{bucket}"
-            ok, res = BaseRepository(sb).execute_query(
+            ok, res = await BaseRepository(sb).execute_query_async(
                 sb.table("archon_settings").insert(
                     {"key": lock_key, "value": now_utc.isoformat(), "category": "scheduler_lease"}
                 ),
@@ -275,7 +275,7 @@ async def acquire_job_lease_flow(job_id: str, cooldown_secs: int | None = None) 
                 err_txt = str(res).lower()
                 if "23505" in err_txt or "duplicate" in err_txt or "unique" in err_txt:
                     return False
-        svc.set_setting(lease_key, now_utc.isoformat())
+        await asyncio.to_thread(svc.set_setting, lease_key, now_utc.isoformat())
     except Exception as e:
         logger.debug(f"Scheduler: Lease check skipped for {job_id}: {e}")
     return True
