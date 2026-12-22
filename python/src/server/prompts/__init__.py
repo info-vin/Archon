@@ -168,19 +168,26 @@ ALICE_HYDE_BASELINE_DEFAULT = (
 )
 
 ALICE_LEAD_ICP_CRITERIA: dict[str, str] = {
-    "A": "位於服務區或遠端之 30–300 人非軟體企業（傳統製造、零售電商、生醫、金融服務或研究機構），缺乏內部 AI 團隊且職缺明確需要流程自動化、跨系統串接或顧問級系統導入。",
-    "B": "小型潛客（約 30 人以下）或非軟體企業之獨立數位轉型／自動化／培訓專案（可作為顧問小案切入或轉介）。",
-    "C": "明確排除對象：(1) 同業 AI/LLM 軟體顧問、接案型 SI／ERP 導入商、人力派遣、獵頭顧問、純自動化產線設備商；(2) 本身已有完整研發團隊之高階硬體／網通／IC 設計大廠；(3) 僅徵求內部 MIS / IT Helpdesk / 既有 ERP（如鼎新 Workflow、EasyFlow）維運與資安稽核之職缺；(4) 僅徵求基層行銷美工／電商 N8N 或 ComfyUI 圖文操作員之職缺。",
-    "X": "與 AI／自動化／系統整合顧問商機無關之職缺、教育／補教／學校機構（如補習班、幼兒園、文教事業），或資訊不足無法判斷。",
+    "A": "任何非黑名單產業之 50 人以上企業（或遠端），具備系統架構級、資料／知識治理、評測與安全護欄（Eval/Guardrail）或異質核心系統整合等高複雜度問題，且具備明確決策／顧問主導空間（不限特定產業）。",
+    "B": "非黑名單企業之獨立系統架構改造、技術治理或關鍵流程自動化顧問專案（須具實質技術深度與決策槓桿，不得為單純低階執行）。",
+    "C": "明確排除對象：(1) 同業 AI/LLM 軟體顧問、接案型 SI／ERP 導入商、人力派遣、獵頭顧問、純自動化產線設備商；(2) 本身已有完整研發團隊之高階硬體／網通／IC 設計大廠；(3) 僅徵求內部 MIS / IT Helpdesk / 既有 ERP（如鼎新 Workflow、EasyFlow）維運與資安稽核之職缺；(4) 僅徵求基層執行、行銷美工、單據建檔、客服／報表工具、N8N/Make/ComfyUI 或 LINE Bot 拼裝操作員之職缺。",
+    "X": "與 AI／自動化／系統架構顧問商機無關之職缺、教育／補教／學校機構（如補習班、幼兒園、文教事業），或資訊不足無法判斷。",
 }
 
 ALICE_LEAD_JUDGE_DEFAULT = (
-    "我們是一家 AI 自動化與 Agent 軟體顧問公司。核心能力：\n{core_text}\n\n"
-    "請分析以下職缺：\nTitle: {title}\nDesc: {desc}\n\n"
-    "請依下列 ICP 規則將該公司分類為 A、B、C、X 之一：\n"
+    "我們是一家專注於系統架構、AI 自動化治理與 Agent 軟體顧問的團隊。核心能力：\n{core_text}\n\n"
+    "請分析以下職缺（不限產業，只要問題本質屬系統架構級且非排除黑名單皆可納入）：\n"
+    "Title: {title}\nDesc: {desc}\n\n"
+    "請依下列規則評估：\n"
     + "\n".join(f"- {k}：{v}" for k, v in ALICE_LEAD_ICP_CRITERIA.items())
-    + "\n\n請僅輸出嚴格 JSON（不要加額外說明或 Markdown），格式如下：\n"
-    '{{"category": "A|B|C|X", "confidence": 0.0到1.0之間的數值, "reason": "繁體中文簡短判斷理由"}}'
+    + "\n\n請同時以非補償式正交維度判斷（任一維度屬低階執行或淺層拼裝即否決，不可用公司規模抵銷）：\n"
+    "- role_level: `architect_lead`（系統架構設計、技術選型、跨部門治理、顧問或主管級決策權）｜"
+    "`ic_executor`（寫原型、陪跑教學、日常工具維運、單純執行）｜`unknown`\n"
+    "- tech_depth: `system_architecture`（資料／知識治理、Eval/Guardrail、多代理協調、核心系統整合架構）｜"
+    "`shallow_glue`（以 OCR 建檔、LINE Bot、n8n/Make、報表彙整、單純 LLM API 串接或 Dify 拼裝為主）｜`unknown`\n\n"
+    "請僅輸出嚴格 JSON（不要加額外說明或 Markdown），格式如下：\n"
+    '{{"category": "A|B|C|X", "confidence": 0.0到1.0之間的數值, "role_level": "architect_lead|ic_executor|unknown", '
+    '"tech_depth": "system_architecture|shallow_glue|unknown", "reason": "繁體中文簡短判斷理由"}}'
 )
 
 ALICE_INFER_NEED_DEFAULT = (

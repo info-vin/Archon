@@ -19,16 +19,33 @@ from .helpers.lead_triage import (  # noqa: F401
 logger = get_logger(__name__)
 
 
+RoleLevel = Literal["architect_lead", "ic_executor", "unknown"]
+TechDepth = Literal["system_architecture", "shallow_glue", "unknown"]
+
+
 class LeadJudgeResult(BaseModel):
-    """Structured Layer-2 LLM classification result (Phase 5.14: A/B/C/X + G4 reason)."""
+    """Structured Layer-2 LLM classification result with non-compensatory rubric dimensions."""
 
     category: Literal["A", "B", "C", "X"] = "X"  # 合法
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     reason: str = ""
+    role_level: RoleLevel = "unknown"
+    tech_depth: TechDepth = "unknown"
+    veto_reason: str | None = None
+
+    @property
+    def effective_veto_reason(self) -> str | None:
+        if self.veto_reason:
+            return self.veto_reason
+        if self.role_level == "ic_executor":
+            return "role_level:ic_executor"
+        if self.tech_depth == "shallow_glue":
+            return "tech_depth:shallow_glue"
+        return None
 
     @property
     def is_qualified(self) -> bool:
-        return self.category in ("A", "B")
+        return self.category in ("A", "B") and self.effective_veto_reason is None
 
 
 def parse_judge_response(raw: str | None) -> LeadJudgeResult:
@@ -51,10 +68,30 @@ def parse_judge_response(raw: str | None) -> LeadJudgeResult:
         cat = str(data.get("category", "X")).strip().upper()
         if cat not in ("A", "B", "C", "X"):
             cat = "X"
+        role_raw = str(data.get("role_level", "unknown")).strip().lower()
+        role_level: RoleLevel = (
+            role_raw if role_raw in ("architect_lead", "ic_executor", "unknown") else "unknown"  # type: ignore[assignment]
+        )
+        depth_raw = str(data.get("tech_depth", "unknown")).strip().lower()
+        tech_depth: TechDepth = (
+            depth_raw if depth_raw in ("system_architecture", "shallow_glue", "unknown") else "unknown"  # type: ignore[assignment]
+        )
         raw_conf = float(data.get("confidence", 0.0))
         conf = max(0.0, min(1.0, raw_conf))
         reason = str(data.get("reason") or "").strip() or "No reason provided"
-        return LeadJudgeResult(category=cat, confidence=conf, reason=reason)  # type: ignore[arg-type]
+        veto_reason: str | None = None
+        if role_level == "ic_executor":
+            veto_reason = "role_level:ic_executor"
+        elif tech_depth == "shallow_glue":
+            veto_reason = "tech_depth:shallow_glue"
+        return LeadJudgeResult(
+            category=cat,  # type: ignore[arg-type]
+            confidence=conf,
+            reason=reason,
+            role_level=role_level,
+            tech_depth=tech_depth,
+            veto_reason=veto_reason,
+        )
     except Exception:
         return LeadJudgeResult(category="X", confidence=0.0, reason=f"Unparseable judge output: {text[:120]}")
 
@@ -227,10 +264,15 @@ class LeadEvaluator:
                 criteria=ALICE_LEAD_ICP_CRITERIA,
                 context_type="lead_evaluator_ALICE_LEAD_DECISION",
             )
-            return LeadJudgeResult(
-                category=decision.choice,  # type: ignore[arg-type]
-                confidence=decision.confidence,
-                reason=f"Decisions API ({decision.choice}類, 信心 {decision.confidence:.0%})",
+            if decision.choice in ("C", "X"):
+                return LeadJudgeResult(
+                    category=decision.choice,  # type: ignore[arg-type]
+                    confidence=decision.confidence,
+                    reason=f"Decisions API ({decision.choice}類, 信心 {decision.confidence:.0%})",
+                )
+            logger.info(
+                "LeadEvaluator: Decisions API returned %s; running ALICE_LEAD_JUDGE rubric for role_level/tech_depth gate.",
+                decision.choice,
             )
         except DecisionsUnavailableError as err:
             logger.warning(f"LeadEvaluator: Decisions API unavailable, falling back to ALICE_LEAD_JUDGE: {err}")

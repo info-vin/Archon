@@ -692,7 +692,7 @@ async def test_layer15_filters_freelance_and_piece_rate_jobs() -> None:
         assert ok is False
         assert reason != ""
 
-    good_job = JobData(title="流程自動化工程師", company="正職企業", url="http://test/5", location="台北市內湖區", salary="月薪 70000")
+    good_job = JobData(title="流程自動化工程師", company="正職企業", url="http://test/5", location="台北市內湖區", salary="月薪 70,000元以上")
     ok, reason = check_pre_llm_hard_filters(good_job, cfg)
     assert ok is True
     assert reason == ""

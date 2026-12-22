@@ -237,18 +237,20 @@ class JobBoardService(BaseRepository):
                     )
                     return None
 
-                # Layer 2: Structured LLM Classification A/B/C/X + G4 rejection reason
+                # Layer 2: Structured LLM Classification A/B/C/X + non-compensatory veto
                 judge_result = await self.evaluator.evaluate_lead_structured(job)
-                if judge_result.category == "X":
+                veto_reason = judge_result.effective_veto_reason
+                if judge_result.category == "X" or veto_reason is not None:
+                    tag_suffix = veto_reason or judge_result.category
                     rejected_logs.append(
                         build_triage_rejection_log(
                             stage="layer2_llm_judge",
-                            message_tag=f"layer2_llm_judge:{judge_result.category}",
+                            message_tag=f"layer2_llm_judge:{tag_suffix}",
                             job=job,
                             similarity=round(sim, 4),
                             category=judge_result.category,
                             confidence=judge_result.confidence,
-                            reason=judge_result.reason,
+                            reason=f"{veto_reason} | {judge_result.reason}" if veto_reason else judge_result.reason,
                         )
                     )
                     return None

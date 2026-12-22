@@ -201,6 +201,29 @@ def _is_region_eligible(
     return True
 
 
+def parse_monthly_salary_bounds(salary: str | None) -> tuple[int | None, int | None, bool]:
+    """Parse 104 salary text into (min_monthly, max_monthly, is_open_ended).
+
+    Returns (None, None, False) for negotiable, empty, or unparseable strings.
+    Supports ``萬`` units, ``年薪`` (divided by 12), plain integer amounts, and ``以上`` open-ended floors.
+    """
+    txt = (salary or "").replace(",", "").strip()
+    if not txt or "面議" in txt:
+        return None, None, False
+    is_annual = "年薪" in txt
+    divisor = 12.0 if is_annual else 1.0
+    wan_vals = [float(n) * 10000.0 / divisor for n in re.findall(r"(\d+(?:\.\d+)?)\s*萬", txt)]
+    if wan_vals:
+        vals = [int(round(v)) for v in wan_vals]
+    else:
+        raw_nums = [int(n) for n in re.findall(r"(\d{4,7})", txt)]
+        vals = [int(round(n / divisor)) for n in raw_nums]
+    if not vals:
+        return None, None, False
+    is_open = "以上" in txt and len(vals) == 1
+    return min(vals), max(vals), is_open
+
+
 def _evaluate_hard_filters_and_regions(
     job: JobData,
     cfg: CrawlerJobConfig,
@@ -219,6 +242,17 @@ def _evaluate_hard_filters_and_regions(
     industry_haystack = f"{job.industry or ''} {job.company or ''} {job.title or ''}".lower()
     if any(kw in industry_haystack for kw in exclude_industries):
         return False, "excluded_industry", False, False
+
+    emp_nums = [int(n) for n in re.findall(r"\d+", (job.company_employees or "").replace(",", ""))]
+    if emp_nums and cfg.lead_min_employees > 0 and max(emp_nums) < cfg.lead_min_employees:
+        return False, "company_too_small", False, False
+
+    sal_lo, sal_hi, is_open = parse_monthly_salary_bounds(salary_text)
+    if sal_lo is not None and sal_hi is not None:
+        if is_open and cfg.lead_min_open_salary_floor > 0 and sal_lo < cfg.lead_min_open_salary_floor:
+            return False, "salary_below_floor", False, False
+        if not is_open and cfg.lead_min_monthly_salary_cap > 0 and sal_hi < cfg.lead_min_monthly_salary_cap:
+            return False, "salary_below_cap", False, False
 
     remote_keywords = _split_csv_lower(cfg.dual_track_remote_keywords)
     location_text = job.location or ""
@@ -265,15 +299,12 @@ def detect_title_inflation_warning(
     title_lower = (title or "").lower()
     if not any(kw in title_lower for kw in _split_csv_lower(cfg.david_senior_title_keywords)):
         return None
-    emp_nums = [int(n) for n in re.findall(r"\d+", employees or "")]
+    emp_nums = [int(n) for n in re.findall(r"\d+", (employees or "").replace(",", ""))]
     if emp_nums and max(emp_nums) < cfg.david_title_inflation_min_employees:
         return f"⚠️ 規模與高階頭銜落差警示（規模 {employees}，建議先核實資本額與實際職責）"
     sal_text = salary or ""
-    wan_match = re.search(r"(\d+(?:\.\d+)?)\s*萬", sal_text)
-    if wan_match and float(wan_match.group(1)) * 10000 < cfg.david_title_inflation_min_salary:
-        return f"⚠️ 薪資與高階頭銜落差警示（{sal_text}，建議先核實實際薪資帶）"
-    num_match = re.search(r"(\d[\d,]{3,})", sal_text)
-    if num_match and int(num_match.group(1).replace(",", "")) < cfg.david_title_inflation_min_salary:
+    sal_lo, _, _ = parse_monthly_salary_bounds(sal_text)
+    if sal_lo is not None and sal_lo < cfg.david_title_inflation_min_salary:
         return f"⚠️ 薪資與高階頭銜落差警示（{sal_text}，建議先核實實際薪資帶）"
     return None
 

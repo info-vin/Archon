@@ -182,6 +182,9 @@ class CrawlerJobConfig(BaseModel):
     )
     david_title_inflation_min_employees: int = Field(default=30, alias="DAVID_TITLE_INFLATION_MIN_EMPLOYEES")
     david_title_inflation_min_salary: int = Field(default=60000, alias="DAVID_TITLE_INFLATION_MIN_SALARY")
+    lead_min_employees: int = Field(default=50, alias="LEAD_MIN_EMPLOYEES")
+    lead_min_monthly_salary_cap: int = Field(default=80000, alias="LEAD_MIN_MONTHLY_SALARY_CAP")
+    lead_min_open_salary_floor: int = Field(default=60000, alias="LEAD_MIN_OPEN_SALARY_FLOOR")
     david_negative_archive_reasons: str = Field(
         default="telegram_skipped,user_excluded_tiktok,cost_oriented_company,low_capital_title_inflation",
         alias="DAVID_NEGATIVE_ARCHIVE_REASONS",

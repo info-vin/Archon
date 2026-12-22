@@ -178,3 +178,105 @@ class TestLeadEvaluatorEdgePaths:
         ev.generate_llm_response = AsyncMock(return_value=None)  # type: ignore[method-assign]
         assert await ev.infer_need(job) == "Hiring for AI Lead"
 
+
+class TestPhase74NonCompensatoryRubric:
+    def test_parse_monthly_salary_bounds_and_layer15_option1(self):
+        from src.server.services.crawling.clients.job104_client import JobData
+        from src.server.services.crawling.helpers.lead_triage import (
+            check_pre_llm_hard_filters,
+            parse_monthly_salary_bounds,
+        )
+
+        assert parse_monthly_salary_bounds("月薪60,000~70,000元") == (60000, 70000, False)
+        assert parse_monthly_salary_bounds("月薪70,000元以上") == (70000, 70000, True)
+        assert parse_monthly_salary_bounds("年薪1,200,000元以上") == (100000, 100000, True)
+        assert parse_monthly_salary_bounds("待遇面議") == (None, None, False)
+
+        # < 50 employees blocked
+        ok, reason = check_pre_llm_hard_filters(
+            JobData(title="AI 架構師", company="木兮", location="台北市內湖區", salary="待遇面議", company_employees="25人")
+        )
+        assert (ok, reason) == (False, "company_too_small")
+
+        # Capped < 80k blocked (e.g. 60k-70k)
+        ok, reason = check_pre_llm_hard_filters(
+            JobData(title="AI 應用工程師", company="輝葉", location="台北市松山區", salary="月薪60,000~70,000元", company_employees="400人")
+        )
+        assert (ok, reason) == (False, "salary_below_cap")
+
+        # Open-ended < 60k blocked (e.g. 45k+)
+        ok, reason = check_pre_llm_hard_filters(
+            JobData(title="AI 應用暨系統開發工程師", company="正風", location="台北市中山區", salary="月薪45,000元以上", company_employees="170人")
+        )
+        assert (ok, reason) == (False, "salary_below_floor")
+
+        # Open-ended >= 60k passes (e.g. 70k+)
+        ok, reason = check_pre_llm_hard_filters(
+            JobData(title="AI 架構師", company="拓緯", location="新北市中和區", salary="月薪70,000元以上", company_employees="300人")
+        )
+        assert (ok, reason) == (True, "")
+
+        # Negotiable + >= 50 employees passes
+        ok, reason = check_pre_llm_hard_filters(
+            JobData(title="AI 平台架構師", company="龍星", location="台北市南港區", salary="待遇面議", company_employees="100人")
+        )
+        assert (ok, reason) == (True, "")
+
+    def test_parse_judge_response_non_compensatory_veto(self):
+        veto_ic = parse_judge_response(
+            '{"category": "A", "confidence": 0.9, "role_level": "ic_executor", "tech_depth": "system_architecture", "reason": "陪跑與寫原型"}'
+        )
+        assert veto_ic.category == "A"
+        assert veto_ic.effective_veto_reason == "role_level:ic_executor"
+        assert veto_ic.is_qualified is False
+
+        veto_glue = parse_judge_response(
+            '{"category": "A", "confidence": 0.85, "role_level": "architect_lead", "tech_depth": "shallow_glue", "reason": "僅 OCR 與 LINE Bot"}'
+        )
+        assert veto_glue.effective_veto_reason == "tech_depth:shallow_glue"
+        assert veto_glue.is_qualified is False
+
+        passed = parse_judge_response(
+            '{"category": "A", "confidence": 0.88, "role_level": "architect_lead", "tech_depth": "system_architecture", "reason": "資料治理與護欄架構"}'
+        )
+        assert passed.effective_veto_reason is None
+        assert passed.is_qualified is True
+
+    @pytest.mark.asyncio
+    async def test_evaluate_lead_structured_does_not_bypass_veto_via_decisions_api(self):
+        from types import SimpleNamespace
+
+        from src.server.services.crawling.clients.job104_client import JobData
+        from src.server.services.crawling.lead_evaluator import LeadEvaluator
+
+        ev = LeadEvaluator(rate_limiter=MagicMock())
+        ev.get_core_text = AsyncMock(return_value="core")  # type: ignore[method-assign]
+        ev.generate_llm_response = AsyncMock(  # type: ignore[method-assign]
+            return_value='{"category": "A", "confidence": 0.72, "role_level": "ic_executor", "tech_depth": "shallow_glue", "reason": "n8n 與報表工具"}'
+        )
+
+        job = JobData(title="AI 應用工程師", company="Co", description="n8n OCR")
+        fake_dec_a = SimpleNamespace(choice="A", confidence=0.91)
+        with patch(
+            "src.server.services.llm.decisions_client.decisions_client.classify_choice",
+            AsyncMock(return_value=fake_dec_a),
+        ):
+            res_a = await ev.evaluate_lead_structured(job)
+
+        ev.generate_llm_response.assert_awaited_once()
+        assert res_a.effective_veto_reason == "role_level:ic_executor"
+        assert res_a.is_qualified is False
+
+        # C/X still short-circuits at Decisions API without calling ALICE_LEAD_JUDGE
+        ev.generate_llm_response.reset_mock()
+        fake_dec_c = SimpleNamespace(choice="C", confidence=0.95)
+        with patch(
+            "src.server.services.llm.decisions_client.decisions_client.classify_choice",
+            AsyncMock(return_value=fake_dec_c),
+        ):
+            res_c = await ev.evaluate_lead_structured(job)
+
+        ev.generate_llm_response.assert_not_awaited()
+        assert res_c.category == "C"
+
+
