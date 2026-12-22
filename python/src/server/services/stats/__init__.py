@@ -83,39 +83,55 @@ class StatsService(BaseRepository):
     async def get_system_health_overview(self) -> dict[str, Any]:
         """Consolidated health and performance overview for Admin (1:1 Restoration)."""
         try:
-            from ..health_service import HealthService
-
-            rag_health = await HealthService().check_rag_integrity()
-            one_day_ago = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
-
-            # 1. Error Count
-            success, error_res = await self.execute_query_async(
-                self.supabase.table("archon_logs") # 合法
-                .select("id", count="exact")
-                .eq("level", "ERROR")
-                .gt("created_at", one_day_ago),
-                "Get error count"
-            )
-            error_count = error_res.get("count", 0) if success else 0
-
-            # 2. 24h Cost
-            success_cost, cost_res = await self.execute_query_async(self.supabase.table("token_usage").select("cost_usd").gt("created_at", one_day_ago), "Get token cost") # 合法
-            total_cost_24h = sum(float(r.get("cost_usd", 0)) for r in (cost_res.get("data", []) if success_cost else []))
-
-            # 3. Active Agents
-            one_hour_ago = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-            success_logs, logs_res = await self.execute_query_async(self.supabase.table("archon_logs").select("source").gt("created_at", one_hour_ago), "Get active agents logs") # 合法
-            active_sources = {log["source"] for log in (logs_res.get("data", []) if success_logs else [])}
-            # PERFORMANCE: Extract string conversion outside loop and unroll nested generator
-            active_sources_lower = [s.lower() for s in active_sources]
+            import asyncio
 
             from ..agent_registry import FALLBACK_AGENT_CONFIG
+            from ..health_service import HealthService
+            from ..scheduler_service import scheduler_service
 
-            agents_ok, agents_res = await self.execute_query_async(
-                self.supabase.table("archon_agents").select("agent_key, name, model_tier"),  # 合法
-                "Fetch agents manifest",
-                require_data=False,
+            one_day_ago = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
+            one_hour_ago = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+            last_run_prefix = scheduler_service.last_run_prefix()
+
+            (
+                rag_health,
+                (success, error_res),
+                (success_cost, cost_res),
+                (success_logs, logs_res),
+                (agents_ok, agents_res),
+                (success_db, db_keys_res),
+            ) = await asyncio.gather(
+                HealthService().check_rag_integrity(),
+                self.execute_query_async(
+                    self.supabase.table("archon_logs")  # 合法
+                    .select("id", count="exact")
+                    .eq("level", "ERROR")
+                    .gt("created_at", one_day_ago),
+                    "Get error count",
+                ),
+                self.execute_query_async(
+                    self.supabase.table("token_usage").select("cost_usd").gt("created_at", one_day_ago),  # 合法
+                    "Get token cost",
+                ),
+                self.execute_query_async(
+                    self.supabase.table("archon_logs").select("source").gt("created_at", one_hour_ago),  # 合法
+                    "Get active agents logs",
+                ),
+                self.execute_query_async(
+                    self.supabase.table("archon_agents").select("agent_key, name, model_tier"),  # 合法
+                    "Fetch agents manifest",
+                    require_data=False,
+                ),
+                self.execute_query_async(
+                    self.supabase.table("archon_settings").select("key, value").like("key", f"{last_run_prefix}%"),  # 合法
+                    "Get db keys",
+                ),
             )
+            error_count = error_res.get("count", 0) if success else 0
+            total_cost_24h = sum(float(r.get("cost_usd", 0)) for r in (cost_res.get("data", []) if success_cost else []))
+            active_sources = {log["source"] for log in (logs_res.get("data", []) if success_logs else [])}
+            active_sources_lower = [s.lower() for s in active_sources]
+
             db_agents = {
                 str(row["agent_key"]): row
                 for row in (agents_res.get("data") or [] if agents_ok and isinstance(agents_res, dict) else [])
@@ -130,16 +146,9 @@ class StatsService(BaseRepository):
                 for key, fallback_cfg in FALLBACK_AGENT_CONFIG.items()
             ]
 
-            # 4. Phase 5.1.15: Clockwork Jobs Snapshot (single batched query, zero N+1)
+            # 4. Phase 5.1.15: Clockwork Jobs Snapshot (reuses batched last_run query)
             clockwork_jobs: list[dict[str, Any]] = []
             try:
-                from ..scheduler_service import scheduler_service
-
-                last_run_prefix = scheduler_service.last_run_prefix()
-                success_db, db_keys_res = await self.execute_query_async(
-                    self.supabase.table("archon_settings").select("key, value").like("key", f"{last_run_prefix}%"),  # 合法
-                    "Get db keys",
-                )
                 last_run_rows = db_keys_res.get("data", []) if success_db and isinstance(db_keys_res, dict) else []
                 last_run_map: dict[str, str | None] = {
                     str(row["key"]).replace(last_run_prefix, "").lower(): (

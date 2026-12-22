@@ -219,7 +219,28 @@ class PerformanceManager(BaseRepository):
     async def get_agent_xp_stats(self) -> list[AgentXPStatDTO]:
         """Calculates XP, Success Count, and Total Cost for all agents (Phase 5.5)."""
         try:
-            success_xp, xp_res = await self.execute_query_async(self.supabase.table("archon_logs").select("details").eq("source", "agent_action"), "Get XP logs") # 合法
+            import asyncio
+
+            (
+                (success_xp, xp_res),
+                (success_o, overrides_res),
+                (success_c, cost_res),
+                (agents_ok, agents_res),
+            ) = await asyncio.gather(
+                self.execute_query_async(self.supabase.table("archon_logs").select("details").eq("source", "agent_action"), "Get XP logs"),  # 合法
+                self.execute_query_async(
+                    self.supabase.table("profiles")  # 合法
+                    .select("id, name, role, permission_overrides")
+                    .eq("role", "ai_agent"),
+                    "Get agent overrides",
+                ),
+                self.execute_query_async(self.supabase.table("token_usage").select("user_id, cost_usd"), "Get token usage"),  # 合法
+                self.execute_query_async(
+                    self.supabase.table("archon_agents").select("id, agent_key, name"),  # 合法
+                    "Fetch agents for XP stats",
+                    require_data=False,
+                ),
+            )
             xp_map: dict[str, int] = {}
             success_map: dict[str, int] = {}
 
@@ -227,33 +248,16 @@ class PerformanceManager(BaseRepository):
                 details = row.get("details") or {}
                 name = details.get("agent_name") or details.get("agent_id") or "Unknown Agent"
                 xp_change = int(details.get("xp_change", 0))
-
-                # Accumulate Total XP
                 xp_map[name] = xp_map.get(name, 0) + xp_change
-
-                # Accumulate Success Count (Positive XP Change)
                 if xp_change > 0:
                     success_map[name] = success_map.get(name, 0) + 1
 
-            # Fetch overrides for Level 7 check
-            success_o, overrides_res = await self.execute_query_async(
-                self.supabase.table("profiles") # 合法
-                .select("id, name, role, permission_overrides")
-                .eq("role", "ai_agent"),
-                "Get agent overrides"
-            )
             o_data = overrides_res.get("data", []) if success_o else []
             overrides_map = {r.get("id"): r.get("permission_overrides", {}) for r in o_data}
             name_to_overrides = {r.get("name"): r.get("permission_overrides", {}) for r in o_data}
 
-            success_c, cost_res = await self.execute_query_async(self.supabase.table("token_usage").select("user_id, cost_usd"), "Get token usage") # 合法
             from ..agent_registry import FALLBACK_AGENT_CONFIG
 
-            agents_ok, agents_res = await self.execute_query_async(
-                self.supabase.table("archon_agents").select("id, agent_key, name"),  # 合法
-                "Fetch agents for XP stats",
-                require_data=False,
-            )
             db_agents = {
                 str(row["agent_key"]): row
                 for row in (agents_res.get("data") or [] if agents_ok and isinstance(agents_res, dict) else [])
