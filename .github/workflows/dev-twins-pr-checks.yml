@@ -100,5 +100,8 @@ jobs:
       - name: Typecheck
         run: pnpm exec tsc --noEmit
 
+      - name: UI workflows (MSW, no database)
+        run: pnpm run test:e2e
+
       - name: Vitest
         run: pnpm run test:coverage

@@ -7,7 +7,7 @@ describe('Solutions Page (Phase 4.3)', () => {
   
   it('Authenticated users can access all content including protected reports', async () => {
     // Default setup is Authenticated in e2e.setup
-    renderApp();
+    renderApp(['/dashboard']);
 
     // Navigate to Solutions
     // Wait for sidebar to load
@@ -17,10 +17,10 @@ describe('Solutions Page (Phase 4.3)', () => {
         fireEvent.click(screen.getByText(/Website/i));
     });
     
-    await waitFor(() => expect(screen.getByText(/Managerial Nexus/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/不換掉舊系統/)).toBeInTheDocument());
     
     await act(async () => {
-        fireEvent.click(screen.getByText('Solutions'));
+        fireEvent.click(screen.getByText('解決方案'));
     });
 
     // 1. Verify Overview (Native Component)
@@ -54,13 +54,13 @@ describe('Solutions Page (Phase 4.3)', () => {
     vi.mocked(api.getEmployees).mockRejectedValue(new Error('Unauthorized')); // Ensure other calls don't leak
     if (typeof localStorage !== 'undefined') localStorage.removeItem('user');
 
-    renderApp();
+    renderApp(['/landing']);
 
     // Navigate to Solutions (Start from Landing since not logged in)
-    await waitFor(() => expect(screen.getByText(/Managerial Nexus/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/不換掉舊系統/)).toBeInTheDocument());
     
     await act(async () => {
-        fireEvent.click(screen.getByText('Solutions'));
+        fireEvent.click(screen.getByText('解決方案'));
     });
 
     // 1. Verify Public Content is accessible

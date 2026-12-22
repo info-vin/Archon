@@ -1,4 +1,10 @@
+import { transferableAbortController } from 'node:util';
 import { vi } from 'vitest';
+
+// Node fetch checks the signal's realm before MSW can intercept the request.
+const controller = transferableAbortController();
+vi.stubGlobal('AbortController', controller.constructor);
+vi.stubGlobal('AbortSignal', controller.signal.constructor);
 
 /**
  * SECTION 0: CRITICAL BROWSER POLYFILLS

@@ -158,9 +158,18 @@ export const handlers = [
   ])),
   http.post('*/api/marketing/approvals/:type/:id/:action', () => HttpResponse.json({ success: true })),
   http.get('*/api/admin/users', () => HttpResponse.json(mockAssignableUsers)),
-  http.post('*/api/admin/users', () => HttpResponse.json({ success: true }, { status: 201 })),
+  http.get('*/api/agents/approvals/pending', () => HttpResponse.json([])),
+  http.post('*/api/admin/users', async ({ request }) => {
+    const { name, email, role, status } = await request.json() as Record<string, string>;
+    return HttpResponse.json({ profile: { id: crypto.randomUUID(), name, email, role, status } }, { status: 201 });
+  }),
+  http.patch('*/api/admin/users/:id', async ({ request, params }) => {
+    const user = mockAssignableUsers.find(entry => entry.id === params.id);
+    if (!user) return HttpResponse.json({ detail: 'Unknown user' }, { status: 404 });
+    return HttpResponse.json({ profile: { ...user, ...await request.json() as object } });
+  }),
   http.get('*/api/admin/rbac/matrix', () => HttpResponse.json([])),
-  http.get('*/api/auth/permissions', () => HttpResponse.json([])),
+  http.get('*/api/auth/permissions', () => HttpResponse.json({ permissions: mockUsers.admin.permissions })),
   http.get('*/api/system/logs', () => HttpResponse.json([])),
   http.post('*/api/marketing/blog/draft', () => HttpResponse.json({ title: 'Mock', content: '...', excerpt: '...', references: [] })),
   http.post('*/api/marketing/leads/:id/promote', () => HttpResponse.json({ success: true, vendor_id: 'v-123' })),

@@ -451,3 +451,29 @@ def test_observer_matches_concurrent_same_path_requests_by_identity():
     assert len(obs.events) == 2
     assert obs.events[0]["timing"] == {"wait_ms": 100, "download_ms": 20}
     assert obs.events[1]["timing"] == {"wait_ms": 250, "download_ms": 40}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("passed", [True, False])
+async def test_local_report_preserves_exit_without_external_log(tmp_path, monkeypatch, passed):
+    monkeypatch.chdir(tmp_path)
+    log = AsyncMock()
+    monkeypatch.setattr(scout, "log_twin_diagnosis", log)
+    result = scout.Verdict(passed, "local check")
+    if passed:
+        await scout.finish(result, "report", local_report=True)
+    else:
+        with pytest.raises(SystemExit) as exc:
+            await scout.finish(result, "report", local_report=True)
+        assert exc.value.code == 1
+    log.assert_not_awaited()
+    assert result.status in next(tmp_path.glob(".twin/diagnostics/report_*.md")).read_text()
+
+
+def test_release_number_is_not_a_build_sha():
+    versions = scout.probe_versions(
+        "https://fe.example", "https://api.example",
+        fetcher=lambda url: (200, '{"git_sha":"abcdef0"}' if url.endswith(".json") else '{"version":"20261222"}'),
+    )
+    assert not versions["version_ok"]
+    assert "api_sha_unknown" in versions["version_issues"]

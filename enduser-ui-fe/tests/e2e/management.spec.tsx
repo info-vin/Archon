@@ -2,6 +2,7 @@ import { screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from './e2e.setup';
 import { api } from '../../src/services/api';
+import { createUser } from '../factories/userFactory';
 import { EmployeeRole } from '../../src/types';
 
 // --- TEST SETUP ---
@@ -10,7 +11,7 @@ beforeEach(() => {
 });
 
 test('Manager (Charlie) can access Team Management Panel', async () => {
-    const charlie = { id: 'user-3', name: 'Charlie', role: EmployeeRole.MANAGER };
+    const charlie = createUser({ id: 'user-3', name: 'Charlie', role: EmployeeRole.MANAGER });
     vi.mocked(api.getCurrentUser).mockResolvedValue(charlie as any);
     
     // 3. Mock team data specifically for this test to overcome isolation
@@ -21,8 +22,10 @@ test('Manager (Charlie) can access Team Management Panel', async () => {
 
     renderApp(['/team']);
 
-    expect(await screen.findByRole('heading', { name: /Team Management/i }, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Manager Control Center/i }, { timeout: 3000 })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', {name: /User Management/i}));
     expect(await screen.findByText(/Alice Johnson/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name:/new user/i})).not.toBeInTheDocument();
 });
 
 test('Sales (Alice) is denied access to Team Management Panel', async () => {
@@ -31,7 +34,9 @@ test('Sales (Alice) is denied access to Team Management Panel', async () => {
 
     renderApp(['/team']);
 
-    expect(await screen.findByText(/Access Denied/i, {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', {name: /My Tasks/i})).toBeInTheDocument();
+    expect(screen.queryByRole('link', {name: /Control Center/i})).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /User Management/i})).not.toBeInTheDocument();
 });
 
 test('User can use POBot to refine task description', async () => {

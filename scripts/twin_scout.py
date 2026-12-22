@@ -1,14 +1,14 @@
 import argparse
 import asyncio
 import html
-from dataclasses import dataclass
-from pathlib import Path
-from urllib.parse import urlsplit
 import importlib
 import os
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 from dotenv import load_dotenv
@@ -49,6 +49,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Digital Twin Scout v39.1 - 503 Resistant")
     parser.add_argument("--headless", type=str, default="true")
     parser.add_argument("--mode", type=str, default="audit", choices=["audit", "action", "fanout", "smoke"])
+    parser.add_argument("--local-report", action="store_true", help="Audit only: skip database logging and Telegram")
     parser.add_argument("--public-only", action="store_true", help="Smoke without database or notifications")
     parser.add_argument("--record", type=str, default="false", choices=["true", "false"])
     parser.add_argument("--scenario", type=str, default="", help="Path to YAML scenario file")
@@ -162,13 +163,14 @@ def verify_agent_account_non_interactive(email: str, *, db=None) -> Verdict:
     return Verdict(True, f"role=AGENT profile_exists=True auth_excluded=True tasks={count}")
 
 
-async def finish(result, filename):
+async def finish(result, filename, *, local_report=False):
     report = f"# {result.status}\n\n{result.detail}\n"
     path = Path(".twin/diagnostics") / f"{filename}_{datetime.now():%Y%m%d_%H%M%S_%f}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(report, encoding="utf-8")
     print(path, report)
-    await log_twin_diagnosis(report, result.status)
+    if not local_report:
+        await log_twin_diagnosis(report, result.status)
     if not result.passed:
         raise SystemExit(1)
 
@@ -322,7 +324,6 @@ def probe_versions(
                     payload.get("git_sha")
                     or payload.get("commit_sha")
                     or payload.get("build_sha")
-                    or payload.get("version")
                     or "UNKNOWN"
                 ).strip() or "UNKNOWN"
         except Exception:
@@ -1119,6 +1120,8 @@ async def run_scout_session():
     if args.scenario:
         mode = "scenario"
 
+    if args.local_report and mode != "audit":
+        raise ValueError("--local-report requires audit mode")
     if args.public_only and mode != "smoke":
         raise ValueError("--public-only requires smoke mode")
     if mode == "smoke":
@@ -1134,7 +1137,8 @@ async def run_scout_session():
 
     if mode == "scenario" and not await initialize_services():
         raise RuntimeError("Scout initialization failed")
-    limit_diagnostic_capacity()
+    if not args.local_report:
+        limit_diagnostic_capacity()
     if mode in ("audit", "action"):
         roles = [
             ("MANAGER", "/admin", "agents"),
@@ -1184,7 +1188,7 @@ async def run_scout_session():
             await browser.close()
         aggregated = aggregate([role for role, _, _, _ in personas], results)
         final_passed = aggregated.passed and bool(version_info["version_ok"])
-        await finish(Verdict(final_passed, f"{version_header}\n\n{aggregated.detail}"), "report")
+        await finish(Verdict(final_passed, f"{version_header}\n\n{aggregated.detail}"), "report", local_report=args.local_report)
         return
     if not args.scenario:
         raise ValueError("A YAML scenario is required")

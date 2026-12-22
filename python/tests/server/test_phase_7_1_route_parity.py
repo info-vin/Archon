@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+import pytest
 from fastapi.routing import APIRoute
 
 from src.server.main import app
@@ -24,16 +25,16 @@ def _normalize_be_path(raw: str) -> str:
     return path
 
 
-def test_every_frontend_api_path_exists_on_backend_app() -> None:
-    """Guarantee zero 404 drift between enduser-ui-fe/src/services/api/*.ts and FastAPI routes."""
+def _assert_enduser_routes() -> None:
+    """Check literal callAPI paths and HTTP methods against registered FastAPI routes."""
     repo_root = Path(__file__).resolve().parents[3]
     fe_api_dir = repo_root / "enduser-ui-fe" / "src" / "services" / "api"
     assert fe_api_dir.is_dir()
 
-    be_paths: set[str] = set()
+    be_paths: set[tuple[str, str]] = set()
     for route in app.routes:
         if isinstance(route, APIRoute):
-            be_paths.add(_normalize_be_path(route.path))
+            be_paths.update((method, _normalize_be_path(route.path)) for method in route.methods)
 
     call_pattern = re.compile(r"callAPI(?:<[^>]+>)?\(\s*[`'\"](/api/[^`'\"]+)[`'\"]")
     missing: list[str] = []
@@ -48,11 +49,17 @@ def test_every_frontend_api_path_exists_on_backend_app() -> None:
             cleaned = re.sub(r"\$\{query\}$", "", raw_ep)
             norm = _normalize_fe_path(cleaned)
             checked += 1
-            if norm not in be_paths:
-                missing.append(f"{ts_file.name}: {raw_ep} -> {norm}")
+            options = text[match.end():].lstrip()
+            method = "GET"
+            if options.startswith(",") and not re.match(r",\s*\{\s*headers:\s*\{[^{}]*\}\s*,?\s*\}\s*\)", options):
+                verb = re.match(r""",\s*\{\s*method:\s*['"]([A-Z]+)['"]""", options)
+                assert verb, f"Unresolved HTTP method in {ts_file.name}: {raw_ep}"
+                method = verb[1]
+            if (method, norm) not in be_paths:
+                missing.append(f"{ts_file.name}: {method} {raw_ep} -> {norm}")
 
     assert checked >= 30, f"Expected >= 30 FE API endpoints, found {checked}"
-    assert not missing, f"Frontend calls non-existent backend routes (404 drift): {missing}"
+    assert not missing, f"Frontend method/path missing on backend: {missing}"
 
 
 def test_system_health_and_connectivity_allow_manager_team_read_permission() -> None:
@@ -148,3 +155,19 @@ def test_visit_logs_rbac_scoping_and_summary_form_field() -> None:
             mock_list.assert_awaited_once_with(lead_id=None, user_id=None)
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+def test_every_frontend_api_path_exists_on_backend_app() -> None:
+    _assert_enduser_routes()
+
+
+def test_missing_write_verb_fails_even_when_get_exists(monkeypatch):
+    endpoint = "/api/marketing/leads"
+    routes = [r for r in app.routes if isinstance(r, APIRoute) and r.path.rstrip("/") == endpoint]
+    assert any("GET" in r.methods for r in routes)
+    assert any("POST" in r.methods for r in routes)
+    with monkeypatch.context() as patch:
+        for route in routes:
+            patch.setattr(route, "methods", route.methods - {"POST"})
+        with pytest.raises(AssertionError, match=f"POST {endpoint}"):
+            _assert_enduser_routes()
+    _assert_enduser_routes()

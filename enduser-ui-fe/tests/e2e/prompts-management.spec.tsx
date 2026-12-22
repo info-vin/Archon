@@ -25,7 +25,7 @@ test('Admin can view and edit system prompts', async () => {
     renderApp(['/dashboard']);
 
     // 3. Navigate to Admin Panel
-    const adminLink = await screen.findByRole('link', { name: /Admin Control/i }, { timeout: 10000 });
+    const adminLink = await screen.findByRole('link', { name: /Control Center/i }, { timeout: 10000 });
     await user.click(adminLink);
 
     // 4. Switch to System Prompts Tab

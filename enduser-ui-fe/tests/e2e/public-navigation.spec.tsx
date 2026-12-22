@@ -11,11 +11,11 @@ describe('Public Navigation & Dashboard Access', () => {
     vi.mocked(api.getCurrentUser).mockResolvedValue(null);
     if (typeof localStorage !== 'undefined') localStorage.removeItem('user'); // Clear local storage to ensure useAuth starts as unauthenticated
 
-    renderApp();
+    renderApp(['/landing']);
 
     // 2. Start at Landing Page (default public route if not authenticated)
     // Verify "Login" button is present in Header
-    await waitFor(() => expect(screen.getByText(/Get Started/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/不換掉舊系統/)).toBeInTheDocument());
     
     // Check Header Login Link
     const loginLinks = screen.getAllByRole('link', { name: /Login/i });
@@ -50,7 +50,7 @@ describe('Public Navigation & Dashboard Access', () => {
     fireEvent.click(backToWebLink);
     
     // 5. Verify Landing Page content
-    await waitFor(() => expect(screen.getByText(/Managerial Nexus/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/不換掉舊系統/)).toBeInTheDocument());
 
     // 6. Verify "Go to Dashboard" button exists in Header (instead of Login)
     expect(screen.getByText(/Go to Dashboard/i)).toBeInTheDocument();
