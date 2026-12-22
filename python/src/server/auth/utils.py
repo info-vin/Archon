@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -26,7 +27,7 @@ async def get_user_from_token(token: str) -> Any:
         raise _unauthorized() from None
 
     try:
-        user_response = supabase.auth.get_user(token)
+        user_response = await asyncio.to_thread(supabase.auth.get_user, token)
     except Exception as exc:
         logger.warning("Supabase auth.get_user rejected the token (%s)", type(exc).__name__)
         raise _unauthorized() from None

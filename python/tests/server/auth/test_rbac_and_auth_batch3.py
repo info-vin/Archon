@@ -346,3 +346,23 @@ class TestAuthApiRoutes:
 
         emp_client = self._app_client(monkeypatch, role="employee")
         assert emp_client.get("/auth/permissions").status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_auth_lookup_runs_off_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    from threading import get_ident
+
+    loop_thread = get_ident()
+    user = object()
+    calls = []
+
+    def lookup(token):
+        calls.append((get_ident(), token))
+        return SimpleNamespace(user=user)
+
+    client = SimpleNamespace(auth=SimpleNamespace(get_user=lookup))
+    monkeypatch.setattr("src.server.auth.utils.get_supabase_client", lambda: client)
+    assert await get_user_from_token("test-input") is user
+    assert len(calls) == 1
+    assert calls[0][1] == "test-input"
+    assert calls[0][0] != loop_thread
