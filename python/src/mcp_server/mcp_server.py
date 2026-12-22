@@ -38,7 +38,7 @@ from src.mcp_server.router import register_custom_routes
 from src.server.config.logfire_config import setup_logfire
 
 # Load environment variables from the project root .env file by searching upwards
-load_dotenv(find_dotenv(), override=True)
+load_dotenv(find_dotenv(), override=False)
 
 # Configure logging
 logging.basicConfig(

@@ -21,7 +21,7 @@ from dotenv import find_dotenv, load_dotenv
 from fastapi import Request, Response
 from fastapi.responses import FileResponse
 
-load_dotenv(find_dotenv(), override=True)
+load_dotenv(find_dotenv(), override=False)
 
 # Suppress the noisy transformers LambdaRuntimeClient deprecation warnings
 warnings.filterwarnings("ignore", message=".*LambdaRuntimeClient.*")

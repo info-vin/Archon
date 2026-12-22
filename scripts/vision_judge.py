@@ -79,7 +79,7 @@ def load_api_key() -> str:
     ]
     for p in dotenv_paths:
         if p.exists():
-            load_dotenv(p, override=True)
+            load_dotenv(p, override=False)
             break
 
     # 2. Get the key from environment
