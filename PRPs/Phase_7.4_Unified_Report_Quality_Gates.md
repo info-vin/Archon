@@ -69,8 +69,9 @@ flowchart LR
   3. 統一將 `quality_audit` 寫入 `archon_tasks.metadata` 與 `archon_logs.details`；**Daily** 結案回寫 `description = gated_daily`。
   4. **未達標處理一致化**：Daily / Weekly / Monthly 皆不 silently send；未達標統一 `held_for_review=true`、`status="review"`（不再只有 `logger.warning` 後照送）。
   5. 修復 `pm_prompts.py:37` 錯字 `商業開發線告`。
-- **Wave 2（收斂 `leads_patrol.py` Bob 每日市場情報）**
-  - 評估是否共用同一支 `run_two_layer_report_gate()`（複用 `metadata.quality_audit`，不動 `metadata.candidate_leads`）。
+- **Wave 2（收斂 `leads_patrol.py` Bob 每日市場情報 — 已實查結論，避免重複造輪子）**
+  - 經實查 [leads_patrol.py](file:///Users/vincenta/GoogleKwok022/Archon/python/src/server/services/scheduler/jobs/leads_patrol.py#L182-L203)：該任務僅建立派工 Prompt 工單（`LEADS_PATROL_PROMPT`），**真正報告本文是在 `BlogGenerator.draft_daily_market_report`（`blog_generator.py:249` / `blog_research_audit.py:205`）產出**，且已內建兩層審查（Layer 1 `score_b2b_article` + Layer 2 E-E-A-T Judge）並落盤 `ai_score`。
+  - 故不在 `leads_patrol.py` 重複掛載 LLM Judge（防止把 Prompt 指令誤當報告評分，浪費 Token）。
   - *註：`sales_radar_patrol`（純結構化模板）與 `sentinel_patrol`（規則告警）屬於確定性渲染，不需要 LLM Layer 2 Judge（YAGNI）。*
 
 ---
@@ -79,6 +80,7 @@ flowchart LR
 
 - [x] **反事實回歸驗證（真實 `2026-12-20` 週報 `194f21ef`）**：L1 給 `(100, [])`，實跑 L2 `evaluate_fact_consistency_judge()` 給 **`(53, ['...429...編造因果...', '...缺乏 Context 支持...', '...滯留潛客標準值未定義...'])`**。
 - [x] **4 階段順序／Keep-Better／L2 離線誠實測試**：`test_phase_74_four_stage_gate_order_keep_better_and_audit_fields` 通過（L1 失敗不打 L2、重寫退化不覆蓋初稿、L2 不可用記錄 `layer2_used=False`）。
-- [x] **確定性門禁**：`ruff check src/ tests/`、`mypy src`（316 檔 0 錯）、`test_wbr_report_context.py`（**`8 passed`**）、`phase_audit.py --offline`（Exit 0，Step 8 / Step 9 全綠）。
-- [ ] **Daily 回寫／Weekly 實跑驗證**：待部署 HF 後觀察今日 `16:18 CST` Daily 實際寫回 `archon_tasks.description` 與 `metadata.quality_audit`。
-- [ ] **Code Review**：完成提交後進行唯讀 `code-review`。
+- [x] **確定性門禁**：`ruff check src/ tests/`、`mypy src`（317 檔 0 錯）、`test_wbr_report_context.py` + `test_agent_service_routing.py`（**`12 passed`**）、循環依賴實跑 `ALL_IMPORTS_OK`。
+- [x] **大型檔案瘦身（`40dfb4ca`）**：`report_service.py`（`396L→319L`）、`report_guardrail.py`（`359L`）、`agent_service.py`（`395L→232L`）、`agent_workflow_runner.py`（`204L`），全數低於 `360L` 預警線。
+- [x] **Code Review**：已完成 `40dfb4ca` 唯讀 `code-review`（無 Blocker / Medium，LGTM）。
+- [ ] **Daily 回寫／Weekly 實跑驗證**：待觀察今日 `16:18 CST` Daily 實際寫回 `archon_tasks.description` 與 `metadata.quality_audit`。
