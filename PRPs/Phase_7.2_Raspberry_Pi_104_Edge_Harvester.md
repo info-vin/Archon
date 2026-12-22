@@ -49,7 +49,7 @@
 - [x] `pi4.local` 對 HF `POST /internal/leads/ingest` 實推 1 小批（`2` 筆，帶 `ARCHON_INTERNAL_TOKEN`）回傳 **`200 OK`**（`received: 2, saved: 0`，無 `401/403/422`；`e45765c8` 自動 `git pull` 驗證通過）。
 - [x] `pi4.local` 實推 **多批／中批量（`20` 筆 = `2×10`, `timeout=180s`）** 完整送完：`Batch 1/2` `57.0s`、`Batch 2/2` `58.8s`（均值 `5.79s/筆`，推導 `30s` 上限 `5.18` 筆、`150` 筆約 `30–35` 分鐘於 `10:05` 前結束）；雲端實查 `token_usage` 新增 `17` 筆（`ALICE_LEAD_DECISION: 15`, `ALICE_HYDE_BASELINE: 2`）、`archon_logs` 新增 `19` 筆真實篩選紀錄，零 `ReadTimeout`、零 `429`、零 stderr 遺失。
 - [x] `ruff check`、`mypy src/`（313 檔 0 錯）、`pytest`（`test_phase_5_23_leads_ingest` + `test_phase_5_13_security_and_crawler`）全綠。
-- [ ] `archon_logs` 連續 3 天無雙邊重複抓職缺、無新增 `SalesBot 429`。（`crontab` 已掛每日 `09:30 CST`，待滿 3 天後實查）
+- [ ] `archon_logs` 連續 3 天無雙邊重複抓職缺、無新增 `SalesBot 429`。（`crontab` 已於 `2026-12-22` 改為 `07:21 CST` 自動對齊 `hf-restart.yml` + `/health` readiness gate；`12/22` 第 1 天已通過，待補驗 `12/23` 與 `12/24`）
 
 ---
 
