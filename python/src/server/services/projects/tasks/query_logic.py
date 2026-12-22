@@ -40,7 +40,7 @@ async def list_tasks_logic(
         # Start with base query
         if exclude_large_fields:
             query = task_service_instance.supabase_client.table("archon_tasks").select( # 合法
-                "id, project_id, parent_task_id, title, description, "
+                "id, project_id, parent_task_id, title, "
                 "status, assignee, assignee_id, collaborator_agent_ids, task_order, feature, archived, "
                 "archived_at, archived_by, created_at, updated_at, due_date, "
                 "sources, code_examples, is_recurring, crawler_target_id, schedule_config, retry_count"
@@ -100,7 +100,7 @@ async def list_tasks_logic(
                 "id": task["id"],
                 "project_id": task["project_id"],
                 "title": task["title"],
-                "description": task["description"],
+                "description": task.get("description") or "",
                 "status": task["status"],
                 "assignee": resolved_assignee or DEFAULT_ASSIGNEE,
                 "assignee_id": task.get("assignee_id"),
