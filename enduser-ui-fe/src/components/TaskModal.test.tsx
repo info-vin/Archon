@@ -177,4 +177,66 @@ describe('TaskModal', () => {
 
     alertSpy.mockRestore();
   });
+
+  it('fetches full description when editing a partial task and never writes empty string on title-only edit', async () => {
+    const user = userEvent.setup();
+    const { api } = await import('../services/api');
+    const getTaskSpy = vi.fn().mockResolvedValue({
+      ...mockTask,
+      description: 'Full description loaded from detail API',
+    });
+    (api as any).getTask = getTaskSpy;
+    vi.mocked(api.updateTask).mockClear();
+
+    const partialTask = { ...mockTask, description: undefined as unknown as string };
+    const onTaskUpdated = vi.fn();
+    setup({ task: partialTask, onTaskUpdated });
+
+    await waitFor(() => {
+      expect(getTaskSpy).toHaveBeenCalledWith(mockTask.id);
+    });
+    await waitFor(() => {
+      expect(screen.getByLabelText('Description')).toHaveValue('Full description loaded from detail API');
+    });
+
+    const titleInput = screen.getByLabelText('Title');
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Renamed Task');
+
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => {
+      expect(api.updateTask).toHaveBeenCalledTimes(1);
+    });
+    const sentPayload = vi.mocked(api.updateTask).mock.calls[0][1];
+    expect(sentPayload.title).toBe('Renamed Task');
+    expect(sentPayload.description).toBe('Full description loaded from detail API');
+    alertSpy.mockRestore();
+  });
+
+  it('omits description when saving title-only edit while description is still unloaded', async () => {
+    const user = userEvent.setup();
+    const { api } = await import('../services/api');
+    (api as any).getTask = vi.fn().mockRejectedValue(new Error('network error'));
+    vi.mocked(api.updateTask).mockClear();
+
+    const partialTask = { ...mockTask, description: undefined as unknown as string };
+    setup({ task: partialTask, onTaskUpdated: vi.fn() });
+
+    const titleInput = screen.getByLabelText('Title');
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Safe Rename');
+
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => {
+      expect(api.updateTask).toHaveBeenCalledTimes(1);
+    });
+    const sentPayload = vi.mocked(api.updateTask).mock.calls[0][1];
+    expect(sentPayload.title).toBe('Safe Rename');
+    expect('description' in sentPayload).toBe(false);
+    alertSpy.mockRestore();
+  });
 });

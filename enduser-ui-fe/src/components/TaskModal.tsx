@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AssignableUser, Task, TaskPriority, NewTaskData, UpdateTaskData } from '../types.ts';
 import { api } from '../services/api';
 import { XIcon, RefreshCwIcon } from './Icons.tsx';
@@ -23,22 +23,36 @@ export const TaskModal: React.FC<TaskModalProps> = ({ task, onClose, onTaskCreat
   const isEditMode = !!(task && task.id);
   const [detailedTask, setDetailedTask] = useState<Task | null>(task || null);
   const effectiveTask = detailedTask || task || null;
+  const descriptionLoadedRef = useRef<boolean>(task?.description !== undefined);
+  const descriptionDirtyRef = useRef<boolean>(false);
+
+  const [activeTab, setActiveTab] = useState<TabType>('general');
+  const [title, setTitle] = useState(task?.title || '');
+  const [description, setDescription] = useState(task?.description || '');
+
+  const handleDescriptionChange = (value: string) => {
+    descriptionDirtyRef.current = true;
+    setDescription(value);
+  };
 
   useEffect(() => {
     setDetailedTask(task || null);
-    if (!task?.id || task.agent_output) return;
+    descriptionLoadedRef.current = task?.description !== undefined;
+    descriptionDirtyRef.current = false;
+    if (!task?.id || (task.agent_output && task.description !== undefined)) return;
     let cancelled = false;
     api.getTask?.(task.id).then((full) => {
-      if (!cancelled && full) setDetailedTask(full);
+      if (cancelled || !full) return;
+      setDetailedTask(full);
+      if (full.description !== undefined && !descriptionDirtyRef.current) {
+        descriptionLoadedRef.current = true;
+        setDescription(full.description ?? '');
+      }
     }).catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [task]);
-
-  const [activeTab, setActiveTab] = useState<TabType>('general');
-  const [title, setTitle] = useState(task?.title || '');
-  const [description, setDescription] = useState(task?.description || '');
   const [assigneeId, setAssigneeId] = useState(task?.assignee_id || '');
   const [dueDate, setDueDate] = useState(() => {
     if (task?.due_date) {
@@ -146,7 +160,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({ task, onClose, onTaskCreat
     try {
         const refined = await api.refineTaskDescription(title, description);
         console.log('POBot result:', refined);
-        setDescription(refined);
+        handleDescriptionChange(refined);
     } catch (error) {
         console.error("POBot failed:", error);
         alert("Failed to refine description with AI.");
@@ -175,7 +189,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({ task, onClose, onTaskCreat
         const updatedData: UpdateTaskData = {
           id: task.id,
           title,
-          description,
+          ...(descriptionDirtyRef.current || descriptionLoadedRef.current ? { description } : {}),
           status: task.status,
           assigneeId: assigneeId || null,
           due_date: new Date(dueDate).toISOString(),
@@ -290,7 +304,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({ task, onClose, onTaskCreat
             <div id="panel-general" role="tabpanel" aria-labelledby="tab-general" hidden={activeTab !== 'general'} className={activeTab === 'general' ? 'block' : 'hidden'}>
               <TaskGeneralTab 
                 title={title} setTitle={setTitle}
-                description={description} setDescription={setDescription}
+                description={description} setDescription={handleDescriptionChange}
                 selectedProjectId={selectedProjectId} setSelectedProjectId={setSelectedProjectId}
                 priority={priority} setPriority={setPriority}
                 dueDate={dueDate} setDueDate={setDueDate}
