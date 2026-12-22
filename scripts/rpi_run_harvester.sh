@@ -48,6 +48,7 @@ fi
 SPARSE_PATHS=(
     /scripts/grok_vm_lead_harvester.py
     /scripts/rpi_run_harvester.sh
+    /.github/workflows/hf-restart.yml
     /python/src/server/auth/internal_auth.py
     /python/src/server/auth/permissions.py
     /python/src/server/models/auth_models.py
@@ -78,6 +79,54 @@ fi
 if [[ ! -x "$VENV_PY" ]]; then
     echo "$(date -Iseconds) [ERROR] Python venv not found at $VENV_PY" >> "$LOG_FILE"
     exit 1
+fi
+
+# Keep local crontab schedule aligned with .github/workflows/hf-restart.yml (UTC -> Asia/Taipei, no hardcoded offset).
+if ! "$VENV_PY" - "$REPO_DIR/.github/workflows/hf-restart.yml" "$REPO_DIR/scripts/rpi_run_harvester.sh" >> "$LOG_FILE" 2>&1 <<'PY'
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+wf_path = Path(sys.argv[1])
+runner_marker = sys.argv[2]
+if not wf_path.exists():
+    print(f"[WARN] Missing workflow SSOT: {wf_path}; keeping existing crontab.")
+    sys.exit(0)
+
+text = wf_path.read_text(encoding="utf-8")
+m = re.search(r"cron:\s*['\"](\d+)\s+(\d+)\s+\*\s+\*\s+\*['\"]", text)
+if not m:
+    print(f"[WARN] Could not parse daily UTC cron in {wf_path}; keeping existing crontab.")
+    sys.exit(0)
+
+utc_min, utc_hour = int(m.group(1)), int(m.group(2))
+tpe = datetime(2026, 1, 1, utc_hour, utc_min, tzinfo=timezone.utc).astimezone(ZoneInfo("Asia/Taipei"))
+target_expr = f"{tpe.minute} {tpe.hour} * * *"
+
+res = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+lines = res.stdout.splitlines() if res.returncode == 0 else []
+updated = False
+new_lines = []
+for line in lines:
+    if runner_marker in line and not line.lstrip().startswith("#"):
+        parts = line.split(None, 5)
+        if len(parts) == 6:
+            current_expr = " ".join(parts[:5])
+            if current_expr != target_expr:
+                new_lines.append(f"{target_expr} {parts[5]}")
+                updated = True
+                continue
+    new_lines.append(line)
+
+if updated:
+    subprocess.run(["crontab", "-"], input="\n".join(new_lines) + "\n", text=True, check=True)
+    print(f"[INFO] Synced harvester crontab schedule to {target_expr} (Asia/Taipei) from {wf_path.name}.")
+PY
+then
+    echo "$(date -Iseconds) [WARN] crontab schedule sync failed; continuing with existing schedule." >> "$LOG_FILE"
 fi
 
 ARGS=(

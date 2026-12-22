@@ -39,6 +39,9 @@ logger = logging.getLogger("grok_vm_lead_harvester")
 MAX_INGEST_BATCH_SIZE = 100
 DEFAULT_INGEST_BATCH_SIZE = 10
 DEFAULT_INGEST_TIMEOUT_SECS = 180.0
+DEFAULT_HEALTH_WAIT_TIMEOUT_SECS = 1800.0
+DEFAULT_HEALTH_BASE_DELAY_SECS = 5.0
+DEFAULT_HEALTH_MAX_DELAY_SECS = 60.0
 TRANSIENT_HTTP_STATUSES = frozenset({502, 503, 504})
 DEFAULT_INGEST_RETRY_DELAYS = (15.0, 30.0, 45.0)
 
@@ -440,13 +443,80 @@ async def trigger_lead_downstream(
         return await _trigger(client)
 
 
+async def wait_for_api_ready(
+    api_url: str,
+    *,
+    timeout_secs: float = DEFAULT_HEALTH_WAIT_TIMEOUT_SECS,
+    base_delay_secs: float = DEFAULT_HEALTH_BASE_DELAY_SECS,
+    max_delay_secs: float = DEFAULT_HEALTH_MAX_DELAY_SECS,
+    http_client: httpx.AsyncClient | None = None,
+) -> bool:
+    """Poll GET /health with exponential backoff and jitter until the backend reports ready."""
+    health_url = f"{api_url.rstrip('/')}/health"
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_secs
+    attempt = 0
+
+    async def _poll(client: httpx.AsyncClient) -> bool:
+        nonlocal attempt
+        while True:
+            attempt += 1
+            reason = "unhealthy"
+            try:
+                resp = await client.get(health_url, timeout=10.0)
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    if isinstance(payload, dict) and (
+                        payload.get("ready") is True
+                        or ("ready" not in payload and payload.get("status") == "healthy")
+                    ):
+                        logger.info("Backend ready after %d check(s): %s", attempt, health_url)
+                        return True
+                    reason = f"200 not ready ({payload.get('status') if isinstance(payload, dict) else 'invalid'})"
+                else:
+                    reason = f"HTTP {resp.status_code}"
+            except (httpx.HTTPError, ValueError) as exc:
+                reason = f"{type(exc).__name__}: {exc}"
+
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Backend not ready at {health_url} after {timeout_secs:.0f}s ({attempt} attempts; last={reason})"
+                )
+
+            capped = min(max_delay_secs, base_delay_secs * (2 ** (attempt - 1)))
+            delay = min(remaining, random.uniform(min(base_delay_secs, capped), capped))
+            logger.info(
+                "Waiting for backend readiness (%s, attempt %d); retrying in %.1fs",
+                reason,
+                attempt,
+                delay,
+            )
+            if delay > 0:
+                await asyncio.sleep(delay)
+
+    if http_client is not None:
+        return await _poll(http_client)
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        return await _poll(client)
+
+
 async def run_harvester(
     config: HarvesterConfig,
     *,
     crawler: Job104Crawler | None = None,
     http_client: httpx.AsyncClient | None = None,
+    wait_for_ready: bool | None = None,
 ) -> dict[str, Any]:
     """Execute one harvest-and-ingest cycle."""
+    should_wait = (http_client is None and not config.dry_run) if wait_for_ready is None else wait_for_ready
+    if should_wait:
+        await wait_for_api_ready(
+            config.api_url,
+            timeout_secs=_env_float("HARVESTER_HEALTH_WAIT_TIMEOUT_SECS", DEFAULT_HEALTH_WAIT_TIMEOUT_SECS),
+            http_client=http_client,
+        )
+
     skip_urls_fn = (
         make_remote_skip_urls_fn(config.api_url, config.internal_token)
         if crawler is None and not config.dry_run
@@ -586,6 +656,9 @@ def main() -> int:
     except CrawlerBlockedException as exc:
         logger.error("Stopped immediately due to 104 WAF/Rate-Limit block: %s", exc)
         return 2
+    except TimeoutError as exc:
+        logger.error("Stopped because backend did not become ready in time: %s", exc)
+        return 3
     logger.info("Harvester finished: %s", result)
     return 0
 

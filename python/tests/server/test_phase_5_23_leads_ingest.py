@@ -593,3 +593,43 @@ class TestPhase72LivenessLoop:
         mock_crawler.search_jobs = AsyncMock(side_effect=CrawlerBlockedException("HTTP 403"))
         with pytest.raises(CrawlerBlockedException, match="HTTP 403"):
             await harvest_jobs(["KW1", "KW2"], limit=1, max_pages=2, crawler=mock_crawler)
+
+    @pytest.mark.asyncio
+    async def test_wait_for_api_ready_retries_and_times_out(self) -> None:
+        from scripts.grok_vm_lead_harvester import wait_for_api_ready
+
+        responses = [
+            httpx.Response(502, text="Bad Gateway"),
+            httpx.Response(200, json={"status": "starting", "ready": False}),
+            httpx.Response(200, json={"status": "healthy", "ready": True}),
+        ]
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(side_effect=responses)
+
+        with patch("scripts.grok_vm_lead_harvester.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+            ok = await wait_for_api_ready(
+                "https://hf.example.com/",
+                timeout_secs=30.0,
+                base_delay_secs=0.01,
+                max_delay_secs=0.02,
+                http_client=mock_client,
+            )
+
+        assert ok is True
+        assert mock_client.get.await_count == 3
+        assert mock_sleep.await_count == 2
+        mock_client.get.assert_awaited_with("https://hf.example.com/health", timeout=10.0)
+
+        mock_timeout_client = MagicMock()
+        mock_timeout_client.get = AsyncMock(return_value=httpx.Response(503, text="Starting"))
+        with (
+            patch("scripts.grok_vm_lead_harvester.asyncio.sleep", new_callable=AsyncMock),
+            pytest.raises(TimeoutError, match="Backend not ready"),
+        ):
+            await wait_for_api_ready(
+                "https://hf.example.com",
+                timeout_secs=0.0,
+                base_delay_secs=0.01,
+                max_delay_secs=0.02,
+                http_client=mock_timeout_client,
+            )
