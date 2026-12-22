@@ -62,6 +62,7 @@ logging.getLogger("uvicorn.access").addFilter(UvicornBotFilter())
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from src.server.core import (
     check_system_health,
@@ -136,6 +137,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(BudgetGuardMiddleware)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 app.include_router(test_api_router)  # NEW ROUTER
