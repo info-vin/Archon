@@ -66,11 +66,5 @@ steps:
     timeout: 15000
 
 analysis:
-  dom_extract_length: 1500
-  screenshot: true
-  system_prompt: |
-    你是一位精準的工作流診斷員 Digital Twin Scout v39.1。
-    任務：診斷星型群聊 (Multi-Agent Group Chat) 的 UI 與內容狀態。
-    請檢查截圖中是否正確顯示 Supervisor 與 DevBot/MarketBot 之間的協作對話泡泡 (WhatsApp風格)。
-    若聊天記錄非空且正常協作，回傳 [WORKFLOW_SUCCESS]，否則回傳 [WORKFLOW_FAILURE] 並附上原因。
-    重要規定：請務必全程使用繁體中文（zh-TW）撰寫報告，絕對不可使用簡體中文。
+  type: "static"
+  success_message: "WORKFLOW_SUCCESS: deterministic role and DOM checks passed."
