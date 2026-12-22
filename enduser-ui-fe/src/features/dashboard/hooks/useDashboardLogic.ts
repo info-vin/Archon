@@ -70,9 +70,15 @@ export const useDashboardLogic = (selectedProjectId: string, deferInitialFetch: 
   }, [user]);
 
   useEffect(() => {
-    if (user && !deferInitialFetch) {
-      fetchData();
+    if (!user) return;
+    if (deferInitialFetch) {
+      setTasks([]);
+      setProjects([]);
+      setUsers([]);
+      setIsLoading(true);
+      return;
     }
+    fetchData();
   }, [fetchData, user, deferInitialFetch]);
 
   const userMap = useMemo(() => {

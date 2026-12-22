@@ -23,18 +23,15 @@ const DashboardPage: React.FC = () => {
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const [pipelineSettled, setPipelineSettled] = useState(false);
-
   const normalizedRole = (user?.role || '').toLowerCase();
+  const pipelineKey = `${user?.id || ''}:${normalizedRole}`;
+  const [settledPipelineKey, setSettledPipelineKey] = useState<string | null>(null);
+  const pipelineSettled = settledPipelineKey === pipelineKey;
   const deferInitialTasks = normalizedRole === 'sales' || normalizedRole === 'marketing';
 
-  useEffect(() => {
-    setPipelineSettled(false);
-  }, [user?.id, normalizedRole]);
-
   const handlePrimarySettled = useCallback(() => {
-    setPipelineSettled(true);
-  }, []);
+    setSettledPipelineKey(pipelineKey);
+  }, [pipelineKey]);
 
   const {
     projects,
