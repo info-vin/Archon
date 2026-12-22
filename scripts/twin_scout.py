@@ -1312,43 +1312,44 @@ class YAMLScenarioRunner:
                 action = step.get("action")
                 if action not in {"sleep", "scroll_into_view"}:
                     verified = False
+                step_timeout = step.get("timeout", 30000)
                 print(f"🔄 [Scout-Runner] Step {i+1}: {action}")
                 try:
                     if action == "goto":
-                        await pg.goto(f"{url}{step['url']}", wait_until=step.get("wait_until", "load"), timeout=step.get("timeout", 30000))
+                        await pg.goto(f"{url}{step['url']}", wait_until=step.get("wait_until", "load"), timeout=step_timeout)
                     elif action == "scroll_into_view":
                         selector = step["selector"].replace("{TIMESTAMP}", session_timestamp)
-                        await pg.locator(selector).first.scroll_into_view_if_needed()
+                        await pg.locator(selector).first.scroll_into_view_if_needed(timeout=step_timeout)
                     elif action == "click":
                         selector = step["selector"].replace("{TIMESTAMP}", session_timestamp)
                         if "wait_selector" in step:
                             # The original logic waited for the element itself to appear before clicking
-                            await pg.wait_for_selector(selector, timeout=10000)
-                        await pg.locator(selector).first.click()
+                            await pg.wait_for_selector(selector, timeout=step_timeout)
+                        await pg.locator(selector).first.click(timeout=step_timeout)
                         # If a specific wait_selector was provided, wait for it AFTER clicking
                         if "wait_selector" in step and step["wait_selector"] != step["selector"] and isinstance(step["wait_selector"], str):
                             ws = step["wait_selector"].replace("{TIMESTAMP}", session_timestamp)
-                            await pg.wait_for_selector(ws, timeout=10000)
+                            await pg.wait_for_selector(ws, timeout=step_timeout)
                             verified = True
                     elif action == "fill":
                         val = step["value"].replace("{TIMESTAMP}", session_timestamp)
                         selector = step["selector"].replace("{TIMESTAMP}", session_timestamp)
-                        await pg.fill(selector, val)
+                        await pg.fill(selector, val, timeout=step_timeout)
                     elif action == "select_option":
                         selector = step["selector"].replace("{TIMESTAMP}", session_timestamp)
-                        await pg.select_option(selector, step["value"])
+                        await pg.select_option(selector, step["value"], timeout=step_timeout)
                     elif action == "sleep":
                         await asyncio.sleep(step["duration"] / 1000.0)
                     elif action == "wait_selector":
                         selector = step["selector"].replace("{TIMESTAMP}", session_timestamp)
-                        await pg.wait_for_selector(selector, timeout=step.get("timeout", 30000))
+                        await pg.wait_for_selector(selector, timeout=step_timeout)
                         verified = True
                     elif action == "assert_dialog":
                         if not dialogs or dialogs[-1] != step["message"]:
                             raise ValueError("Expected confirmation dialog missing")
                         verified = True
                     elif action == "reload":
-                        await pg.reload()
+                        await pg.reload(timeout=step_timeout)
                     else:
                         raise ValueError(f"Unsupported step: {action}")
                 except Exception as e:

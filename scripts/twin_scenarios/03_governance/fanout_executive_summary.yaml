@@ -16,7 +16,7 @@ auth:
 steps:
   - action: "goto"
     url: "/#/dashboard"
-    wait_until: "networkidle"
+    wait_until: "domcontentloaded"
     timeout: 45000
 
   - action: "wait_selector"

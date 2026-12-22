@@ -10,7 +10,6 @@ import time
 from functools import wraps
 from typing import Any
 
-import httpx
 from postgrest._sync.request_builder import SyncQueryRequestBuilder
 from supabase import Client, ClientOptions, create_client
 
@@ -88,8 +87,11 @@ def get_supabase_client() -> Client:
         return cached
 
     try:
-        http_client = httpx.Client(http2=False, timeout=httpx.Timeout(20.0, connect=5.0))
-        client = create_client(url, key, options=ClientOptions(httpx_client=http_client))
+        client = create_client(
+            url,
+            key,
+            options=ClientOptions(postgrest_client_timeout=20),
+        )
         cache[cache_key] = client
 
         # Extract project ID from URL for logging purposes only
