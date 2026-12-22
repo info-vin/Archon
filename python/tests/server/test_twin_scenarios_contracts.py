@@ -37,7 +37,9 @@ def test_yaml_scenario_schema_and_hook_contracts(yaml_path: Path) -> None:
         mod_name = hook["module"]
         fn_name = hook["function"]
         mod = importlib.import_module(mod_name)
-        func = getattr(mod, fn_name)
+        func: object = mod
+        for part in str(fn_name).split("."):
+            func = getattr(func, part)
         assert callable(func), f"{mod_name}.{fn_name} must be callable"
         kwargs = hook.get("args") or {}
         inspect.signature(func).bind(**kwargs)

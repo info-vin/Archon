@@ -5,7 +5,7 @@ description: "Physically logs in as Admin, creates a task assigned to Supervisor
 auth:
   url: "/#/auth"
   user: "admin@archon.com"
-  password: "qwer45tyuiop"
+  password_env: "TWIN_SCOUT_PASSWORD"
 
 # Using standard Playwright wrapper format
 steps:

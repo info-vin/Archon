@@ -1222,7 +1222,9 @@ class YAMLScenarioRunner:
             for hook in hooks["before_auth"]:
                 if hook["type"] == "python_function":
                     mod = importlib.import_module(hook["module"])
-                    func = getattr(mod, hook["function"])
+                    func = mod
+                    for part in str(hook["function"]).split("."):
+                        func = getattr(func, part)
                     print(f"⏳ [Scout-Runner] Running pre-hook: {hook['module']}.{hook['function']}")
                     kwargs = hook.get("args", {})
                     if asyncio.iscoroutinefunction(func):

@@ -2,14 +2,16 @@ name: "Fanout Executive Summary Map-Reduce"
 mode: "fanout"
 description: "Physically executes the Fan-out scheduler job, logs in as Charlie, and asserts the [Daily Report] Executive Summary task exists."
 
-# Requires isolated DB seeded via scripts/init_db.py; uses report_service.generate_daily_executive_summary()
-# in scheduler_service.py (business.py was refactored in 91a71f89).
-hooks: {}
+hooks:
+  before_auth:
+    - type: "python_function"
+      module: "src.server.services.report_service"
+      function: "report_service.generate_daily_executive_summary"
 
 auth:
   url: "/#/auth"
   user: "charlie@archon.com"
-  password: "qwer45tyuiop"
+  password_env: "TWIN_SCOUT_PASSWORD"
 
 steps:
   - action: "goto"
@@ -18,12 +20,8 @@ steps:
     timeout: 45000
 
   - action: "wait_selector"
-    selector: 'div.task-card:has-text("Daily Report")'
+    selector: 'li[role="button"]:has-text("[Daily] Executive Summary")'
     timeout: 30000
-
-  - action: "wait_selector"
-    selector: 'div.task-card:has-text("Executive Summary")'
-    timeout: 15000
 
 analysis:
   # Fanout does not strictly require Gemini AI check if selectors are found,

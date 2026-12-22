@@ -8,7 +8,7 @@ hooks: {}
 auth:
   url: "/#/auth"
   user: "charlie@archon.com"
-  password: "qwer45tyuiop"
+  password_env: "TWIN_SCOUT_PASSWORD"
 
 resolution:
   width: 1280
