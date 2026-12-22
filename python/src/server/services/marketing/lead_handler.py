@@ -18,6 +18,23 @@ class LeadHandler(BaseRepository):
     def __init__(self, supabase_client: Any) -> None:
         super().__init__(supabase_client)
 
+    _WBR_CACHE_TTL_SECONDS = 30.0
+    _wbr_cache: tuple[float, Any] | None = None
+
+    async def _get_wbr_settings(self, config_cls: Any, loader: Any) -> Any:
+        import sys
+        import time
+
+        use_cache = "pytest" not in sys.modules
+        if use_cache:
+            cached = LeadHandler._wbr_cache
+            if cached is not None and (time.monotonic() - cached[0]) < self._WBR_CACHE_TTL_SECONDS:
+                return cached[1]
+        settings = await asyncio.to_thread(loader, config_cls, self.supabase_client)
+        if use_cache:
+            LeadHandler._wbr_cache = (time.monotonic(), settings)
+        return settings
+
     async def list_leads(
         self, user_id: str | None = None, role: str | None = None, *, pipeline: bool = False
     ) -> list[dict]:
@@ -35,7 +52,7 @@ class LeadHandler(BaseRepository):
 
         (success, res), settings = await asyncio.gather(
             self.execute_query_async(query, "Failed to fetch leads"),
-            asyncio.to_thread(load_settings_model, WBRBenchmarkConfig, self.supabase_client),
+            self._get_wbr_settings(WBRBenchmarkConfig, load_settings_model),
         )
         if pipeline and (not success or not isinstance(res, dict) or not isinstance(res.get("data"), list)):
             raise RuntimeError("Failed to load sales pipeline")

@@ -36,8 +36,9 @@ export const tasksApi = {
     });
   },
 
-  async getProjects(): Promise<Project[]> {
-    const data = await callAPI<any>('/api/projects?include_computed_status=true');
+  async getProjects(includeContent: boolean = true): Promise<Project[]> {
+    const query = includeContent ? '?include_computed_status=true' : '?include_computed_status=true&include_content=false';
+    const data = await callAPI<any>(`/api/projects${query}`);
     if (Array.isArray(data)) return data;
     if (data && typeof data === 'object' && Array.isArray(data.projects)) return data.projects;
     return [];

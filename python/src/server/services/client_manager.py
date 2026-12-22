@@ -21,6 +21,18 @@ from ..config.logfire_config import search_logger
 # errors caused by Hugging Face proxy idle timeouts.
 _original_execute = SyncQueryRequestBuilder.execute
 
+_CLIENT_EPOCH = 0
+_CLIENT_EPOCH_LOCK = threading.Lock()
+
+
+def invalidate_supabase_clients() -> int:
+    """Increment the global client epoch so all threads rebuild stale clients on next use."""
+    global _CLIENT_EPOCH
+    with _CLIENT_EPOCH_LOCK:
+        _CLIENT_EPOCH += 1
+        return _CLIENT_EPOCH
+
+
 @wraps(_original_execute)
 def _robust_execute(self: Any, *args: Any, **kwargs: Any) -> Any:
     max_retries = 2
@@ -33,6 +45,7 @@ def _robust_execute(self: Any, *args: Any, **kwargs: Any) -> Any:
                 if attempt < max_retries:
                     search_logger.warning(f"⚠️ Supabase Connection dropped (attempt {attempt + 1}). Retrying...")
                     _THREAD_LOCAL_CLIENTS.clients = {}
+                    invalidate_supabase_clients()
                     time.sleep(0.5 * (2 ** attempt))
                     continue
             raise e
@@ -61,10 +74,13 @@ def get_supabase_client() -> Client:
     if not url or not key:
         raise ValueError("SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in environment variables")
 
+    current_epoch = _CLIENT_EPOCH
+    cached_epoch: int | None = getattr(_THREAD_LOCAL_CLIENTS, "epoch", None)
     cache: dict[tuple[str, str], Client] | None = getattr(_THREAD_LOCAL_CLIENTS, "clients", None)
-    if cache is None:
+    if cache is None or cached_epoch != current_epoch:
         cache = {}
         _THREAD_LOCAL_CLIENTS.clients = cache
+        _THREAD_LOCAL_CLIENTS.epoch = current_epoch
 
     cache_key = (url, key)
     cached = cache.get(cache_key)

@@ -52,7 +52,7 @@ export const useDashboardLogic = (selectedProjectId: string) => {
 
       const promises: [Promise<Task[]>, Promise<Project[]>, Promise<Employee[]>] = [
         api.getTasks(true, false, undefined, -1, true), // include closed, unlimited pagination, exclude large blobs for fast dashboard load
-        api.getProjects(),
+        api.getProjects(false),
         isManagerOrAdmin ? api.getEmployees() : Promise.resolve([])
       ];
 

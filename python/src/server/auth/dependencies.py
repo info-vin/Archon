@@ -1,7 +1,9 @@
 # python/src/server/auth/dependencies.py
 
 import asyncio
+import base64
 import hashlib
+import json
 import sys
 import time
 from typing import Annotated, Any
@@ -65,9 +67,43 @@ def _cache_enabled() -> bool:
     return "pytest" not in sys.modules
 
 
+def _extract_unverified_jwt_sub(token: str) -> str | None:
+    """Extract JWT 'sub' strictly as a read-only prefetch hint (never trusted for auth)."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        payload_b64 = parts[1]
+        padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        sub = payload.get("sub") if isinstance(payload, dict) else None
+        return str(sub) if isinstance(sub, str) and sub.strip() else None
+    except Exception:
+        return None
+
+
+def _fetch_profile_sync(user_id: str) -> tuple[bool, Any]:
+    return ProfileService().get_profile(user_id)
+
+
 async def _resolve_user_profile(token: str, cache_key: str) -> UserProfileDTO:
-    # 1. Verify Identity (Authentication)
-    auth_user = await get_user_from_token(token)
+    # 1. Verify Identity (Authentication) in parallel with read-only Profile prefetch.
+    # The prefetched profile is discarded unless Supabase Auth verifies the token AND
+    # auth_user.id matches the hinted 'sub'.
+    hint_sub = _extract_unverified_jwt_sub(token)
+    profile_outcome: Any = None
+    if hint_sub:
+        auth_outcome, profile_outcome = await asyncio.gather(
+            get_user_from_token(token),
+            asyncio.to_thread(_fetch_profile_sync, hint_sub),
+            return_exceptions=True,
+        )
+        if isinstance(auth_outcome, BaseException):
+            raise auth_outcome
+        auth_user = auth_outcome
+    else:
+        auth_user = await get_user_from_token(token)
+
     if not auth_user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -79,9 +115,13 @@ async def _resolve_user_profile(token: str, cache_key: str) -> UserProfileDTO:
 
     # 2. Retrieve Context (Authorization)
     # We need the Role from the 'profiles' table, not just the Auth user
-    profile_service = ProfileService()
     try:
-        success, profile = await asyncio.to_thread(profile_service.get_profile, user_id)
+        if hint_sub and user_id == hint_sub:
+            if isinstance(profile_outcome, BaseException):
+                raise profile_outcome
+            success, profile = profile_outcome
+        else:
+            success, profile = await asyncio.to_thread(_fetch_profile_sync, user_id)
         if success and profile:
             resolved: UserProfileDTO | None = None
             if isinstance(profile, dict):

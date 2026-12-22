@@ -18,16 +18,15 @@ def _unauthorized() -> HTTPException:
     )
 
 
+def _fetch_user_sync(token: str) -> Any:
+    supabase: Client = get_supabase_client()
+    return supabase.auth.get_user(token)
+
+
 async def get_user_from_token(token: str) -> Any:
     """Verify the bearer token with the Supabase Auth server."""
     try:
-        supabase: Client = get_supabase_client()
-    except Exception as exc:
-        logger.error("Token verification could not reach the auth client (%s)", type(exc).__name__)
-        raise _unauthorized() from None
-
-    try:
-        user_response = await asyncio.to_thread(supabase.auth.get_user, token)
+        user_response = await asyncio.to_thread(_fetch_user_sync, token)
     except Exception as exc:
         logger.warning("Supabase auth.get_user rejected the token (%s)", type(exc).__name__)
         raise _unauthorized() from None
