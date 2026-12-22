@@ -173,3 +173,59 @@ async def test_ai_usage_settings_and_visit_prompt_list_use_async_paths() -> None
     ps.execute_query_async = AsyncMock(return_value=(True, {"data": []}))  # type: ignore[method-assign]
     ok_ps, res_ps = await ps.list_prompts()
     assert ok_ps is True and res_ps["prompts"] == []
+
+
+@pytest.mark.asyncio
+async def test_auth_and_rbac_caches_coalesce_concurrent_cold_requests() -> None:
+    """Concurrent cold requests for the same token or RBAC matrix must execute only once (singleflight)."""
+    from fastapi import Request
+
+    from src.server.auth import dependencies as auth_deps
+    from src.server.services.rbac_service import RBACService
+
+    auth_calls = 0
+    profile_calls = 0
+
+    async def _slow_get_user(_tok: str) -> object:
+        nonlocal auth_calls
+        auth_calls += 1
+        await asyncio.sleep(0.05)
+        return SimpleNamespace(id="u-1", email="m@example.com")
+
+    def _slow_get_profile(_uid: str) -> tuple[bool, dict[str, object]]:
+        nonlocal profile_calls
+        profile_calls += 1
+        time.sleep(0.03)
+        return True, {"id": "u-1", "email": "m@example.com", "role": "manager"}
+
+    req = Request({"type": "http", "method": "GET", "path": "/api/auth/permissions", "headers": []})
+    auth_deps._AUTH_USER_CACHE.clear()
+    with (
+        patch.object(auth_deps, "_cache_enabled", return_value=True),
+        patch.object(auth_deps, "get_user_from_token", side_effect=_slow_get_user),
+        patch("src.server.auth.dependencies.ProfileService") as mock_ps_cls,
+    ):
+        mock_ps_cls.return_value.get_profile.side_effect = _slow_get_profile
+        users = await asyncio.gather(*[auth_deps.get_current_user(req, "tok-stampede") for _ in range(8)])
+
+    assert len(users) == 8 and all(u.id == "u-1" for u in users)
+    assert auth_calls == 1, f"Expected 1 auth lookup, got {auth_calls}"
+    assert profile_calls == 1, f"Expected 1 profile lookup, got {profile_calls}"
+    auth_deps._AUTH_USER_CACHE.clear()
+
+    rbac_calls = 0
+
+    def _slow_rbac_query(*_args: object, **_kwargs: object) -> tuple[bool, dict[str, object]]:
+        nonlocal rbac_calls
+        rbac_calls += 1
+        time.sleep(0.05)
+        return True, {"data": [{"role": "manager", "permissions": ["task:read:team"]}]}
+
+    RBACService._matrix_cache = None
+    svc = RBACService.__new__(RBACService)
+    svc.supabase_client = MagicMock()
+    svc.execute_query = _slow_rbac_query  # type: ignore[method-assign]
+    matrices = await asyncio.gather(*[svc.get_matrix() for _ in range(8)])
+    assert len(matrices) == 8 and all("manager" in m for m in matrices)
+    assert rbac_calls == 1, f"Expected 1 RBAC DB fetch, got {rbac_calls}"
+    RBACService._matrix_cache = None

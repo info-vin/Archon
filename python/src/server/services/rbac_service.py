@@ -26,6 +26,7 @@ class RBACService(BaseRepository):
     """
 
     _matrix_cache: dict[str, set[str]] | None = None
+    _matrix_inflight: dict[int, Any] = {}
 
     def __init__(self, supabase_client: Any = None) -> None:
         super().__init__(supabase_client or get_supabase_client())
@@ -60,30 +61,51 @@ class RBACService(BaseRepository):
         return matrix.get(role.lower(), set())
 
     async def get_matrix(self, force_refresh: bool = False) -> dict[str, set[str]]:
-        """Retrieves the full role-permission matrix, with caching support."""
+        """Retrieves the full role-permission matrix, with caching and singleflight coalescing."""
         if not force_refresh and self._matrix_cache is not None:
             return self._matrix_cache
 
         import asyncio
 
-        # Try to load from Database
-        query = self.supabase_client.table("archon_roles_permissions").select("role, permissions") # 合法
-        success, result = await asyncio.to_thread(
-            self.execute_query, query, "Failed to load dynamic RBAC matrix from DB", require_data=False
-        )
+        loop = asyncio.get_running_loop()
+        loop_id = id(loop)
+        if not force_refresh:
+            inflight = RBACService._matrix_inflight.get(loop_id)
+            if inflight is not None:
+                return await asyncio.shield(inflight)
 
-        if success and result.get("data"):
-            dynamic_matrix = {item["role"].lower(): set(item["permissions"]) for item in result["data"]}
-            RBACService._matrix_cache = dynamic_matrix
-            logger.info(f"Loaded {len(dynamic_matrix)} roles from dynamic RBAC matrix")
-            return dynamic_matrix
+        fut: asyncio.Future[dict[str, set[str]]] = loop.create_future()
+        if not force_refresh:
+            RBACService._matrix_inflight[loop_id] = fut
 
-        logger.warning("Failed to load dynamic RBAC matrix from DB or no data, falling back to static")
+        try:
+            # Try to load from Database
+            query = self.supabase_client.table("archon_roles_permissions").select("role, permissions") # 合法
+            success, result = await asyncio.to_thread(
+                self.execute_query, query, "Failed to load dynamic RBAC matrix from DB", require_data=False
+            )
 
-        # Fallback to static permissions.py
-        static_matrix = {role.lower(): perms for role, perms in ROLE_PERMISSIONS.items()}
-        RBACService._matrix_cache = static_matrix
-        return static_matrix
+            if success and result.get("data"):
+                dynamic_matrix = {item["role"].lower(): set(item["permissions"]) for item in result["data"]}
+                RBACService._matrix_cache = dynamic_matrix
+                logger.info(f"Loaded {len(dynamic_matrix)} roles from dynamic RBAC matrix")
+                matrix = dynamic_matrix
+            else:
+                logger.warning("Failed to load dynamic RBAC matrix from DB or no data, falling back to static")
+                static_matrix = {role.lower(): perms for role, perms in ROLE_PERMISSIONS.items()}
+                RBACService._matrix_cache = static_matrix
+                matrix = static_matrix
+        except BaseException as exc:
+            if not fut.done():
+                fut.set_exception(exc)
+            raise
+        else:
+            if not fut.done():
+                fut.set_result(matrix)
+            return matrix
+        finally:
+            if not force_refresh:
+                RBACService._matrix_inflight.pop(loop_id, None)
 
     def get_crawler_constraints(self, current_user_role: str | None) -> CrawlerConstraintsDTO:
         """

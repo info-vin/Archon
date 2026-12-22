@@ -58,39 +58,14 @@ async def get_token_optional(
 
 _AUTH_CACHE_TTL_SECONDS = 30.0
 _AUTH_USER_CACHE: dict[str, tuple[float, UserProfileDTO]] = {}
+_AUTH_INFLIGHT: dict[tuple[int, str], asyncio.Future[UserProfileDTO]] = {}
 
 
 def _cache_enabled() -> bool:
     return "pytest" not in sys.modules
 
 
-async def get_current_user(request: Request, token: Annotated[str, Depends(get_token)]) -> UserProfileDTO:
-    """
-    Validates the token and retrieves the full user profile (including Role) from the database.
-    This is the SSOT for "Who is this user?".
-    """
-    # MCP service calls present X-Archon-Internal-Token and no user session.
-    decision = internal_header_decision(request.headers.get(INTERNAL_HEADER))
-    if decision == "rejected":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if decision == "accepted":
-        if not internal_route_allowed(request.method, request.url.path):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Internal credential is not permitted for this route",
-            )
-        return internal_actor()
-
-    cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest() if token else ""
-    if cache_key and _cache_enabled():
-        cached = _AUTH_USER_CACHE.get(cache_key)
-        if cached and (time.monotonic() - cached[0]) < _AUTH_CACHE_TTL_SECONDS:
-            return cached[1]
-
+async def _resolve_user_profile(token: str, cache_key: str) -> UserProfileDTO:
     # 1. Verify Identity (Authentication)
     auth_user = await get_user_from_token(token)
     if not auth_user:
@@ -135,6 +110,55 @@ async def get_current_user(request: Request, token: Annotated[str, Depends(get_t
     if cache_key and _cache_enabled():
         _AUTH_USER_CACHE[cache_key] = (time.monotonic(), fallback_dto)
     return fallback_dto
+
+
+async def get_current_user(request: Request, token: Annotated[str, Depends(get_token)]) -> UserProfileDTO:
+    """
+    Validates the token and retrieves the full user profile (including Role) from the database.
+    This is the SSOT for "Who is this user?".
+    """
+    # MCP service calls present X-Archon-Internal-Token and no user session.
+    decision = internal_header_decision(request.headers.get(INTERNAL_HEADER))
+    if decision == "rejected":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if decision == "accepted":
+        if not internal_route_allowed(request.method, request.url.path):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Internal credential is not permitted for this route",
+            )
+        return internal_actor()
+
+    cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest() if token else ""
+    if cache_key and _cache_enabled():
+        cached = _AUTH_USER_CACHE.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _AUTH_CACHE_TTL_SECONDS:
+            return cached[1]
+        loop = asyncio.get_running_loop()
+        inflight_key = (id(loop), cache_key)
+        inflight = _AUTH_INFLIGHT.get(inflight_key)
+        if inflight is not None:
+            return await asyncio.shield(inflight)
+        fut: asyncio.Future[UserProfileDTO] = loop.create_future()
+        _AUTH_INFLIGHT[inflight_key] = fut
+        try:
+            result = await _resolve_user_profile(token, cache_key)
+        except BaseException as exc:
+            if not fut.done():
+                fut.set_exception(exc)
+            raise
+        else:
+            if not fut.done():
+                fut.set_result(result)
+            return result
+        finally:
+            _AUTH_INFLIGHT.pop(inflight_key, None)
+
+    return await _resolve_user_profile(token, cache_key)
 
 
 async def get_current_user_optional(
