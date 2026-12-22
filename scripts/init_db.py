@@ -270,7 +270,7 @@ def sync_auth_users(cursor: PGCursor) -> None:
             except Exception as e:
                 if created_new:
                     raise
-                if "already registered" in str(e).lower() or "already exists" in str(e).lower():
+                if any(k in str(e).lower() for k in ("already registered", "already been registered", "already exists")):
                     logger.info(f"🔄 User {email} already exists, syncing ID and password...")
                 else:
                     raise
@@ -317,11 +317,27 @@ def _find_auth_id(supabase, email: str) -> str | None:
     return matches[0] if matches else None
 
 def _fix_id_mismatch(cursor: PGCursor, old_id: str, new_id: str, email: str, name: str) -> None:
-    """Safely updates profile ID and re-links tasks without breaking FK constraints."""
-    cursor.execute("UPDATE profiles SET id = %s WHERE email = %s", (new_id, email))
-    cursor.execute("UPDATE archon_tasks SET assignee_id = %s WHERE assignee_id = %s", (new_id, old_id))
-    cursor.execute("UPDATE archon_tasks SET assignee_id = %s WHERE assignee = %s AND assignee_id IS NULL", (new_id, name))
-    logger.info(f"✅ Successfully aligned physical ID for {email}")
+    """Safely re-key profiles.id while preserving archon_tasks.assignee_id FK integrity (no FK disable)."""
+    cursor.execute("SELECT id FROM profiles WHERE id = %s FOR UPDATE", (new_id,))
+    if cursor.fetchone() is not None:
+        raise RuntimeError(f"Profile ID conflict for {email}: target id {new_id} already exists")
+
+    cursor.execute("SELECT id FROM archon_tasks WHERE assignee_id = %s FOR UPDATE", (old_id,))
+    task_ids = [row[0] for row in cursor.fetchall()]
+
+    if task_ids:
+        cursor.execute("UPDATE archon_tasks SET assignee_id = NULL WHERE id = ANY(%s)", (task_ids,))
+
+    cursor.execute("UPDATE profiles SET id = %s WHERE id = %s AND email = %s", (new_id, old_id, email))
+    if cursor.rowcount != 1:
+        raise RuntimeError(f"Expected to update 1 profile for {email} (old_id={old_id}), got {cursor.rowcount}")
+
+    if task_ids:
+        cursor.execute("UPDATE archon_tasks SET assignee_id = %s WHERE id = ANY(%s)", (new_id, task_ids))
+        if cursor.rowcount != len(task_ids):
+            raise RuntimeError(f"Expected to restore {len(task_ids)} tasks for {email}, got {cursor.rowcount}")
+
+    logger.info(f"✅ Aligned physical ID for {email} ({len(task_ids)} task(s) preserved)")
 
 def print_dev_token() -> None:
     """Access token stdout output removed to avoid leaking secrets in logs."""
