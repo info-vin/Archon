@@ -24,6 +24,9 @@ describe("api/ops", () => {
     await opsApi.triggerClockworkJob("j1");
     await opsApi.triggerSentinel();
     await opsApi.getLeads();
+    expect(callAPI).toHaveBeenLastCalledWith("/api/marketing/leads", expect.any(Object));
+    await opsApi.getLeads({ pipeline: true });
+    expect(callAPI).toHaveBeenLastCalledWith("/api/marketing/leads?pipeline=true", expect.any(Object));
     await opsApi.createLead({ company: "Acme" });
     await opsApi.updateLead("l1", { status: "qualified" });
 

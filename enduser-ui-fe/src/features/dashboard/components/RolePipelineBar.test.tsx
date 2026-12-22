@@ -51,6 +51,7 @@ describe('RolePipelineBar (Phase 7.1 Wave 4)', () => {
     await waitFor(() => {
       expect(screen.getByText('商機管線 (Alice)')).toBeInTheDocument();
     });
+    expect(mockGetLeads).toHaveBeenCalledWith({ pipeline: true });
     expect(screen.getByText('滯留 ≥5天 1')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '展開滯留潛客明細' }));

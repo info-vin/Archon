@@ -70,12 +70,14 @@ async def search_jobs(
 
 
 @router.get("/leads", response_model=list[LeadResponse])
-async def list_leads(current_user: UserProfileDTO = Depends(get_current_user)) -> list[LeadResponse]:
+async def list_leads(
+    current_user: UserProfileDTO = Depends(get_current_user), pipeline: bool = False
+) -> list[LeadResponse]:
     user_id = str(current_user.id)
     role = current_user.role
     logger.debug(f"DEBUG: list_leads accessed by UserID: {user_id}, Role: {role}")
     service = MarketingService()
-    leads = await service.list_leads(user_id=user_id, role=role)
+    leads = await service.list_leads(user_id=user_id, role=role, pipeline=pipeline)
     return [LeadResponse(**lead) for lead in leads]
 
 

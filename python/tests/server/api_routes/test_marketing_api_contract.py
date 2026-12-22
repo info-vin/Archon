@@ -128,3 +128,14 @@ def test_get_pending_approvals_contract(client):
         assert len(data["blogs"]) == 1
         assert data["blogs"][0]["id"] == "post-1"
         assert len(data["leads"]) == 1
+
+
+@pytest.mark.parametrize("pipeline", [False, True])
+def test_dashboard_lead_projection_is_opt_in(client, dummy_user, pipeline):
+    path = "/api/marketing/leads" + ("?pipeline=true" if pipeline else "")
+    with patch("src.server.api_routes.marketing_api.MarketingService") as service:
+        lookup = AsyncMock(return_value=[])
+        service.return_value.list_leads = lookup
+        response = client.get(path)
+    assert response.status_code == 200 and response.json() == []
+    lookup.assert_awaited_once_with(user_id=str(dummy_user.id), role=dummy_user.role, pipeline=pipeline)

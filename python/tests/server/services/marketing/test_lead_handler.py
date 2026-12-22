@@ -187,3 +187,14 @@ async def test_list_leads_allows_loop_progress_during_query(monkeypatch: pytest.
 
     monkeypatch.setattr(handler, "execute_query", delayed_query)
     assert await handler.list_leads(user_id="sales-1", role="sales") == []
+
+
+async def test_pipeline_projection_preserves_sales_filter_and_full_query():
+    handler, script = _handler({"leads": [(True, {"data": []}), (True, {"data": []})]})
+    await handler.list_leads("sales-1", "sales", pipeline=True)
+    await handler.list_leads("sales-1", "sales")
+    slim, full = script.calls
+    assert slim.ops[1:] == full.ops[1:]
+    assert any(op == "or" and "sales-1" in str(args) for op, args in slim.ops)
+    assert full.ops[0] == ("select", (("*",), {}))
+    assert slim.ops[0] == ("select", (("id,company_name,job_title,status,created_at",), {}))

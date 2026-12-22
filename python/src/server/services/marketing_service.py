@@ -155,10 +155,13 @@ class MarketingService(BaseRepository):
         asyncio.create_task(service.identify_leads_and_save(jobs))
         return jobs
 
-    async def list_leads(self, user_id: str | None = None, role: str | None = None) -> list[LeadDataDict | dict[str, Any]]:
+    async def list_leads(
+        self, user_id: str | None = None, role: str | None = None, *, pipeline: bool = False
+    ) -> list[LeadDataDict | dict[str, Any]]:
         from .marketing.lead_handler import LeadHandler
 
-        return cast(list[LeadDataDict | dict[str, Any]], await LeadHandler(self.supabase_client).list_leads(user_id, role))
+        rows = await LeadHandler(self.supabase_client).list_leads(user_id, role, pipeline=pipeline)
+        return cast(list[LeadDataDict | dict[str, Any]], rows)
 
     async def create_lead(
         self, lead_data: LeadDataDict | dict[str, Any], creator_id: str | None = None

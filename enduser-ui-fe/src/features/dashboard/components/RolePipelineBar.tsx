@@ -50,7 +50,7 @@ export const RolePipelineBar: React.FC<RolePipelineBarProps> = ({ role, scopeFil
     setLeadsLoading(true);
     setLeadsError(null);
     try {
-      const rows = await api.getLeads();
+      const rows = await api.getLeads({ pipeline: true });
       if (!isActive()) return;
       if (!Array.isArray(rows)) throw new Error('Invalid leads payload');
       setLeads(rows as LeadRow[]);

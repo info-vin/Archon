@@ -18,14 +18,17 @@ class LeadHandler(BaseRepository):
     def __init__(self, supabase_client: Any) -> None:
         super().__init__(supabase_client)
 
-    async def list_leads(self, user_id: str | None = None, role: str | None = None) -> list[dict]:
+    async def list_leads(
+        self, user_id: str | None = None, role: str | None = None, *, pipeline: bool = False
+    ) -> list[dict]:
         from datetime import UTC, datetime
 
         from ...schemas.wbr_settings import WBRBenchmarkConfig
         from ..settings_service import load_settings_model
         from ..shared_constants import LeadStatusEnum
 
-        q = self.supabase_client.table("leads").select("*")  # 合法
+        columns = "id,company_name,job_title,status,created_at" if pipeline else "*"
+        q = self.supabase_client.table("leads").select(columns)  # 合法
         if role == "sales" and user_id:
             q = q.or_(f"assigned_sales_id.eq.{user_id},assigned_sales_id.is.null")
         query = q.order("created_at", desc=True)
@@ -34,6 +37,8 @@ class LeadHandler(BaseRepository):
             self.execute_query_async(query, "Failed to fetch leads"),
             asyncio.to_thread(load_settings_model, WBRBenchmarkConfig, self.supabase_client),
         )
+        if pipeline and (not success or not isinstance(res, dict) or not isinstance(res.get("data"), list)):
+            raise RuntimeError("Failed to load sales pipeline")
         rows = res.get("data", []) if success and isinstance(res, dict) else []
         if not rows:
             return []

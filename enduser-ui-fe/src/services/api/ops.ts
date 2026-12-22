@@ -115,8 +115,9 @@ export const opsApi = {
     });
   },
 
-  async getLeads(): Promise<any[]> {
-    return await callAPI<any[]>('/api/marketing/leads', {
+  async getLeads({ pipeline = false } = {}): Promise<any[]> {
+    const query = pipeline ? '?pipeline=true' : '';
+    return await callAPI<any[]>(`/api/marketing/leads${query}`, {
         headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', 'Pragma': 'no-cache' }
     });
   },
