@@ -1,6 +1,6 @@
 # Phase 7.3　Archon 四機工作流與跨層回歸驗收 PRP
 
-**狀態**　P0.1 本機提交 8f7bd66e，指定隔離回歸通過。478a3334 記錄正式稽核 0/5 通過、退出 1；根因待分流。其餘項目未結案。
+**狀態**　2026-12-23 核對至 dev/twins @ dbf37d44。八項中 P0.4 已結案。P0.1 A–E 已接線，正式五角色在 45f5e6ef 連三輪 5/5，三份報告均記錄 Scout dirty=true。F 隔離寫入劇本通過 3/4，marketing_chat 與真實多代理驗收仍須分開判定（第 10 節）。P0.2 尚缺完整跨層證據，P0.3 本機變更尚未提交及實機驗收。第 11 節記錄 mini 的 104 排程交接、分端點驗證及正式補採。
 **日期**　2026-12-21　**基準**　dev/twins @ 02a99fdd
 **前置**　[Phase 7.2](Phase_7.2_Raspberry_Pi_104_Edge_Harvester.md) 的三日觀察仍獨立待驗。下列代碼為工作項目，並非已建立的 GitHub PR。
 
@@ -13,9 +13,9 @@
 | [ ] P0.1 驗收判定 | scripts/twin_scout.py 的角色結果、彙總、診斷與 CLI 出口；Makefile 對應入口 | 必要角色齊全且全部明確成功才回 0。缺資料、錯誤和未執行須可區分並阻擋通過 | 分別跑 audit、scenario、smoke；單角色逾時、空報告、預期 3 卻顯示 13 均不得誤放。合法 0、空態及預期拒絕仍能通過 |
 | [ ] P0.2 跨層契約 | 擴充 test_phase_7_1_route_parity.py、test_phase_6_11_contracts.py 和 dev-twins-pr-checks.yml。沿用 OpenAPI 與既有 RBAC 來源 | 同一記錄從 UI 動作到 HTTP method、schema、權限、Service、隔離 DB 回讀，再刷新 UI | 兩個前端各列實際呼叫者。錯 method、缺欄位、無權限、標題存在但內容失敗必須被抓到；拒絕寫入的 DB 差異為零 |
 | [ ] P0.3 Pi 保全 | 見第 7 節；先固定版本、分辨空頁及失敗、持久化，再啟用後續補送 | 斷網重啟後能列出所有已提交項、未完成頁及錯誤 | SSD 缺席不得退寫 SD；不得重複執行採集或跳過未知頁。此階段不自動重送結果不明的 POST |
-| [ ] P0.4 mini 唯讀 | 見第 4 節；另存私人清單 | 可重現逐位元組相同比對和失敗清單 | 重疊共享、硬連結、未讀取項不得算成已確認節省；不刪檔 |
+| [x] P0.4 mini 唯讀 | 見第 4 節；另存私人清單 | 可重現逐位元組相同比對和失敗清單 | 重疊共享、硬連結、未讀取項不得算成已確認節省；不刪檔 |
 | [ ] P1.1 開發隔離 | 見第 6 節；先配置正式環境，再改 lifespan、Compose、Makefile | dev-core 僅 API、MCP，重載兩次無背景消費 | 隔離環境模擬正式模式啟動一次排程及 Worker；停用時 trigger-downstream 保留既有 503 |
-| [ ] P1.2 成本 | 沿用 token_usage_service.py、下方查詢及試算表 | 同一期間分開核對 Codex、業務模型與電費 | 缺費率、缺事件或未知單價標待查；快取及訂閱內用量不可重複收費 |
+| [ ] P1.2 成本 | 沿用 token_usage_service.py、下方查詢及分表實測 | 同一期間分開核對 Codex、業務模型與電費 | 缺費率、缺事件或未知單價標待查；快取及訂閱內用量不可重複收費 |
 | [ ] P2.1 防重與補送 | 見第 8 節；先部署服務端回執，再啟用 Pi 補送 | 同 ID 同內容重送只出現一份業務結果，重回原回執；同 ID 異內容拒絕 | 模擬落庫後丟回應、併發與部分成功。對帳 DB、下游次數與模型用量；未知外部扣費須列待查 |
 | [ ] P3.1 OCR 去留 | 第 5 節的圖片試行，僅 01:00–06:30 | 先舉出 DOM 漏掉的實際 PNG 問題，才比較辨識與人工成本 | 無成對資料或無增益即記錄停做，不以模擬圖宣告線上有效 |
 
@@ -36,6 +36,276 @@
 
 每個工作項沿用上表加列。證據含基準及候選 SHA、環境、角色、去識別資料 ID、命令、預期與實際、退出碼、通過／失敗／跳過數、CI run 或產物位置、未驗範圍。第一個可交付變更限定 P0.1，不混入產品功能。
 
+### 2026-12-22 本機候選版與正式站對帳
+
+本輪工作區以 400bcea0 開始，期間另有 Phase 7.4 提交 91a7c60a。下列本機結果涵蓋未提交變更，不代表正式版。Python 88 passed、16 warnings、0 skipped，前端 21 passed。Ruff、bash -n 與跨容器預檢通過。從 python/ 重跑如下。
+
+```bash
+.venv/bin/python -m pytest -q tests/server/auth/test_{rbac_and_auth_batch3,followup_route_auth,internal_token,x3_no_unverified_jwt_fallback}.py tests/server/middleware/test_budget_guard_auth_failure.py tests/server/test_{twin_scout_verdict,phase_6_11_contracts,phase_7_1_route_parity,pi_runner_storage}.py
+.venv/bin/python ../scripts/preflight_cross_container.py
+```
+
+- P0.1。公開 smoke（--mode smoke --public-only）退出 0，4 頁、2 API、0 壞圖。正式 --mode audit --local-report 退出 1，只留本機報告，未測正式 DB 診斷或通知。見 .twin/diagnostics/report_20261222_145955_096261.md，Scout 400bcea0 dirty，digest 0b0cbe5aa18f。前端 400bcea0、API b22457dd，git diff --name-only b22457dd 400bcea0 僅兩份文件。版本欄 VERIFIED 不代表業務通過。AGENT 非互動通過。MANAGER/ADMIN overview、SALES leads、MARKETING blogs 在原判定時間仍 PENDING，沒有可驗證讀數。情境模式、完整角色身分與資料對帳仍待驗。
+- SALES 獨立重跑，以 Chromium CDP 計時。三筆 OPTIONS 200 約 4–5ms；GET leads、projects、tasks 分別於 10.160、10.374、10.628 秒收到 200。原斷言失敗後另觀察 15 秒，scout-qualified 元素數為 1，數值未驗。不能外推其他角色。隔離反例證明同步 auth.get_user 原本在事件迴圈執行緒執行，候選改用 asyncio.to_thread；尚無部署後耗時證據，未認定為唯一根因。
+- P0.2。enduser-ui-fe 的 npm run test:unit -- RolePipelineBar useAuth DashboardPage apiServices 為 21/21。受檢 callAPI 字面路徑加入 method 比對。隔離移除 leads POST 同時保留 GET，斷言能攔截，還原後通過。動態呼叫、另一站、schema、拒絕寫入與隔離 DB 回讀刷新尚未驗收。本機 Docker socket 不存在，.env.test 兩個 Supabase URL 非 loopback，未確認隔離前不寫入。
+- P0.3。pi4 實測 7bd1102，/mnt/ssd exFAT，ext4 僅 /，get_throttled=0x50000。未改遠端。隔離 runner 測試以替身模擬 mountpoint、flock、git、採集程序，基準 2 敗 1 過，候選 3 過。缺碟退出 1，重疊不啟動，版本不符拒跑。未驗實機拔碟、網路中斷、重啟或 SQLite 持久化。
+- Pi 發布前置條件。舊 runner 會自動更新，禁止在準備完成前推送至其追蹤分支。需先在相同鎖下備妥乾淨工作樹與依賴，HARVESTER_REPO_DIR 指向預先部署的版本，HARVESTER_RELEASE_SHA 由部署端填入對應完整提交，HARVESTER_LOG_FILE 必須位於 HARVESTER_SSD_MOUNT 下。先隔離驗證再切換，回退須成對恢復目錄和 SHA。持久化候選版另需下列配置。
+
+### 2026-12-22 下午追加驗收（本機未提交）
+
+- P0.1。report_20261222_152620_230434.md 退出 1。探測時 API beaccd52，實跑已為 40dfb4ca，與指定版本不符，阻擋簽核。重跑 report_20261222_152911_211119.md，雙端 40dfb4ca VERIFIED，Scout 5961e18c dirty digest 4a806f46e766，仍退出 1。僅 AGENT 非互動通過，四個 UI 角色在 metric_check 找不到指標。未部署本機候選修改。
+- P0.2。移除 MSW 套件啟動時的 localhost 資料庫重設，修正 Node fetch 與 jsdom AbortSignal 的執行環境衝突。任務案例接入 dev-twins-pr-checks.yml，檢查 POST body、回應、重掛後 GET 同一 ID 及畫面。拋棄式副本拿掉 assignee_id，因欄位缺失退出 1，還原退出 0。npm run test:e2e 基準副本（停用 reset）3 過 12 敗，候選 6 過 9 敗，公開導覽 2、解決方案 2、提示管理 1、團隊權限 2、管理流程 2 仍失敗。不可當作實體 DB 或遠端 CI 通過。
+- P0.3。lsblk 顯示外接 sda2 HFS+、sda3 exFAT，唯一 ext4 是 SD 根卷。未變更 Pi。部署前要有獨立 ext4 的 HARVESTER_STATE_DIR、完整版本及 scripts/harvest_journal.py。未滿足會拒跑，不可直接讓舊 cron 拉取。先部署驗證查重失敗回 503 的 API，再切 Pi。現有 runner 若自動拉取會影響下一次採集。
+- SQLite FULL 同步寫入清單、頁進度及每筆詳情。查重失聯不標空頁。ingest、trigger-downstream、mark-closed 在 POST 前記錄，回應不明就停止並等待核對。用 python scripts/harvest_journal.py "$HARVESTER_STATE_DIR/harvest.sqlite3" 唯讀查詢，輸出僅留私有環境。batch_response 只代表收到批次回應，不能推論逐筆已落庫。P2.1 前不自動補送。
+- 查重 API 反例先重現 2 敗 1 過，故障與格式錯誤原本回 200，修正為 503，合法空結果仍 200。合併前述後端測試及下列測試共 162 過、16 警告。追加查詢檢查後重跑下列子集 77 過、3 警告，不重複加總。使用真 SQLite 及子程序 os._exit，HTTP/104、掛載和鎖使用替身，仍缺 Pi 真實重啟、斷網、拔碟與服務端逐筆對帳。
+
+```bash
+cd python
+.venv/bin/python -m pytest -q tests/server/test_{harvest_journal,pi_runner_storage,phase_5_23_leads_ingest}.py tests/server/services/test_{job_board_service,phase_5_14_lead_scoring}.py
+```
+
+### 2026-12-22 15:34 前端補驗
+
+前述 9 項失敗已在本機 MSW 套件修復。比對 App.tsx、PublicLayout、LandingPage、MainLayout，核對目前控制中心連結、首頁文案、/team 轉址、管理者唯讀和無權限者轉回 dashboard。新增使用者必須出現在名單，修改 Alice 角色須送出 PATCH 並在原列讀回 manager。加深斷言後重現 IdentityEditUserModal 在 allPermissions.map 崩潰，核對 auth_api.py PermissionsResponse 後將模擬回應改為 permissions 物件。CI 改跑完整 test:e2e。
+
+enduser-ui-fe 執行 npm run test:e2e 為 15/15，npm run test:unit 為 88/88，tsc --noEmit 退出 0。尚未驗證遠端 CI、隔離 DB 及正式角色。此結果不取代正式站 1/5。
+
+### 2026-12-22 15:47 認證修正部署後
+
+只發布 495ae79b（auth/utils.py 與對應測試），GitHub Actions 51003325106 成功，未發布 Pi runner。e5d884b2 為本機驗收工具提交。report_20261222_154752_941943.md 顯示 scout=e5d884b2 dirty=true digest=4a806f46e766，兩端均符合指定 495ae79b。Exit 1，AGENT 非互動通過，MANAGER、ADMIN 的 overview、SALES leads、MARKETING blogs 均 PENDING，未達簽核標準。
+
+追加 SALES 正常與瀏覽器攔截 SSE 對照均失敗，另觀察 12 秒 DOM 仍缺失。07:45 UTC 起 HF 日誌樣本未見四個目標 REST 路徑，無法據此認定請求未到。另一次 /health 200 耗時 10.192 秒，不能把延遲歸因於認證或 SSE。仍需對應瀏覽器、入口與處理完成時間。未變動正式逾時。
+
+2026-12-22 15:56 追測。HF 495ae79b 的 /health 連續三次 200 healthy（0.673、0.220、0.217 秒）。隨後 report_20261222_155650_121207.md 雙端 495ae79b、Scout e5d884b2 dirty，仍 1/5、退出 1，四個 UI 角色均於 metric_check 缺少指標。健康檢查恢復未帶來角色驗收通過。
+
+### 2026-12-22 16:07 查詢阻塞反例與部署對照
+
+495ae79b 的 SALES CDP 觀測，預檢 213–214 ms，GET leads、visit-logs 等待標頭 11806 ms，projects、tasks 13427 ms，Scout 心跳最長間隔約 316 ms。另觀察 15 秒未見指標。不能僅憑標頭時間推定 FastAPI 內部原因。
+
+295695bc 將 LeadHandler 的同步查詢改用既有 execute_query_async，設定讀取交給工作執行緒。test_list_leads_allows_loop_progress_during_query 用替身查詢等待事件迴圈回呼。基準失敗，候選通過，隔離子程序只撤回查詢改動即因事件迴圈阻塞失敗，還原通過。相關 13 項通過。report_20261222_160700_069544.md 雙端 295695bc，Scout 同版 dirty，退出 1，仍僅 AGENT 通過。只能證明局部阻塞已修，正式缺陷未解。
+
+### 2026-12-22 21:54 SALES 精簡查詢實驗
+
+fed218ac 已部署。Dashboard 明確傳 pipeline=true，只查 id、company_name、job_title、status、created_at，沿用權限、排序及停滯天數計算，未加快取。預設完整列表不變。Python 20 passed（6 warnings）、前端 unit 92 passed、MSW 15 passed、tsc 通過。
+
+正式 --mode audit --local-report 指定兩端 fed218ac，三輪皆 VERIFIED，Scout 同版 dirty digest 4a806f46e766。報告位於 .twin/diagnostics/，三輪退出 1，均 3/5。ADMIN、MARKETING、AGENT 通過。以下僅為截止時仍 PENDING 的觀測時間。
+
+| 報告 | MANAGER overview | SALES leads |
+|---|---:|---:|
+| report_20261222_215300_911752.md | 5027 ms | 5005 ms |
+| report_20261222_215342_174444.md | 5022 ms | 5002 ms |
+| report_20261222_215424_359578.md | 5025 ms | 5003 ms |
+
+無法用不同時段的成功率判定回歸因果。精簡欄位不足以達成驗收。下一次應同時段、相同身分交錯對照完整與精簡 GET，分開記錄伺服器時間、傳輸量與 DOM。P0.1 未勾選。
+
+### 2026-12-22 22:45 P0.1-G1～G4 修復與正式連續三輪驗收（`aa984fda`）
+
+- **P0.1-G1（修復 `description` 回歸，`c281243c`）**：
+  - 發現 `de4e9ff1` 於 `query_logic.py` 移除 `description` SELECT，且 `TaskModal.tsx` 未將 `api.getTask` 回傳的 `full.description` 同步進表單，存檔時會送出 `description: ""` 覆寫資料庫。
+  - 修改前失敗（RED）：`test_task_description_regression.py` `1 failed, 1 passed`（`SELECT` 缺 `description`）；`TaskModal.test.tsx` `2 failed, 6 passed`（① `getTask` 後欄位仍空；② 未載入描述仍送出 `description` key）。
+  - 最小修復：`query_logic.py` 恢復 `description` SELECT 並保留 `task.get("description")` 區分 `""` 與 `None`；`TaskModal.tsx` 以 `descriptionLoadedRef`/`descriptionDirtyRef` 追蹤載入與編輯狀態，未載入時存檔省略 `description`。
+  - 修改後通過（GREEN）：`ruff`/`mypy` 0 錯、後端 `17 passed in 0.74s`、前端 `tsc --noEmit` 0 錯、`TaskModal.test.tsx` + `DashboardPage.test.tsx` `11 passed in 1.05s`。
+- **P0.1-G2（逐段量測，本機對實庫 Supabase）**：
+  - `auth+profile (parallel)`：`511.4 ms`；`rbac.get_role_perms`（冷）：`343.2 ms`；`system-overview`（冷）：`2,005.3 ms`（`json_serialize`: `0.0 ms`）。
+  - `tasks (exclude_large_fields=true，含 description)`：DB `1,005.2 ms`、Pydantic `0.2 ms`、JSON `0.8 ms`（50 筆 / `316,413 B`）；`projects (include_content=false)`：`289.2 ms`（4 筆）；`leads?pipeline=true`：DB `504.8 ms`、JSON `0.1 ms`（111 筆 / `42,176 B`）。
+  - `cgroup cpu.stat`：`UNKNOWN`（macOS 本機無 Linux cgroup）。序列化佔比 < 0.1%，已排除 CPU 序列化瓶頸假說。
+- **P0.1-G3（A–E × 3 輪對照，`c281243c`）**：
+  - `MANAGER`：`12/12`（100%）；`MARKETING`：`9/9`（100%）；`ADMIN`：`8/9`（89%）。
+  - `SALES`：`4/12`（33%），含單獨執行 `B_SALES_SOLO` 僅 `1/3`（`4,319–5,002 ms`）。證明瓶頸為 `/dashboard` 同時併發 `tasks`（`316 KB`）+ `projects` + `leads?pipeline=true`。
+- **單一根因修復（`aa984fda`）**：
+  - `RolePipelineBar.tsx` + `useDashboardLogic.ts` + `DashboardPage.tsx`：對 `sales`/`marketing` 角色，等 `RolePipelineBar` 主請求（`leads?pipeline=true` / `blogs`）完成（含錯誤 `.finally()`）後再啟動 `tasks` + `projects`，無固定 sleep、不掉 `description`、不改 `5,000 ms` 門檻。
+  - 前端全套回歸通過：`tsc --noEmit` 0 錯、Unit `27/27` 檔、MSW E2E `8/8` 檔（`15 passed`）。
+- **P0.1-G4（正式五角色連續三輪驗收，`aa984fda` / `VERIFIED`）**：
+  - 三輪報告已完整備份至 `.twin/diagnostics/archive_aa984fda/`（未觸碰 Pi4 未提交檔案，故 Scout 標示 `dirty=true digest=4a806f46e766`）：
+
+| 輪次 | 報告路徑 | `MANAGER` | `ADMIN` | `SALES` | `MARKETING` | `AGENT` | 結果 / Exit |
+|---|---|---:|---:|---:|---:|---|---|
+| R1 | `.twin/diagnostics/archive_aa984fda/report_20261222_224151_799971.md` | `3,051 ms` | `1,462 ms` | `1,647 ms` | `1,094 ms` | PASS (`188`) | **5/5 / Exit 0** |
+| R2 | `.twin/diagnostics/archive_aa984fda/report_20261222_224321_530475.md` | `3,146 ms` | `2,500 ms` | `2,982 ms` | `1,521 ms` | PASS (`188`) | **5/5 / Exit 0** |
+| R3 | `.twin/diagnostics/archive_aa984fda/report_20261222_224441_331297.md` | `4,345 ms` | `2,238 ms` | `1,936 ms` | `1,644 ms` | PASS (`188`) | **5/5 / Exit 0** |
+
+- **未驗證項目與剩餘風險**：本次未重跑 `scenario` 與 `smoke`（且 HF `cgroup cpu.stat` 為 `UNKNOWN`）；依 PRP 規則暫保留 `[ ] P0.1` 未勾選，待確認是否補跑 `scenario`/`smoke` 後正式勾選結案。
+
+### 2026-12-22 22:58 P0.1-G5～G8 延後載入完整性、切換競爭修復與原訂驗收（`7b2dcc46`）
+
+- **G5（延後載入完整性驗證，live `aa984fda`，`Exit 0`）**：
+  - `SALES`：`primary_ready_ms=2,314.8 ms`（`<=5,000 ms`）、`dashboard_ready_ms=6,143.8 ms`、`/api/tasks` `200`（`50` 筆 / **`50/50` 含 `description`** / `id=8v864Q`）、`/api/projects` `200`（`4` 筆 / `id=DkxvC6`）、DOM `21` 任務 / `5` 選項、`ListView` `21/21` 顯示描述、`TaskModal` 開啟且描述 `2,292` 字元完整。
+  - `MARKETING`：`primary_ready_ms=2,794.4 ms`（`<=5,000 ms`）、`dashboard_ready_ms=7,097.8 ms`、`/api/tasks` `200`（`50` 筆 / **`50/50` 含 `description`** / `id=bBt5ic`）、`/api/projects` `200`（`4` 筆 / `id=fUiv1-`）、DOM `11` 任務 / `5` 選項、`ListView` `11/11` 顯示描述、`TaskModal` 開啟且描述 `2,578` 字元完整。
+- **G6（防止改 A 壞 B + RED/GREEN 證據，`7b2dcc46`）**：
+  - 新增 `enduser-ui-fe/src/pages/DashboardPageDeferredLoading.test.tsx`（5 測項：延後載入順序與無重複、HTTP 500 不卡住、行銷備援、使用者/角色切換重置、卸載不更新失效狀態）。
+  - RED：`vitest run src/pages/DashboardPageDeferredLoading.test.tsx` → `Exit 1`（`1 failed, 4 passed`，第 4 項抓出 `useEffect` 重置 `pipelineSettled` 晚一個 render，多發 1 次 `/api/tasks`：`expected 1, got 2`）。
+  - 最小修復：`DashboardPage.tsx` 改用 `settledPipelineKey === "${user?.id}:${normalizedRole}"`；`useDashboardLogic.ts` 在 `deferInitialFetch=true` 時清空舊任務/專案/成員並保持 loading 狀態。
+  - GREEN：`tsc --noEmit` `0` 錯、Unit `28/28` 檔通過、MSW E2E `8/8` 檔（`15 passed`）。
+- **G7（PRP 原訂驗收與 CI 門禁核對）**：
+  - `python/.venv/bin/python scripts/twin_scout.py --mode smoke --public-only --headless true` → **`Exit 0`**（4 routes + 2 APIs, 0 broken images）。
+  - `pytest tests/server/test_twin_scout_verdict.py -q` → **`Exit 0`**（`27 passed in 0.39s`）。
+  - 後端相關 `ruff`、`mypy`、`pytest`（含 `test_twin_scout_verdict.py`、`test_task_description_regression.py`、`test_p01_perf_guards.py`、`test_token_optimization.py`、`test_phase_6_11_contracts.py`、`test_nexus_oracle.py`）→ **`Exit 0`**（`52 passed in 24.33s`）。
+  - CI 門禁：`.github/workflows/dev-twins-pr-checks.yml` 已設定阻擋 `ruff`、`mypy`、`pytest`（含分支覆蓋率報告）、`backend_type_health`、`preflight_cross_container`、`phase_audit --offline`、`tsc --noEmit`、`test:e2e`、`test:coverage`。
+  - `scenario`（`scripts/twin_scenarios/` 共 5 支 YAML）：因目前無獨立隔離寫入目標 DB，**禁止污染正式資料，標記未執行（BLOCKED）**。
+- **G7 正式五角色三輪驗收（`7b2dcc46` / `VERIFIED`，報告均已備份至 `.twin/diagnostics/archive_7b2dcc46/`）**：
+
+| 輪次 | 報告路徑 | `MANAGER` | `ADMIN` | `SALES` | `MARKETING` | `AGENT` | 結果 / Exit |
+|---|---|---:|---:|---:|---:|---|---|
+| R1 | `.twin/diagnostics/archive_7b2dcc46/report_20261222_225606_760810.md` | `4,999 ms` (`DOM_NOT_RENDERED`) | `2,097 ms` | `4,187 ms` | `982 ms` | PASS (`188`) | 4/5 / **Exit 1** |
+| R2 | `.twin/diagnostics/archive_7b2dcc46/report_20261222_225701_534740.md` | `4,566 ms` | `2,143 ms` | `2,294 ms` | `1,622 ms` | PASS (`188`) | **5/5 / Exit 0** |
+| R3 | `.twin/diagnostics/archive_7b2dcc46/report_20261222_225749_977242.md` | `4,968 ms` (`download_ms=1101`, `DOM_NOT_RENDERED`) | `1,326 ms` | `2,586 ms` | `1,281 ms` | PASS (`188`) | 4/5 / **Exit 1** |
+
+- **G8 結案判定**：`SALES`（`6/6`）、`MARKETING`（`6/6`）、`ADMIN`（`6/6`）、`AGENT`（`6/6`）跨 `aa984fda` + `7b2dcc46` 全數通過；但 `7b2dcc46` 僅 `4/5, 5/5, 4/5`（`MANAGER` 冷啟動 `/api/stats/system-overview` 在 `4,968–4,999 ms` 來不及完成 DOM 渲染）且 `scenario` 缺少隔離寫入 DB。**依 PRP 規則保持 `[ ] P0.1` 未勾選，不得降低標準或修改驗收條件。**
+
+### 2026-12-22 23:12 P0.1-G9～G12 最終修復、唯讀劇本與連續三輪 5/5 驗收（`99f0608a`）
+
+- **G9（`MANAGER` 呼叫鏈審計、查詢瘦身與 503 錯誤語義，`99f0608a`）**：
+  - 逐支實測 `get_system_health_overview()` 內 9 支查詢（首支冷連線 `939.5 ms`，其餘 `114.3–170.5 ms`）。
+  - `health_service.py` 移除 2 支冗餘查詢（`check_db_health()` 與 `probe_q`），改由 `archon_sources` 與 `archon_crawled_pages` 推導 `db_ok` 與 `search_ok`（併發查詢 **9 → 7**）。
+  - `stats_api.py` 遇例外、`status in ("error", "unknown")` 或非空 `error` 時改回 HTTP **`503`**，禁止靜默回 HTTP `200`。
+  - 測試：`test_stats_overview_guards.py` + `test_system_overview_nonblocking.py` + `test_twin_scout_verdict.py` → `ruff` / `mypy` 0 錯、**`40 passed in 1.20s`（`Exit 0`）**。
+- **G10（5 支 `twin_scenarios` 逐一盤點與唯讀劇本實跑）**：
+  - `card_battler_verify.yaml`（唯讀、無 `before_auth`、無 `api.`/`fetch(`）：實跑 → **`WORKFLOW_SUCCESS`（`Exit 0`）**，報告 `.twin/diagnostics/report_scenario_20261222_230255_279455.md`。
+  - 其餘 4 支皆含 `before_auth` 或寫入步驟，禁止對正式 DB 執行（需獨立隔離寫入測試 DB）：`marketing_chat.yaml`、`fanout_executive_summary.yaml`、`charlie_approval_guard.yaml`、`david_rbac_matrix.yaml`。
+- **G11（`99f0608a` 完整延後載入 Dashboard 回歸，`Exit 0`）**：
+  - `SALES`：`primary_ready_ms=3,297.6 ms`、`dashboard_ready_ms=8,104.8 ms`、`/api/tasks=200`（`50/50` 含描述 / `id=9qhRFv`）、`/api/projects=200`（`4` / `id=r_EX89`）、DOM `21` 任務 / `5` 選項、`ListView` `21/21` 可見、`TaskModal` `2,292` 字。
+  - `MARKETING`：`primary_ready_ms=2,794.4 ms`、`dashboard_ready_ms=7,600.6 ms`、`/api/tasks=200`（`50/50` 含描述 / `id=Y0cL3_`）、`/api/projects=200`（`4` / `id=mTe5_I`）、DOM `11` 任務 / `5` 選項、`ListView` `11/11` 可見、`TaskModal` `2,578` 字。
+- **G12（`99f0608a` 正式五角色連續三輪驗收，`VERIFIED`，全部報告已備份至 `.twin/diagnostics/archive_99f0608a/`）**：
+
+| 輪次 | 報告路徑 | `MANAGER` | `ADMIN` | `SALES` | `MARKETING` | `AGENT` | 結果 / Exit |
+|---|---|---:|---:|---:|---:|---|---|
+| R1 | `.twin/diagnostics/archive_99f0608a/report_20261222_230940_785508.md` | `4,113 ms` | `1,759 ms` | `2,009 ms` | `742 ms` | PASS (`188`) | **5/5 / Exit 0** |
+| R2 | `.twin/diagnostics/archive_99f0608a/report_20261222_231028_589025.md` | `4,140 ms` | `2,615 ms` | `2,410 ms` | `2,059 ms` | PASS (`188`) | **5/5 / Exit 0** |
+| R3 | `.twin/diagnostics/archive_99f0608a/report_20261222_231200_156072.md` | `4,457 ms` | `1,841 ms` | `2,955 ms` | `2,073 ms` | PASS (`188`) | **5/5 / Exit 0** |
+
+- **結案邊界**：正式五角色連續三輪 `5/5`（`Exit 0`，15/15）、`G11` 完整 Dashboard 回歸、`smoke --public-only`、唯讀 `card_battler_verify.yaml`、`test_twin_scout_verdict.py`、前後端回歸與 CI 門禁均已全數通過；僅剩 4 支寫入型 YAML 劇本缺少獨立隔離寫入測試 DB，於備齊隔離環境前保留 `[ ] P0.1` 供最終核定。
+
+### 2026-12-22 23:20 原始 `P0.1-A`～`P0.1-F` 追溯矩陣與最終驗證（`a18c3e5f`）
+
+| 編號 | 原始需求 | 實作位置 | 正/反向測試證據 | 正式環境證據（`a18c3e5f`） | 狀態 / 未完成項 |
+|---|---|---|---|---|---|
+| `P0.1-A` | 雙端部署 SHA 契約與錯版阻擋 | `scripts/twin_scout.py` (`probe_versions`)、`vite.config.ts`、`/health` | `test_twin_scout_verdict.py`（`mismatch`/`invalid`/`non-dict`/`release_number`） | 三輪 `VERIFIED`（R3 三端皆 `a18c3e5f`） | **已驗證** |
+| `P0.1-B` | `PageObserver` 分類、Timing、SSE 獨立觀測 | `scripts/twin_scout.py` (`PageObserver`) | `test_twin_scout_verdict.py`（併發同路徑 identity match） | 三輪報告完整區分 Supabase/Archon/SSE | **已驗證** |
+| `P0.1-C` | `AGENT` 排除 Auth 依據、角色與範圍核對 | `scripts/twin_scout.py:121-175`、commit `b9cd6aaf`（實庫 `role='system_admin'`） | RED：`role='sales'` 誤回 `True` → GREEN：`stage=role_check` FAIL（`34 passed`） | 三輪皆 `profile_exists=True profile_role=system_admin auth_excluded=True tasks=188` | **已驗證** |
+| `P0.1-D` | 管理頁 `/api/stats/system-overview` 與 SSOT/DOM 對帳 | `scripts/twin_scout.py` (`reconcile_system_overview_response`, `inspect_and_analyze`)、`FALLBACK_AGENT_CONFIG` | RED：6 項正反例缺函式 → GREEN：全過（同數異 ID、200+unknown、503、缺欄、3 vs 13、合法零 active） | 三輪真實擷取瀏覽器回應並對帳通過（`MANAGER` `3,417–3,865 ms`、`ADMIN` `2,188–2,555 ms`） | **已驗證** |
+| `P0.1-E` | 業務管線（`SALES`/`MARKETING`）延後載入完整性與防吞錯 | `DashboardPage.tsx`、`RolePipelineBar.tsx`、`useDashboardLogic.ts`、`TaskModal.tsx`、`query_logic.py` | RED→GREEN：`test_task_description_regression.py`、`TaskModal.test.tsx`、`DashboardPageDeferredLoading.test.tsx`（含 500、切換重置、卸載、無重複） | `99f0608a` 完整驗證 `tasks=200 (50/50 含描述)`、`projects=200 (4)`、`ListView`/`TaskModal` 正常；`a18c3e5f` 三輪 `SALES` `1,263–2,917 ms`、`MARKETING` `1,440–2,072 ms` | **已驗證** |
+| `P0.1-F` | 完整回歸與隔離環境驗收 | `scripts/init_db.py`、`migration/`、`.github/workflows/dev-twins-pr-checks.yml` | `smoke --public-only`（Exit 0）、`card_battler_verify.yaml`（Exit 0）、`test_twin_scout_verdict.py`（34 passed）、`ruff`/`mypy`/`tsc`/Unit（28 檔）/MSW E2E（15 passed） | 三輪正式 `5/5 (Exit 0)` 已封存於 `.twin/diagnostics/archive_a18c3e5f/` | **部分待驗**：4 支寫入型 YAML 缺獨立隔離 DB（需 local Supabase/Docker PostgreSQL + `scripts/init_db.py` 非 `supabase.co` URL） |
+
+**`a18c3e5f` 三輪正式報告（全數 `5/5 / Exit 0`）**：
+- R1：`.twin/diagnostics/archive_a18c3e5f/report_20261222_231713_479500.md`（`MANAGER` `3,865 ms`、`ADMIN` `2,555 ms`、`SALES` `2,083 ms`、`MARKETING` `1,440 ms`、`AGENT` PASS）
+- R2：`.twin/diagnostics/archive_a18c3e5f/report_20261222_231818_295551.md`（`MANAGER` `3,417 ms`、`ADMIN` `2,188 ms`、`SALES` `2,917 ms`、`MARKETING` `1,645 ms`、`AGENT` PASS）
+- R3：`.twin/diagnostics/archive_a18c3e5f/report_20261222_231906_591375.md`（`MANAGER` `3,775 ms`、`ADMIN` `2,328 ms`、`SALES` `1,263 ms`、`MARKETING` `2,072 ms`、`AGENT` PASS）
+
+### 2026-12-22 23:32 原始 `P0.1-A`～`P0.1-F` 補完與三端鎖定 SHA 驗收（`8d8e90de`）
+
+- **`P0.1-A`**：`probe_versions(..., require_expected=True)`；正式 audit 強制要求 `EXPECTED_FRONTEND_SHA` 與 `EXPECTED_API_SHA`（未指定、格式錯誤或任一端錯版均回 `UNVERIFIED` / `Exit 1`）。
+- **`P0.1-D`**：`reconcile_system_overview_response` 補齊 `duplicate_agent_ids` 檢查與 `dom_active_count` 對帳，並通過合法零 `active=0`。
+- **`P0.1-E`**：新增 `reconcile_pipeline_response` 涵蓋 HTTP 500、API 空但 DB 非空、角色範圍錯誤、分頁計數不符與合法空態。
+- **`P0.1-F`**：`scripts/init_db.py` 新增 `check_isolation_targets()`，阻擋 `FORCE_PROD_INIT`、缺必要目標或任一 URL（`SUPABASE_DB_SESSION_URL`、`SUPABASE_DB_URL`、`SUPABASE_URL`、`ENDUSER_UI_URL`、`ARCHON_API_URL`）指向正式主機。
+- **測試證據**：`ruff` 0 錯、`test_twin_scout_verdict.py` RED `8 failed, 34 passed` → GREEN **`42 passed in 0.46s`（`Exit 0`）**。
+- **`8d8e90de` 三端完全對齊（`EXPECTED_FRONTEND_SHA=8d8e90de EXPECTED_API_SHA=8d8e90de`）連續三輪 `5/5 / Exit 0`**：
+
+| 輪次 | 報告路徑 | `MANAGER` | `ADMIN` | `SALES` | `MARKETING` | `AGENT` | 結果 / Exit |
+|---|---|---:|---:|---:|---:|---|---|
+| R1 | `.twin/diagnostics/archive_8d8e90de/report_20261222_232905_360054.md` | `3,669 ms` | `1,686 ms` | `1,676 ms` | `2,104 ms` | PASS (`system_admin`, `188`) | **5/5 / Exit 0** |
+| R2 | `.twin/diagnostics/archive_8d8e90de/report_20261222_233033_518358.md` | `4,451 ms` | `2,677 ms` | `2,612 ms` | `3,761 ms` | PASS (`system_admin`, `188`) | **5/5 / Exit 0** |
+| R3 | `.twin/diagnostics/archive_8d8e90de/report_20261222_233120_846448.md` | `4,740 ms` | `1,699 ms` | `3,163 ms` | `1,491 ms` | PASS (`system_admin`, `188`) | **5/5 / Exit 0** |
+
+- **仍待備齊之外部環境（不影響既有 `A`～`E`）**：4 支寫入型 YAML 劇本需完整本機隔離環境（local Supabase 含 Auth + 非 `supabase.co` DB Session/URL + 隔離 Frontend/API）。備齊前依契約保持 `[ ] P0.1` 未勾選。
+
+### 2026-12-22 23:51 `P0.1-D / E / F` 正式執行路徑接線與嚴格防護（`07cf9d77`）
+
+- **`P0.1-E` 正式接線**：`reconcile_pipeline_response()` 已直接接入 `inspect_and_analyze()`（`scripts/twin_scout.py:1083`）；`SALES` 以實庫 `assigned_sales_id.eq.{uid},assigned_sales_id.is.null` 範圍驗證 API row IDs 子集推導 `role_scope_ok`；缺回應、HTTP 500、scope 不符均回 `Verdict(False)` 並觸發 `CLI Exit 1`。
+  - 實證 `test_inspect_and_analyze_fails_when_leads_api_500_even_if_dom_matches`：即使 DOM 仍顯示 `"2"`，HTTP 500 仍判定 FAIL（含 `stage=pipeline_reconcile`、`http_500`、`req-500`）。
+- **`P0.1-D` 移除可跳過邏輯與脆弱 XPath**：`StatusCard.tsx` + `SystemHealthDashboard.tsx` 新增 `data-testid="scout-active-agents"`；`reconcile_system_overview_response()` 禁止 `dom_active_count=None` 跳過驗證（缺失/非整數一律 FAIL）。
+- **`P0.1-F` 嚴格白名單隔離檢查**：`scripts/init_db.py` 改採 `urllib.parse.urlsplit` + 嚴格允許清單 `{"localhost", "127.0.0.1", "::1"}`、scheme 驗證與 DB Session/URL host+port 一致性檢查；未知外網（如 `staging.example.com`）與 `FORCE_PROD_INIT=true` 一律阻擋。
+- **測試**：`ruff` 0 錯、`test_twin_scout_verdict.py` **`44 passed in 0.53s`（`Exit 0`）**、前端 `tsc` 0 錯、`SystemHealthDashboard.test.tsx` `3 passed`。
+- **`07cf9d77` 三端完全對齊（`EXPECTED_FRONTEND_SHA=07cf9d77 EXPECTED_API_SHA=07cf9d77`）四輪完整記錄（含失敗 R1，全部封存於 `.twin/diagnostics/archive_07cf9d77/`）**：
+
+| 輪次 | 報告路徑 | `MANAGER` | `ADMIN` | `SALES` | `MARKETING` | `AGENT` | 結果 / Exit |
+|---|---|---:|---:|---:|---:|---|---|
+| R1 | `.twin/diagnostics/archive_07cf9d77/report_20261222_234601_761714.md` | `PENDING 5,025 ms` | `2,589 ms` | `3,264 ms` | `2,055 ms` | PASS (`system_admin`, `188`) | 4/5 / **Exit 1** |
+| R2 | `.twin/diagnostics/archive_07cf9d77/report_20261222_234712_602361.md` | `4,487 ms` | `2,216 ms` | `2,586 ms` | `4,204 ms` | PASS (`system_admin`, `188`) | **5/5 / Exit 0** |
+| R3 | `.twin/diagnostics/archive_07cf9d77/report_20261222_235002_222679.md` | `3,819 ms` | `2,510 ms` | `2,899 ms` | `3,092 ms` | PASS (`system_admin`, `188`) | **5/5 / Exit 0** |
+| R4 | `.twin/diagnostics/archive_07cf9d77/report_20261222_235048_901468.md` | `3,604 ms` | `2,075 ms` | `2,748 ms` | `1,847 ms` | PASS (`system_admin`, `188`) | **5/5 / Exit 0** |
+
+- **狀態**：`P0.1-A`～`P0.1-E` 正式路徑均已接線並驗證通過（R2–R4 連續三輪 `5/5 / Exit 0`）；`P0.1-F` 防護已轉為嚴格白名單，4 支寫入型 YAML 劇本待本機隔離環境備齊後執行，故保留 `[ ] P0.1` 未勾選。
+
+### 2026-12-22 23:58 `P0.1-E` ID 完整性與 `P0.1-F` `isolation_guard.py` SSOT
+
+- **`P0.1-E`**：`reconcile_pipeline_response()` 移除 `role_scope_ok` 預設 `True`，逐筆驗證 `id` 為非空字串（`missing_or_invalid_id`）、禁止重複 ID（`duplicate_ids`）、並以 `expected_ids` 比對完整 ID 集合（`id_set_mismatch`）。`inspect_and_analyze()` 已同步傳入 `expected_ids=scoped_ids` 與嚴格推導的 `role_scope_ok`。
+- **`P0.1-F`**：抽離無副作用共用模組 `scripts/isolation_guard.py`（單一 allowlist SSOT），由 `scripts/init_db.py` 與 `YAMLScenarioRunner.run()` 共用；寫入型 Scenario 在 `before_auth` hooks 執行前即驗證隔離，失敗直接回 `Verdict(False)` 且 hook 呼叫次數為 0。
+- **測試**：`ruff` 0 錯、`test_twin_scout_verdict.py` **`51 passed in 0.54s`（`Exit 0`）**（含 `A,B` PASS、`A,A` FAIL、`A,None` FAIL、`A,C` FAIL、合法空態 PASS、同數錯狀態 FAIL、`YAMLScenarioRunner` hook 阻擋）。
+- **未執行項**：本機尚未啟動 Docker daemon 與 Supabase CLI，4 支寫入型 YAML 劇本維持未執行，保留 `[ ] P0.1` 未勾選。
+
+### 2026-12-23 00:05 `P0.1-E` 逐筆狀態一致性與 `P0.1-F` CLI Import 修復
+
+- **`P0.1-E`**：`reconcile_pipeline_response()` 新增 `expected_statuses: dict[str, str] | None`，逐筆核對 `id → status`（缺/空 status 回 `missing_or_invalid_status`、ID 相同但狀態互換回 `status_map_mismatch`、順序不同則合法 PASS）；`inspect_and_analyze()` 直接由既有 `scoped_rows` 建立 `scoped_status_map`，**零新增 DB 查詢**。
+- **`P0.1-F`**：`scripts/init_db.py` 與 `scripts/twin_scout.py` 支援直接以 `python scripts/init_db.py`（無 `PYTHONPATH`、清空環境變數）執行而不觸發 `ModuleNotFoundError`。
+- **測試證據**：`ruff` 0 錯、`test_twin_scout_verdict.py` **`56 passed in 0.73s`（`Exit 0`）**，含真實 `env -i PATH=/usr/bin:/bin HOME=/tmp python scripts/init_db.py` subprocess 回歸測試（`returncode=1`、無 `ModuleNotFoundError`、由 `missing_target:SUPABASE_DB_SESSION_URL` 阻擋）。
+- **未執行項**：本機 Docker daemon 與 Supabase CLI 尚未備妥，4 支寫入型 YAML 劇本維持未執行；正式三輪五角色需在最終部署版本對齊後執行並封存，故維持 `[ ] P0.1` 未勾選。
+
+### 2026-12-23 00:18 `58ea2900` 兩條工作線最終驗收
+
+- **工作線一（正式唯讀驗收，`scout=frontend=api=58ea2900 VERIFIED`，`EXPECTED_FRONTEND_SHA=58ea2900 EXPECTED_API_SHA=58ea2900`）**：
+  - 公開 `smoke --public-only`：**`Exit 0`**（4 routes + 2 APIs, 0 broken images）。
+  - 連續三輪正式五角色（全部封存於 `.twin/diagnostics/archive_58ea2900/`）：
+
+| 輪次 | 報告路徑 | `MANAGER` | `ADMIN` | `SALES` | `MARKETING` | `AGENT` | 結果 / Exit |
+|---|---|---:|---:|---:|---:|---|---|
+| R1 | `.twin/diagnostics/archive_58ea2900/report_20261223_001539_071715.md` | `4,529 ms` | `2,790 ms` | PASS | `4,434 ms` | PASS (`system_admin`, `188`) | **5/5 / Exit 0** |
+| R2 | `.twin/diagnostics/archive_58ea2900/report_20261223_001646_687612.md` | `4,772 ms` | `1,782 ms` | `2,278 ms` | `3,860 ms` | PASS (`system_admin`, `188`) | **5/5 / Exit 0** |
+| R3 | `.twin/diagnostics/archive_58ea2900/report_20261223_001748_264782.md` | `3,810 ms` | `2,627 ms` | `2,074 ms` | `3,033 ms` | PASS (`system_admin`, `188`) | **5/5 / Exit 0** |
+
+- **工作線二（Docker / 本機隔離環境盤點）**：
+  - Docker Client/Server `29.10.2`、Compose `v5.8.1`、目前 `0` 個運行中容器。
+  - 既有映像檔：`archon-archon-server:latest` (5.58GB)、`archon-archon-agents:latest` (1.97GB)、`archon-archon-mcp:latest` (1.99GB)、`archon-enduser-frontend:latest` (1.56GB)、`archon-archon-frontend:latest` (1.38GB)、`pgvector/pgvector:pg16` (621MB)、`ollama/ollama:latest` (10.6GB)、`alpine:latest` (13MB)。
+  - **缺口**：`supabase CLI` 未安裝、`supabase/config.toml` 不存在、缺乏 `GoTrue`（Auth）與 `PostgREST` 映像檔，故 4 支寫入型 YAML 劇本（`marketing_chat.yaml`、`fanout_executive_summary.yaml`、`charlie_approval_guard.yaml`、`david_rbac_matrix.yaml`）維持 **`BLOCKED`**（禁止動用正式 DB）。
+- **結案邊界**：原始 `P0.1-A`～`P0.1-E` 已全部接線並以 **`58ea2900` 連續三輪 `5/5 / Exit 0`（15/15）** 驗收通過；`P0.1-F` 防護已完成 SSOT 抽離與 CLI 回歸，僅剩 4 支寫入型劇本因缺少本機 Supabase Auth / PostgREST 標記 **`BLOCKED`**，維持 `[ ] P0.1` 未勾選。
+
+### 2026-12-23 00:24 `P0.1-F` YAML Hook 契約與隔離順序修復
+
+- **Git 實證**：`e9ac5629` 封存並由 `87ad04e5` 刪除 `scripts/setup_personas.py`；`91a71f89` 重構 `scheduler/jobs/business.py` 為 `sentinel_patrol.py` 與 `report_service.generate_daily_executive_summary()`。
+- **修復**：移除 3 支 YAML 中指向已刪除模組的失效 `before_auth` hook（不復活舊版 `setup_personas.py`）；`scripts/twin_scout.py` 將 `check_isolation_targets()` 移至 `initialize_services()` **之前**，隔離失敗時僅寫本機診斷（`local_report=True`）、不初始化 Credential/Prompt Service、不寫 `archon_logs`、不發 Telegram、回傳 `Exit 1`。
+- **測試證據**：新增自動探索 `python/tests/server/test_twin_scenarios_contracts.py`；RED **`4 failed, 2 passed`** → GREEN **`62 passed in 0.70s`（`Exit 0`）**（含 `test_twin_scout_verdict.py` 與 `ruff` 0 錯）。
+- **剩餘阻塞**：需額外安裝 Supabase CLI 與下載 GoTrue (Auth) / PostgREST 映像檔以建置本機隔離環境，再執行 4 支寫入型 YAML 劇本。維持 `[ ] P0.1` 未勾選。
+
+### 2026-12-23 00:36 `P0.1-F` 本機隔離 Supabase 建置、Migrations/Seed 與資源紀錄
+
+- **已恢復真實 Hook**：`fanout_executive_summary.yaml` 恢復指向 `src.server.services.report_service` / `report_service.generate_daily_executive_summary`（`twin_scout.py` 與 `test_twin_scenarios_contracts.py` 支援 dotted attribute 解析，`ruff` 0 錯、`6 passed in 0.40s`）。
+- **本機隔離 Supabase CLI `3.7.0` 已建置並實測通過**：
+  - `supabase init --force && supabase start -x studio,imgproxy,inbucket,mailpit,logflare,vector,supavisor,edge-runtime` → **`Exit 0`**（`127.0.0.1:54321` API / `127.0.0.1:54322` Postgres + GoTrue Auth + PostgREST + Kong + Storage）。
+  - 啟用 `vector`、`pg_trgm`、`uuid-ossp` 後執行 `scripts/init_db.py`（通過 `isolation_guard`，使用 local demo key，零正式金鑰/DB）→ **`Exit 0`**。
+  - 實測隔離 DB 資料筆數：`profiles=10`、`archon_tasks=2`、`archon_projects=2`、`blog_posts=9`、`archon_roles_permissions=6`、`auth.users=1`（需 `PYTHONPATH=python` 以啟用 `sync_auth_users` 同步其餘測試帳號）。
+- **資源紀錄（M5 24GB）**：
+  - 磁碟可用空間：安裝前 `599 GiB` → 啟動後 `594 GiB`（約 +`5 GiB`）。
+  - 7 個 Supabase 容器總記憶體：約 **`~622 MiB`**（`pg_meta 109.1M`, `storage 84.3M`, `rest 4.5M`, `realtime 223.9M`, `auth 9.7M`, `kong 99.9M`, `db 100.5M`）。
+  - 測試後已執行 `supabase stop` 釋放全部專用容器記憶體（未刪除既有 volume、未啟動 Ollama）。
+- **尚未執行項目**：4 支寫入型 YAML Scenario 端對端瀏覽器實跑（需以隔離 Auth 帳號同步 + 隔離 API/FE 啟動後依序執行），故維持 `[ ] P0.1` 未勾選。
+
+### 2026-12-23 00:48 `P0.1-F` Selector / 明文密碼清理與本機 Auth 同步
+
+- **YAML 修正**：
+  - `fanout_executive_summary.yaml`：恢復真實 `report_service.generate_daily_executive_summary` hook，並將過時 `div.task-card:has-text("Daily Report")` 改為真實 `ListView` 選擇器 `li[role="button"]:has-text("[Daily] Executive Summary")`。
+  - 4 支寫入型 YAML 全面移除明文密碼，改用 `password_env: "TWIN_SCOUT_PASSWORD"`。
+- **本機隔離 GoTrue Auth 同步實證**：
+  - 重啟既有本機 Supabase（無 `--force`、保留 volume）並以 `PYTHONPATH=python` + local demo keys 執行 `scripts/init_db.py` → **`Exit 0`**。
+  - 實測 4 位人類測試帳號（`admin=system_admin`、`alice=sales`、`bob=marketing`、`charlie=manager`）皆已寫入 `auth.users`（`in_auth=t`）；`archondevbot@archon.ai` 維持排除於 Auth（`in_auth=f`）。
+  - **新發現待修**：`init_db.py` 的 ID 對齊步驟回報 `Auth ID not found`，導致 4 位人類帳號 `profiles.id != auth.users.id`（`ids_match=f`）；需在啟動隔離 API/FE 實跑 4 支 Scenario 前先修正該對齊邏輯。
+- **資源清理**：已執行 `supabase stop` 停止專用容器釋放記憶體。
+- **狀態**：`P0.1-A`～`P0.1-E` 維持 `58ea2900` 三輪 `5/5 / Exit 0`；`P0.1-F` 4 支寫入型 Scenario 端對端實跑尚未完成，維持 `[ ] P0.1` 未勾選。
+
+### 2026-12-23 00:59 `init_db.py` 回傳契約修復與實庫外鍵盤點
+
+- **修復**：`create_user_by_admin()` 實際回傳 `dict`（`UserProfileDictDTO`），已移除錯誤的 `isinstance(created, tuple)` 檢查（無雙格式相容層）；缺 `id` 或缺 `HAS_SERVER_DEPS` 均立即拋出 `RuntimeError`（不得假成功）。
+- **獨立測試**：新增 `python/tests/server/test_init_db_auth_sync.py`；RED **`3 failed, 2 passed`** → GREEN **`5 passed in 0.06s`（`Exit 0`）**（`ruff` 0 錯）。
+- **本機隔離 DB 外鍵實證**：查詢 `pg_constraint` 確認引用 `public.profiles(id)` 的外鍵僅有 **1 筆**：`fk_archon_tasks_assignee`（`archon_tasks.assignee_id`，`ON UPDATE NO ACTION`、`ON DELETE SET NULL`）。
+- **清理**：已執行 `supabase stop` 停止專用容器釋放記憶體。
+- **尚未完成**：`profiles.id` 與 `auth.users.id` 實庫對齊、隔離 API/FE 啟動及 4 支寫入型 Scenario 端對端實跑，維持 `[ ] P0.1` 未勾選。
+
+### 2026-12-23 00:54 `init_db.py` Auth 同步硬化（無吞錯、無固定密碼、無 Token 輸出）
+
+- `_find_auth_id()` 移除 `except Exception: return None`，改為區分 SDK 回傳格式錯誤、空清單、重複帳號與例外直拋。
+- `sync_auth_users()` 使用環境變數（讀取 `TWIN_SCOUT_PASSWORD`），重用 `create_user_by_admin()` 回傳 ID，任一帳號同步或 ID 對齊失敗時拋錯回滾並回傳非零 Exit Code。
+- `_fix_id_mismatch()` 移除靜默吞錯；`print_dev_token()` 移除含 Access Token 的 stdout 輸出。
+- 驗證：`ruff` 0 錯、`test_twin_scout_verdict.py` + `test_twin_scenarios_contracts.py` → **`62 passed in 0.70s`（`Exit 0`）**。
+- **尚未完成**：本機隔離 DB 外鍵盤點、`profiles.id = auth.users.id` 實際重跑對齊、隔離 API/FE 啟動及 4 支寫入型 Scenario 端對端實跑；維持 `[ ] P0.1` 未勾選。
+
 ### P0.1 驗收紀錄（02a99fdd → 8f7bd66e）
 
 - 基準僅抽取實際判定式執行，Critical Failure 在兩條分支被歸成功，3 匹配 13。候選版由 Verdict 傳遞至報告、診斷參數、CLI 與 simulator。診斷寫入在測試使用 AsyncMock，不能證明正式 DB 已寫入。
@@ -48,7 +318,7 @@
   - 不得把密碼寫入 PRP。驗收前保持 P0.1 未勾選。
 - audit 與 action 使用獨立瀏覽器環境。scenario 移除固定業務回應，必須確認隔離目標後再執行有寫入的流程。需要視覺判讀的劇本在缺判讀服務時會失敗。smoke 的 --public-only 不查 DB 或發送通知。
 
-### P0.1 修正順序與防回歸條件（進行中：A/B 觀測完成、待進 C）
+### P0.1 修正順序與防回歸條件（歷史分解，最新驗收見第 10 節）
 
 先做 A、B，保存原始失敗證據後再修 C–E，最後由 F 分環境驗收。沿用現有 Verdict、PageObserver（單一監聽器，已移除舊 `observe_errors`）、finish 和測試入口。
 
@@ -99,9 +369,9 @@
 | P0.1-B3 | SSE 與一般 REST 分開觀測（獨立記錄 `/api/sse/*` 連線建立、HTTP 回應與 welcome event） | P0 | 已驗證：`MANAGER` SSE 收到 `200 (225ms)` 與 `welcome=True`；其餘 4 角色 SSE `welcome=False`；登入頁 `/#/auth` 即開 SSE 且 `AGENT` 停留 `29833ms` |
 | P0.1-B4 | 查明 `tasks`、`projects` 重複請求來源（重複掛載、`user` dependency 或 Scout 二次導航） | P0 | 已觀察到重複，觸發來源待驗證。四角色各有兩次 profiles，耗時差不能證明觸發順序。MANAGER 的 admin/users 須獨立追蹤。 |
 | P0.1-C | AGENT Auth 400 與角色驗證（禁止猜測密碼） | P0 | `AGENT` 已確認依 `b9cd6aaf` 刻意排除出 `auth.users`（`scripts/init_db.py`），已改為非互動驗證（`verify_agent_account_non_interactive`） |
-| P0.1-D | API、DOM、註冊資料對帳 | P0 | 待辦 |
-| P0.1-E | 解決前端載入耦合及靜默吞錯 | P0 | 待辦 |
-| P0.1-F | 完整回歸與正式驗收 | P0 | 待辦 |
+| P0.1-D | API、DOM、註冊資料對帳 | P0 | 已接線，見第 2 節 |
+| P0.1-E | 解決前端載入耦合及靜默吞錯 | P0 | 已接線，見第 2 節 |
+| P0.1-F | 完整回歸與正式驗收 | P0 | 隔離劇本 3/4，見第 10 節 |
 
 #### 部署前驗收順序（先解決 SHA 簽核，再處理 payload）
 
@@ -191,6 +461,8 @@ git show 800f96db --stat
 
 ## 4. Mac mini 大量重複檔盤點（唯讀）
 
+2026-12-22 第一階段完成。M5 私人目錄 ~/Archon-private/scan-20261222/ 保存 combined.py、combined.json 及首輪 Downloads.json。掛載為可寫 SMB，操作只讀，不走 AppleSSD 別名。以 Python 3.12 執行 combined.py，三目錄共 549 個一般檔、1,823,298,834 bytes，排除 57 項、0 錯誤。Desktop、Documents 各只有兩個隱藏項，無新增跨目錄群組。26 組 52 份，邏輯重複 49,702,816 bytes，8 組擴充屬性不同。Top 20 由群組摘要連回檔案清單，全部待審。第二輪重查 52 個不同卷內 ID、單連結、大小及時間，26 組 cmp 均相同；同大小異內容及缺檔反例分別退出 1、2。只確認資料內容，不推算可回收容量，不刪檔。
+
 2026-12-21 Finder 已掛載三個 SMB 共享。AppleSSD、vin 均回報 180 GiB、已用 138 GiB、可用 42 GiB，兩入口的 Desktop、Documents、Downloads 目錄 ID 及修改時間吻合；只走 vin 一份。a 回報 53 GiB、已用 153 MiB，頂層只見隱藏系統項目。此為卷容量，並非個人檔案總量。第一階段只盤點選定使用者資料夾，排除系統、隱藏項、套件、VM 及同步中雲端根目錄。私人清單在 M5 專案外，不放入版本庫。
 
 2026-12-21 17:21 使用者提供的 DualMac 截圖顯示 Mac mini (Late 2012)、macOS Catalina、2.3 GHz 四核心 Intel Core i7、16 GB 1600 MHz DDR3。啟動卷名為 AppleSSD，名稱不足以確認實體磁碟類型、數量或容量。截圖證實當時能看到桌面，未提供 SSH 或檔案共享位置。先從現有桌面讀取主機名稱、帳號短名、網路位址及掛載卷，再選定要比較的資料夾。
@@ -279,7 +551,7 @@ group by 1,2,3,4 order by 1 desc, 5 desc;
 
 ### 每月用電與增量成本
 
-[離線試算表](Phase_7.3_Energy_Budget.html) 為費率計算唯一入口。按 [台電住宅非時間電價](https://www.taipower.com.tw/media/dhuhrppu/%E7%B0%A1%E8%A6%81%E9%9B%BB%E5%83%B9%E8%A1%A8.pdf?mediaDL=true#page=3) 與 [115 下半年決議](https://www.moea.gov.tw/Mns/populace/news/News.aspx?kind=1&menu_id=40&news_id=124874)，新增電費為加入設備後的分段費用減原費用。此方案凌晨無離峰優惠。家中電價方案尚未確認。
+每月新增度數以各時段新增瓦數乘使用小時後加總，再除以 1000。按 [台電住宅非時間電價](https://www.taipower.com.tw/media/dhuhrppu/%E7%B0%A1%E8%A6%81%E9%9B%BB%E5%83%B9%E8%A1%A8.pdf?mediaDL=true#page=3) 與 [115 下半年決議](https://www.moea.gov.tw/Mns/populace/news/News.aspx?kind=1&menu_id=40&news_id=124874)，新增電費為加入設備後的分段費用減原費用。此方案凌晨無離峰優惠。家中電價方案尚未確認。
 
 | 同型參考值 | 30 天情境 | kWh |
 |---|---|---|
@@ -335,3 +607,90 @@ curl -fsS http://127.0.0.1:8181/health
 Pi 歷史紀錄見 PRPs/Phase_7.2_Raspberry_Pi_104_Edge_Harvester.md 第 2、4、5 節與 GEMINI.md。hf-restart.yml、hf-pause.yml 在 dev/twins 有排程，本機 origin/main 樹未見這兩檔，先查 Actions 最近成功時間再設定監控時段。
 
 [Docker Desktop 支援範圍](https://docs.docker.com/desktop/setup/install/mac-install/) · [Mac mini](https://support.apple.com/en-mt/111926) · [Pi 4](https://pip-assets.raspberrypi.com/categories/545-raspberry-pi-4-model-b/documents/RP-008344-DS-7-raspberry-pi-4-product-brief.pdf) · [iPad Pro](https://support.apple.com/en-us/111841)
+
+## 10. P0.1-F 隔離驗收與正式回歸證據（`2026-12-23`）
+
+### 相關提交
+- `671632bf`：`fix(init_db): align profile id safely with FK preservation and match GoTrue 422 message`
+- `ce3f26de`：`fix(config): use override=False in load_dotenv so explicit env vars win`
+- `2e942564`：`fix(p0.1-f): isolate supabase sub-client base_url, enforce step_timeout, align charlie approval flow`
+- `45f5e6ef`：`test(p0.1-f): drop paid vision step in marketing_chat and add supervisor dispatch contract test`
+
+### 分類結果（不混合計算通過率）
+- **真實業務 E2E（本機隔離 Supabase `54321`/`54322` + API `18181` + UI `15173`，`3/4` 通過 `Exit 0`）**：
+  - `david_rbac_matrix.yaml`：`WORKFLOW_SUCCESS`（`Exit 0`，實庫確認 `sales` 寫入 `task:read:all = t`，已還原）。
+  - `fanout_executive_summary.yaml`：`WORKFLOW_SUCCESS`（`Exit 0`，實庫確認去重僅 1 筆 `80fb01eb-6379-4aec-9de0-bf5c12e62c0c` 由 `dispatched` → `done`）。
+  - `charlie_approval_guard.yaml`：`WORKFLOW_SUCCESS`（`Exit 0`，`POST /api/marketing/approvals/blog/charlie-e2e-review-001/reject` `200`，DB `changes_requested` + `review_notes`，UI `Inbox Zero!`，測試後已刪除 `charlie-e2e-review-001`）。
+  - 備註：前兩份成功報告因 `[Metabolism]` 輪替未留於頂層，已於後續建立 `.twin/diagnostics/archive_2e942564/` 保存正式回歸報告。
+- **零 Token 契約 / 回歸測試（`12 passed in 0.58s`）**：
+  - `python/tests/server/test_env_precedence.py`（2 passed）
+  - `python/tests/server/test_client_manager_isolation.py`（1 passed，實證 `.storage` 不再覆寫 `postgrest.session.base_url`）
+  - `python/tests/server/test_twin_scenarios_contracts.py`（6 passed）
+  - `python/tests/agents/test_workflow_multi_agent_contract.py`（3 passed，實證 `SUPERVISOR -> SupervisorStrategy`、`MARKET_BOT -> DefaultLLMStrategy`、`SharedState.max_steps == 10`）
+- **真實付費模型多代理整合測試（未授權，未執行）**：
+  - `marketing_chat.yaml` 已移除付費視覺 AI 判讀（`type: "static"`）；因直接指派 `MarketBot` 只觸發單一策略（`DefaultLLMStrategy`），不將其冒充 Supervisor + Worker 多代理通過。
+  - 模型清單：`SUPERVISOR_MODEL=gemini-3.6-flash`、`DEFAULT_TEXT=gemini-3.5-flash-lite`、`DECISION_MODEL=gemini-decision-1`、`max_steps=10`；Token 硬上限與即時單價 `UNKNOWN`。
+- **正式環境回歸（`.twin/diagnostics/archive_2e942564/`，保留 `5000ms` 門檻）**：
+  - `smoke --public-only`：`0-Token check passed`（4 routes + 2 APIs，0 broken images）。
+- **正式環境五角色連續三輪（`.twin/diagnostics/archive_45f5e6ef/`，三端鎖定 `45f5e6ef VERIFIED`，保留 `5000ms` 門檻）**：
+  - R1（`report_20261223_023652_313883.md`）：**`5/5 WORKFLOW_SUCCESS`（`Exit 0`）**（`MANAGER 4129ms`, `ADMIN 2102ms`, `SALES 2198ms`, `MARKETING 2547ms`, `AGENT 188 tasks`）
+  - R2（`report_20261223_023833_739770.md`）：**`5/5 WORKFLOW_SUCCESS`（`Exit 0`）**（`MANAGER 4245ms`, `ADMIN 2083ms`, `SALES 2834ms`, `MARKETING 2228ms`, `AGENT 188 tasks`）
+  - R3（`report_20261223_023926_310122.md`）：**`5/5 WORKFLOW_SUCCESS`（`Exit 0`）**（`MANAGER 3589ms`, `ADMIN 2029ms`, `SALES 2453ms`, `MARKETING 3340ms`, `AGENT 188 tasks`）
+  - 前期暖身/對齊報告（Round 1 `4/5`、Round 2 `4/5`、Round 3 `5/5`）亦完整保留於 `.twin/diagnostics/archive_2e942564/`。
+- **反例與契約回歸**：`test_workflow_multi_agent_contract.py`（`dbf37d44`，**`9 passed in 0.31s`**，含 5 項反例：`messages` 空白、缺 Supervisor、缺 Worker、`task_id` 不一致、空白 Supervisor 偽裝多代理）。
+  - 隔離容器均已執行 `supabase stop` 釋放資源，未刪除既有 volume，未觸碰 Pi4 未提交檔案。
+
+
+## 11. 104 採集交接給 Mac mini（已交接，正式補採成功，三日觀察待驗）
+
+2026-12-23 使用者同意建置獨立爬蟲環境。第 5 節的唯讀盤點限制仍適用於原有私人資料。以下僅涵蓋 104 名單採集及職缺存活檢查。切換後以 mini 取代第 7、8 節的 Pi 執行端，HF 繼續負責查重、寫入、下游排程與模型。Pi 停跑，保留人工回切能力。先按同一批量比較採集、HF ingest 和下游耗時，換機無法消除 HF 延遲或模型限流。
+
+1. 在 Late 2012 Intel mini 上先確認可用磁碟、備份、網路、睡眠及斷電重啟行為。先用無正式憑證的環境驗證 Python 3.12、curl_cffi、TLS 和 SQLite。若 Catalina 上依賴或系統維護有問題，優先評估獨立外接 SSD 開機的受維護 x86_64 Linux，保留原系統與私人資料。需確認能接受切換開機系統。若必須維持 macOS，另做 launchd 入口，驗證掛載卷識別、可寫性及 Python fcntl 排他鎖。現有 runner 依賴 Linux 的 findmnt、flock 和獨立 ext4，不能直接照搬。
+2. 沿用 scripts/grok_vm_lead_harvester.py 和 scripts/harvest_journal.py。以專用帳戶執行固定 SHA 的乾淨版本，憑證放在 repo 外。正式入口強制驗證 HARVESTER_STATE_DIR，缺卷、錯卷、無法寫入或鎖被占用時禁止啟動第二份採集。SQLite 放本機持久卷。先用錄製的測試資料驗證重啟、查重故障及 POST 遺失回應，再錯開 Pi 做小量 --dry-run。此旗標跳過遠端查重及日誌資料庫，不能證明寫入安全。
+3. 先部署查重失敗回 503 的 API，確認 /health 就緒。停 Pi cron，等舊程序退出，核對最後一批 URL、回執和下游執行結果。有未結案狀態就先對帳，禁止以空白 SQLite 重跑同一天。若已有同版日誌，停寫後用 SQLite 備份並驗證完整性，只交給一台機器。兩台的本機鎖無法互斥。
+4. 下一個台北日才啟用 mini 唯一排程。由 .github/workflows/hf-restart.yml 換算時間（目前台北 07:21），保留 /health 等待。單工、每批 10、每日最多 20、寫入逾時 180 秒。連續三日依第 7 節對帳，另驗證重啟後能續跑。遇到 429、查重失敗、未明 POST 或重複下游就停止升量。P2.1 回執完成前禁止自動重送未明寫入。
+5. 回切時先停 mini 並確認程序退出，核對或移交最新日誌及未明批次，再恢復 Pi 的已驗證版本及唯一排程。無法確認 mini 是否仍在執行時先告警，保持停跑。
+
+
+### 2026-12-23 mini 驗證結果
+
+- 內建 250.1 GB SATA SSD，SMART Verified，APFS 可用 41 GiB。沿用 Catalina 和內建碟。專用 Conda 環境 `~/archon-harvester/env` 使用 Python 3.12.11。依 python/uv.lock 安裝含測試工具的 24 個套件，pip check 通過。
+- 首輪 Python 關鍵字試抓一頁，預熱 HTTP 403 後仍取得 2 筆，received 和 saved 都是 0。此結果不能用於正式放行。修正試抓與正式模式在預熱 403、429、503 的判定差異後，未再對 104 發送請求。須先確認來源允許存取，再驗證修正版。
+- 本機 70 項相關測試通過，mini 在 `releases/trial-08ead7a1` 離線執行 test_harvest_journal.py，17 項通過。版本識別為試驗封裝 SHA-256 前綴，尚未形成正式 Git 版本。第一次解壓混用的目錄已隔離。
+- `scripts/mac_run_harvester.py --plist` 讀取 hf-restart.yml 產生台北 07:21 的 launchd 設定。mini 的 `~/archon-harvester/local.archon.harvester.plist` 已通過 plutil，確認指向 trial-08ead7a1。未載入排程。鎖衝突與缺少設定均已驗證阻擋。正式執行使用 --run，專用 .env 僅接受未加引號的 KEY=value，權限 600。此階段尚未移交憑證，後續補採見下方。
+
+### 2026-12-23 Pi 與 mini 的 403 對帳
+
+Pi 實機 checkout 為 `7bd11025`。其 job104_client.py 與 M5 的 Git HEAD `dbf37d44` 同為 blob `7e211ea3`。歷史提交 `14008af3` 處理職缺列表請求被拒，`0c4b0209` 處理預熱網址編碼。兩者均已包含在 Pi 及 mini。Phase 7.2 第 16 行記錄一次預熱與列表皆 200。後續實機仍發生預熱 403。Pi 的 curl-cffi 為 0.17.1，mini 依 uv.lock 使用 0.15.0，現有資料不足以歸因於版本或硬體。
+
+Pi 的 /mnt/ssd/archon-harvester/logs/harvester.log 對完全相同的行去重後，12/19–22 共六次預熱 403。依時間對應後續結果（無 run ID）。12/19 兩次與 12/22 10:26 一次試抓各 1 筆。12/20 正式收到 20 筆、存入 0 筆。12/21 在第 10/15 批 ingest 遇到 502。12/22 10:05 收到 150 筆、存入 2 筆並觸發下游。以上均不能將預熱列為成功。Pi 舊版只記錄警告，mini 試驗版遇預熱 403 即停止。這是未提交的行為差異，切換前須單獨驗證。
+
+12/23 Pi 07:21 自動更新失敗，沿用原版。HF readiness 出現 DNS 解析錯誤，07:51:15 在 49 次嘗試、1800 秒後停止，尚未進入 104。稍後從 Pi 重查 HF /health 為 200 healthy，Pi 未補跑採集。此事件與 mini 的預熱 403 分開追蹤。
+
+### 2026-12-23 10:20 台北時間，mini 正式補採受阻
+
+Pi 無執行中的採集，07:21 cron 保留。mini 已移交四組關鍵字、地區及 HF 連線設定，專用 .env 權限 600。HF dbf37d44 健康檢查通過，3 筆已知 URL 查重結果一致。此版本尚未部署查重故障回 503 的修正。
+
+mini trial-08ead7a1 正式補採首個預熱請求收到 HTTP 403，退出碼 2。SQLite 第 1 頁 blocked、finished=0，職缺、業務批次、回應不明批次皆為 0。未啟用 mini 排程。後續確認來源允許的存取方式並核對 Pi 最新批次後再續跑，避免跨日接續舊任務造成重複。
+
+
+### 2026-12-23 10:26 台北時間，排程正式移交
+
+- Pi 上確認執行鎖可取得且無採集程序。原 crontab 備份在 Pi 的 `~/archon-harvester/cron-before-mini.gq8d5A`，只註解 07:21 的 rpi_run_harvester.sh，回讀確認其他項目逐位元組一致。
+- mini 已在 vin 的 GUI 工作階段以 launchd 實測產生 plist，通過後卸載測試工作。正式 `~/Library/LaunchAgents/local.archon.harvester.plist` 指向 trial-08ead7a1。實查 gui/501/local.archon.harvester 為 waiting、runs=0、07:21。首個預定執行時間為 12/24 07:21。重開機後須登入 vin，不能登出。斷電自動重啟仍關閉。
+- 核對 12/23 唯一頁為 blocked、沒有列表、職缺或批次後，將原檔封存至 mini 的 `~/archon-harvester/state/blocked-20261223.sqlite3`。未立即重試。104 預熱 403 尚未解決，仍須驗證來源、查重、回執及下游。mini 已持有正式設定，Pi 保留回切用設定。
+- 每次檢查 mini 的 `~/archon-harvester/logs/launchd.err`、launchctl 的 runs 和退出碼、SQLite 的 runs/pages/batches。確認 403 時停止當輪，排程已載入不等於資料已交付。回切前先確認 mini 作業已結束，卸載 GUI 工作並移出 LaunchAgents 防止重新登入時啟動。核對未明寫入後只恢復 Pi 的單條 cron，不以舊備份覆寫整份 crontab。
+
+
+### 2026-12-23 10:38 台北時間，104 分端點驗證
+
+使用者在 Pi 4 獨立量測 HTML 搜尋頁 403、列表與詳情 JSON 各 200。先前我方 Pi 探針在 HTML 頁就中止，未量到列表。12/23 早上 Pi 的故障發生於 HF DNS 解析，現有日誌無法證明斷線或供電是根因。
+
+mini 版本 `trial-a0b23cc0` 只請求採集所需的列表與詳情，兩者任一回 403、429、503 均停止。涵蓋試抓與持久化模式。本機 76 項測試通過，mini 23 項測試通過。以「大語言模型應用」一頁最多 2 筆試抓取得 2 筆，未寫入。已核對 launchd 除版本路徑外設定相同，載入後驗證新路徑，保留每日 07:21 及 Pi 暫停設定。
+
+
+### 2026-12-23 10:38:42–10:44:10 台北時間，mini 正式補採成功
+
+執行 `trial-a0b23cc0` 的正式入口，退出碼 0。證據位於 mini 的 `~/archon-harvester/logs/replay-20261223-a0b23cc0.log`。設定 4 個關鍵字，實查 1 個「大語言模型應用」的第 1 頁即達上限。略過 5 個已存在網址，SQLite 計得 20 筆、20 個相異 URL。日誌中的 across 4 keywords 為設定數，不能據此判定其餘 3 個關鍵字有執行。
+
+HF 兩批各收到 10 筆，皆 HTTP 200、saved=0。批次耗時約 33 秒及 156 秒，第二批接近 180 秒逾時上限。未觸發下游。存活檢查 15 筆，關閉 0，封存 0。回執未提供逐筆未入庫原因。這次是手動補採，尚未驗證連續三日自動執行。
