@@ -544,7 +544,10 @@ async def test_job104_crawler_skips_existing_urls_before_detail_sleep():
     assert results[0].url == "https://www.104.com.tw/job/new1"
     # Only the 1 new job reaches detail fetch, so i == 0 does not trigger inter-job sleep
     mock_sleep.assert_not_called()
-    crawler._fetch_job_detail_payload_sync.assert_called_once_with(mock_session, "new1", "https://www.104.com.tw/job/new1")
+    mock_session.get.assert_not_called()
+    crawler._fetch_job_detail_payload_sync.assert_called_once_with(
+        mock_session, "new1", "https://www.104.com.tw/job/new1", raise_on_block=True
+    )
 
 
 def test_job104_crawler_passes_area_codes_param():

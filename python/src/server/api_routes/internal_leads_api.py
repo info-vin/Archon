@@ -1,5 +1,7 @@
 """Internal leads ingestion and edge liveness sync endpoints (fail-closed token auth)."""
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
@@ -115,7 +117,10 @@ async def get_existing_lead_urls(
     _: None = Depends(_require_internal_token),
 ) -> ExistingUrlsResponse:
     """Return URLs already stored in leads so edge harvesters can skip redundant detail fetches."""
-    from ..services.job_board_service import JobBoardService
+    from ..services.job_board_service import JobBoardService, LeadLookupError
 
-    existing = sorted(JobBoardService()._fetch_existing_urls(payload.urls))
+    try:
+        existing = sorted(await asyncio.to_thread(JobBoardService()._fetch_existing_urls, payload.urls))
+    except LeadLookupError as exc:
+        raise HTTPException(status_code=503, detail="Lead URL lookup unavailable") from exc
     return ExistingUrlsResponse(existing_urls=existing)

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # scripts/rpi_run_harvester.sh
-# Stateless Raspberry Pi runner for the 104 Lead Edge Harvester (no Docker).
+# Raspberry Pi runner for the 104 Lead Edge Harvester (no Docker).
 # - Loads secrets/overrides from ext4 ~/archon-harvester/.env (chmod 600; never store on exfat SSD).
 # - Verifies /mnt/ssd mountpoint before writing logs there (avoids writing into SD card on nofail boot).
-# - Auto-updates tracked sparse checkout via git fetch/reset before each run.
+# - Runs a pre-provisioned checkout under the deployment lock.
 # - Uses flock to prevent overlapping cron executions.
 
 set -euo pipefail
@@ -11,7 +11,7 @@ set -euo pipefail
 BASE_DIR="${HARVESTER_BASE_DIR:-$HOME/archon-harvester}"
 ENV_FILE="${HARVESTER_ENV_FILE:-$BASE_DIR/.env}"
 
-mkdir -p "$BASE_DIR"
+export PYTHONDONTWRITEBYTECODE=1
 
 # Load .env before expanding repo/branch/log defaults so overrides inside .env take effect.
 if [[ -f "$ENV_FILE" ]]; then
@@ -23,58 +23,50 @@ fi
 
 REPO_DIR="${HARVESTER_REPO_DIR:-$BASE_DIR/repo}"
 VENV_PY="${HARVESTER_VENV_PY:-$BASE_DIR/.venv/bin/python}"
-REPO_URL="${HARVESTER_REPO_URL:-https://github.com/info-vin/Archon.git}"
-BRANCH="${HARVESTER_BRANCH:-dev/twins}"
+SSD_MOUNT="${HARVESTER_SSD_MOUNT:-/mnt/ssd}"
 LOCK_FILE="${HARVESTER_LOCK_FILE:-/tmp/archon_harvester.lock}"
-LOG_FILE="${HARVESTER_LOG_FILE:-/mnt/ssd/archon-harvester/logs/harvester.log}"
+LOG_FILE="${HARVESTER_LOG_FILE:-$SSD_MOUNT/archon-harvester/logs/harvester.log}"
 
-MOUNT_WARN=""
-if [[ "$LOG_FILE" == /mnt/ssd/* ]] && ! mountpoint -q /mnt/ssd; then
-    LOG_FILE="$BASE_DIR/logs/harvester.log"
-    MOUNT_WARN="$(date -Iseconds) [WARN] /mnt/ssd not mounted; falling back log to $LOG_FILE"
-fi
-
-mkdir -p "$(dirname "$LOG_FILE")"
-if [[ -n "$MOUNT_WARN" ]]; then
-    echo "$MOUNT_WARN" >> "$LOG_FILE"
+if ! mountpoint -q "$SSD_MOUNT" || ! python3 - "$SSD_MOUNT" "$LOG_FILE" <<'CHECK_STORAGE'
+from pathlib import Path
+import sys
+root, log = (Path(arg).resolve() for arg in sys.argv[1:])
+sys.exit(0 if root in log.parents and root != Path("/") else 1)
+CHECK_STORAGE
+then
+    echo "[ERROR] Harvester needs mounted SSD storage for logs: $SSD_MOUNT" >&2
+    exit 1
 fi
 
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
-    echo "$(date -Iseconds) [WARN] Previous harvester run still active; skipping." >> "$LOG_FILE"
+    echo "$(date -Iseconds) [WARN] Previous harvester run still active; skipping." >&2
     exit 0
 fi
 
-SPARSE_PATHS=(
-    /scripts/grok_vm_lead_harvester.py
-    /scripts/rpi_run_harvester.sh
-    /.github/workflows/hf-restart.yml
-    /python/src/server/auth/internal_auth.py
-    /python/src/server/auth/permissions.py
-    /python/src/server/models/auth_models.py
-    /python/src/server/schemas/settings.py
-    /python/src/server/schemas/scheduler_settings.py
-    /python/src/server/config/logfire_config.py
-    /python/src/server/services/crawling/clients/job104_client.py
-)
-
-EXPECTED_SPARSE="$(printf '%s\n' "${SPARSE_PATHS[@]}")"
-if [[ ! -d "$REPO_DIR/.git" ]]; then
-    git clone --depth 1 --filter=blob:none --no-checkout --branch "$BRANCH" "$REPO_URL" "$REPO_DIR" >> "$LOG_FILE" 2>&1
-    git -C "$REPO_DIR" sparse-checkout init --no-cone >> "$LOG_FILE" 2>&1
-    git -C "$REPO_DIR" sparse-checkout set --no-cone "${SPARSE_PATHS[@]}" >> "$LOG_FILE" 2>&1
-else
-    CURRENT_SPARSE="$(git -C "$REPO_DIR" sparse-checkout list 2>/dev/null || true)"
-    if [[ "$CURRENT_SPARSE" != "$EXPECTED_SPARSE" ]]; then
-        if ! git -C "$REPO_DIR" sparse-checkout set --no-cone "${SPARSE_PATHS[@]}" >> "$LOG_FILE" 2>&1; then
-            echo "$(date -Iseconds) [WARN] sparse-checkout sync failed; continuing with existing checkout." >> "$LOG_FILE"
-        fi
-    fi
+# State must survive a reboot on a dedicated Linux filesystem, never the SD root.
+STATE_DIR="${HARVESTER_STATE_DIR:-}"
+if [[ -z "$STATE_DIR" || ! -d "$STATE_DIR" || ! -w "$STATE_DIR" ||
+      "$(findmnt -n -T "$STATE_DIR" -o FSTYPE)" != ext4 ||
+      "$(findmnt -n -T "$STATE_DIR" -o MAJ:MIN)" == "$(findmnt -n -T / -o MAJ:MIN)" ||
+      -L "$STATE_DIR/harvest.sqlite3" ]]; then
+    echo "[ERROR] HARVESTER_STATE_DIR requires writable independent ext4 storage" >&2
+    exit 1
 fi
-
-if ! (git -C "$REPO_DIR" fetch --depth 1 origin "$BRANCH" && git -C "$REPO_DIR" reset --hard "origin/$BRANCH") >> "$LOG_FILE" 2>&1; then
-    echo "$(date -Iseconds) [WARN] git auto-update failed; continuing with existing checkout." >> "$LOG_FILE"
+export HARVESTER_STATE_DIR="$STATE_DIR"
+REPO_DIR="$(cd "$REPO_DIR" && pwd -P)"
+RELEASE_SHA="$(git -C "$REPO_DIR" rev-parse HEAD)"
+if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ || "$RELEASE_SHA" != "${HARVESTER_RELEASE_SHA:-}" ]] ||
+    ! git -C "$REPO_DIR" diff --quiet HEAD --; then
+    echo "[ERROR] Checkout differs from HARVESTER_RELEASE_SHA or contains tracked edits" >&2
+    exit 1
 fi
+if [[ ! -f "$REPO_DIR/scripts/harvest_journal.py" ]]; then
+    echo "[ERROR] Release missing scripts/harvest_journal.py; verify sparse checkout" >&2
+    exit 1
+fi
+mkdir -p "$(dirname "$LOG_FILE")"
+echo "$(date -Iseconds) [INFO] release=$RELEASE_SHA" >> "$LOG_FILE"
 
 if [[ ! -x "$VENV_PY" ]]; then
     echo "$(date -Iseconds) [ERROR] Python venv not found at $VENV_PY" >> "$LOG_FILE"

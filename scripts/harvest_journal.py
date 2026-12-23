@@ -1,0 +1,177 @@
+"""One active crawl per SQLite file, serialized by the Pi runner's flock."""
+
+import json
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+
+class HarvestJournal:
+    def __init__(self, path: Path):
+        # The awaited crawler thread and the event loop use this handle sequentially.
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.executescript("""
+            PRAGMA synchronous=FULL;
+            CREATE TABLE IF NOT EXISTS runs(day TEXT PRIMARY KEY, config TEXT NOT NULL, finished INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS pages(day TEXT, keyword TEXT, page INTEGER, listing TEXT,
+                done INTEGER DEFAULT 0, error TEXT, PRIMARY KEY(day, keyword, page));
+            CREATE TABLE IF NOT EXISTS items(day TEXT, url TEXT, detail TEXT NOT NULL, batch INTEGER,
+                PRIMARY KEY(day,url));
+            CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY, day TEXT, action TEXT NOT NULL, payload TEXT NOT NULL,
+                response TEXT);
+        """)
+
+    def begin(self, config) -> bool:
+        today = datetime.now(ZoneInfo("Asia/Taipei")).date().isoformat()
+        key = json.dumps(
+            [
+                config.api_url,
+                config.keywords,
+                config.area_codes,
+                config.limit,
+                config.max_pages,
+                config.max_total,
+                config.batch_size,
+            ]
+        )
+        row = self.db.execute("SELECT day, config FROM runs WHERE finished=0").fetchone()
+        if row and row[1] != key:
+            raise RuntimeError("Pending harvest has a different source or destination configuration")
+        self.day = row[0] if row else today
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO runs(day,config) VALUES(?,?)", (self.day, key))
+        if self.db.execute("SELECT 1 FROM batches WHERE response IS NULL").fetchone():
+            raise RuntimeError("POST outcome unknown; reconcile pending batch before resuming")
+        return not self.db.execute("SELECT finished FROM runs WHERE day=?", (self.day,)).fetchone()[0]
+
+    def page(self, keyword, page):
+        self.key = (self.day, keyword, page)
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO pages(day,keyword,page) VALUES(?,?,?)", self.key)
+        return self.db.execute("SELECT done FROM pages WHERE day=? AND keyword=? AND page=?", self.key).fetchone()[0]
+
+    def listing(self, fetch):
+        from src.server.services.crawling.clients.job104_client import JobData
+
+        row = self.db.execute("SELECT listing FROM pages WHERE day=? AND keyword=? AND page=?", self.key).fetchone()
+        if row[0] is None:
+            jobs = fetch()
+            if any(not j.url or not j.real_id for j in jobs):
+                raise ValueError("Invalid 104 job identity")
+            with self.db:
+                self.db.execute(
+                    "UPDATE pages SET listing=? WHERE day=? AND keyword=? AND page=?",
+                    (json.dumps([j.model_dump(mode="json") for j in jobs]), *self.key),
+                )
+        else:
+            jobs = [JobData.model_validate(j) for j in json.loads(row[0])]
+        known = {r[0] for r in self.db.execute("SELECT url FROM items WHERE day=?", (self.day,))}
+        pending = {}
+        for job in jobs:
+            if job.url not in known:
+                pending.setdefault(job.url, job)
+        return list(pending.values())
+
+    def save(self, job):
+        from src.server.services.crawling.clients.job104_client import JobData
+
+        job.keyword = self.key[1]
+        detail = JobData.model_validate(job.model_dump()).model_dump_json()
+        with self.db:
+            self.db.execute(
+                "INSERT INTO items(day,url,detail) VALUES(?,?,?) ON CONFLICT(day,url) DO NOTHING",
+                (self.day, job.url, detail),
+            )
+
+    def mark(self, error=None):
+        with self.db:
+            self.db.execute(
+                "UPDATE pages SET done=?,error=? WHERE day=? AND keyword=? AND page=?",
+                (error is None, error, *self.key),
+            )
+
+    def jobs(self, *, unsent=False):
+        from src.server.services.crawling.clients.job104_client import JobData
+
+        return [
+            JobData.model_validate_json(detail)
+            for detail, batch in self.db.execute(
+                "SELECT detail,batch FROM items WHERE day=? ORDER BY rowid", (self.day,)
+            )
+            if not unsent or batch is None
+        ]
+
+    def sending(self, payload, action="ingest"):
+        with self.db:
+            batch = self.db.execute(
+                "INSERT INTO batches(day,action,payload) VALUES(?,?,?)", (self.day, action, json.dumps(payload))
+            ).lastrowid
+            for job in payload.get("jobs", []):
+                row = self.db.execute(
+                    "UPDATE items SET batch=? WHERE day=? AND url=? AND batch IS NULL", (batch, self.day, job["url"])
+                )
+                if row.rowcount != 1:
+                    raise RuntimeError("Ingest item missing or already assigned")
+        return batch
+
+    def received(self, batch, body):
+        with self.db:
+            self.db.execute("UPDATE batches SET response=? WHERE id=?", (json.dumps(body), batch))
+
+    def totals(self):
+        rows = self.db.execute(
+            "SELECT response FROM batches WHERE day=? AND action='ingest' AND response IS NOT NULL", (self.day,)
+        )
+        responses = [json.loads(row[0]) for row in rows]
+        return {key: sum(body[key] for body in responses) for key in ("received", "saved")}
+
+    def acknowledged(self, action):
+        return (
+            self.db.execute(
+                "SELECT 1 FROM batches WHERE day=? AND action=? AND response IS NOT NULL", (self.day, action)
+            ).fetchone()
+            is not None
+        )
+
+    def finish(self):
+        with self.db:
+            self.db.execute("UPDATE runs SET finished=1 WHERE day=?", (self.day,))
+
+
+def inspect_journal(path: Path) -> dict:
+    """Read an existing journal without creating files or exposing collected job content."""
+    db = sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("BEGIN")
+        return {
+            "runs": [dict(r) for r in db.execute("SELECT day,finished FROM runs ORDER BY day")],
+            "unfinished_pages": [
+                dict(r)
+                for r in db.execute(
+                    "SELECT day,keyword,page,error,listing IS NOT NULL AS listing_saved FROM pages WHERE done=0"
+                )
+            ],
+            "items": [
+                dict(r)
+                for r in db.execute("""
+                SELECT i.day, i.url, i.batch, CASE WHEN i.batch IS NULL THEN 'pending'
+                WHEN b.response IS NULL THEN 'unknown' ELSE 'batch_response' END AS state
+                FROM items i LEFT JOIN batches b ON b.id=i.batch ORDER BY i.day,i.rowid
+            """)
+            ],
+            "unresolved_posts": [
+                dict(r) for r in db.execute("SELECT day,id,action FROM batches WHERE response IS NULL ORDER BY id")
+            ],
+        }
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Inspect Pi harvest progress without sending requests")
+    parser.add_argument("path", type=Path)
+    print(json.dumps(inspect_journal(parser.parse_args().path), ensure_ascii=False, indent=2))

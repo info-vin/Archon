@@ -23,6 +23,10 @@ from .shared_constants import LeadStatusEnum, LeadTrackEnum
 logger = get_logger(__name__)
 
 
+class LeadLookupError(RuntimeError):
+    """Existing lead URLs could not be verified."""
+
+
 class JobBoardService(BaseRepository):
     """
     Service to interact with external job boards.
@@ -46,9 +50,12 @@ class JobBoardService(BaseRepository):
             return set()
         query = self.supabase.table("leads").select("source_job_url").in_("source_job_url", job_urls)  # 合法
         success, result = self.execute_query(query, "Fetch existing leads urls")
-        if success and isinstance(result, dict) and result.get("data"):
-            return {row["source_job_url"] for row in result.get("data", []) if row.get("source_job_url")}
-        return set()
+        rows = result.get("data") if success and isinstance(result, dict) else None
+        if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or row.get("source_job_url") not in job_urls for row in rows
+        ):
+            raise LeadLookupError("Lead URL lookup failed or returned invalid rows")
+        return {row["source_job_url"] for row in rows}
 
     def _fetch_excluded_companies(self, company_names: list[str], reasons_csv: str) -> set[str]:
         """Bulk-check previously negative-archived companies so they are not re-suggested to David."""

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stateless edge-sensor harvester for 104 Job Board leads (Grok VM / Raspberry Pi).
+"""Edge-sensor harvester for 104 Job Board leads (Grok VM / Raspberry Pi).
 
 Reuses Job104Crawler (chrome120 TLS fingerprint) and pushes structured JobData
 batches to Archon's authenticated ``POST /internal/leads/ingest`` endpoint.
@@ -17,7 +17,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -26,6 +26,11 @@ _PYTHON_DIR = _REPO_ROOT / "python"
 if str(_PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(_PYTHON_DIR))
 
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+if TYPE_CHECKING:
+    from scripts.harvest_journal import HarvestJournal
 from src.server.auth.internal_auth import INTERNAL_HEADER  # noqa: E402
 from src.server.schemas.settings import CrawlerJobConfig  # noqa: E402
 from src.server.services.crawling.clients.job104_client import (  # noqa: E402
@@ -205,6 +210,7 @@ def make_remote_skip_urls_fn(
     internal_token: str,
     *,
     timeout_secs: float = 30.0,
+    strict: bool = False,
 ) -> Callable[[list[str]], set[str]]:
     """Build a sync skip_urls_fn that asks Archon which candidate URLs already exist in leads."""
     endpoint = f"{api_url.rstrip('/')}/internal/leads/existing-urls"
@@ -215,11 +221,18 @@ def make_remote_skip_urls_fn(
             return set()
         try:
             with httpx.Client(timeout=timeout_secs) as client:
+                if strict and len(urls) > 200:
+                    raise ValueError("Lookup exceeds existing-urls capacity")
                 resp = client.post(endpoint, json={"urls": urls[:200]}, headers=headers)
                 resp.raise_for_status()
                 body = resp.json()
-                return {str(u) for u in (body.get("existing_urls") or []) if u}
+                existing = body.get("existing_urls")
+                if strict and (not isinstance(existing, list) or not all(isinstance(u,str) and u in urls for u in existing)):
+                    raise ValueError("Invalid existing-urls response")
+                return {str(u) for u in (existing or []) if u}
         except httpx.HTTPError as exc:
+            if strict:
+                raise
             logger.warning("Remote existing-urls lookup failed (continuing without pre-skip): %s", exc)
             return set()
 
@@ -237,11 +250,12 @@ async def harvest_jobs(
     delay_min: float = 0.0,
     delay_max: float = 0.0,
     skip_urls_fn: Callable[[list[str]], set[str]] | None = None,
+    journal: HarvestJournal | None = None,
 ) -> list[JobData]:
     """Crawl 104 jobs round-robin by page with dedup, per-page error isolation, and WAF block stop."""
     client_crawler = crawler or Job104Crawler(area_codes=area_codes, skip_urls_fn=skip_urls_fn)
-    collected: list[JobData] = []
-    seen_keys: set[str] = set()
+    collected = journal.jobs() if journal else []
+    seen_keys = {job.url for job in collected}
     first_request = True
 
     session_ctx = (
@@ -254,17 +268,30 @@ async def harvest_jobs(
             for keyword in keywords:
                 if max_total is not None and len(collected) >= max_total:
                     return collected
+                options = {}
+                if journal:
+                    if journal.page(keyword, page):
+                        continue
+                    options = {"load_listing": journal.listing, "on_detail": journal.save,
+                                   "remaining": max_total-len(collected) if max_total is not None else None}
                 if not first_request and delay_max > 0:
                     await asyncio.sleep(random.uniform(delay_min, delay_max))
                 first_request = False
 
                 try:
                     jobs = await client_crawler.search_jobs(
-                        keyword, limit=limit, client=session, page=page, area_codes=area_codes or None
+                        keyword, limit=limit, client=session, page=page, area_codes=area_codes or None, **options
                     )
+                    if journal:
+                        journal.mark()
                 except CrawlerBlockedException:
+                    if journal:
+                        journal.mark("blocked")
                     raise
                 except Exception as exc:
+                    if journal:
+                        journal.mark(type(exc).__name__)
+                        raise
                     logger.warning("Error harvesting keyword='%s' page=%d (skipping page): %s", keyword, page, exc)
                     continue
                 if not jobs:
@@ -293,6 +320,7 @@ async def push_leads_to_archon(
     http_client: httpx.AsyncClient | None = None,
     retry_delays: tuple[float, ...] = DEFAULT_INGEST_RETRY_DELAYS,
     progress: dict[str, int] | None = None,
+    journal: HarvestJournal | None = None,
 ) -> dict[str, int]:
     """Push harvested JobData batches to Archon POST /internal/leads/ingest."""
     if not jobs:
@@ -311,13 +339,14 @@ async def push_leads_to_archon(
             payload: dict[str, Any] = {
                 "jobs": [job.model_dump(mode="json") for job in batch]
             }
+            batch_id = journal.sending(payload) if journal else None
             try:
                 response = await _post_with_transient_retry(
                     client,
                     endpoint,
                     headers=headers,
                     json_payload=payload,
-                    retry_delays=retry_delays,
+                    retry_delays=() if journal else retry_delays,
                     label=f"ingest batch {batch_num}/{total_batches}",
                 )
             except httpx.HTTPError as exc:
@@ -331,6 +360,12 @@ async def push_leads_to_archon(
                 )
                 raise
             body = response.json()
+            if journal:
+                if (not isinstance(body, dict) or body.get("status") != "success" or type(body.get("received")) is not int
+                    or body["received"] != len(batch) or type(body.get("saved")) is not int
+                    or not 0 <= body["saved"] <= len(batch)):
+                    raise ValueError("Ambiguous ingest response; reconcile batch")
+                journal.received(batch_id, body)
             received = int(body.get("received", len(batch)))
             saved = int(body.get("saved", 0))
             total_received += received
@@ -362,6 +397,7 @@ async def sync_closed_qualified_leads(
     crawler: Job104Crawler | None = None,
     timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
     http_client: httpx.AsyncClient | None = None,
+    journal: HarvestJournal | None = None,
     delay_min: float = 1.5,
     delay_max: float = 3.0,
 ) -> dict[str, int]:
@@ -394,13 +430,20 @@ async def sync_closed_qualified_leads(
             logger.info("Liveness check completed: checked=%d closed=0", len(urls))
             return {"checked": len(urls), "closed": 0, "archived": 0}
 
+        payload = {"closed_urls": closed_urls}
+        batch = journal.sending(payload,"mark-closed") if journal else None
         mark_resp = await client.post(
             f"{base_url}/internal/leads/mark-closed",
-            json={"closed_urls": closed_urls},
+            json=payload,
             headers=headers,
         )
         mark_resp.raise_for_status()
-        archived = int(mark_resp.json().get("archived", 0))
+        body = mark_resp.json()
+        if journal:
+            if type(body.get("archived")) is not int or not 0 <= body["archived"] <= len(closed_urls):
+                raise ValueError("Ambiguous mark-closed response")
+            journal.received(batch,body)
+        archived = int(body.get("archived", 0))
         logger.info("Liveness check completed: checked=%d closed=%d archived=%d", len(urls), len(closed_urls), archived)
         return {"checked": len(urls), "closed": len(closed_urls), "archived": archived}
 
@@ -417,23 +460,32 @@ async def trigger_lead_downstream(
     timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
     http_client: httpx.AsyncClient | None = None,
     retry_delays: tuple[float, ...] = DEFAULT_INGEST_RETRY_DELAYS,
+    journal: HarvestJournal | None = None,
 ) -> bool:
     """Trigger Archon event-driven Alice sales radar and Bob market report once after ingest."""
     endpoint = f"{api_url.rstrip('/')}/internal/leads/trigger-downstream"
     headers = {INTERNAL_HEADER: internal_token}
 
     async def _trigger(client: httpx.AsyncClient) -> bool:
+        batch = journal.sending({}, "trigger-downstream") if journal else None
         try:
-            await _post_with_transient_retry(
+            response = await _post_with_transient_retry(
                 client,
                 endpoint,
                 headers=headers,
-                retry_delays=retry_delays,
+                retry_delays=() if journal else retry_delays,
                 label="trigger-downstream",
             )
+            if journal:
+                body = response.json()
+                if body.get("status") != "triggered" or not isinstance(body.get("triggered"),list):
+                    raise ValueError("Ambiguous downstream response")
+                journal.received(batch,body)
             logger.info("Triggered downstream sales radar & market report.")
             return True
         except httpx.HTTPError as exc:
+            if journal:
+                raise
             logger.warning("Failed to trigger downstream jobs: %s", exc)
             return False
 
@@ -507,8 +559,14 @@ async def run_harvester(
     crawler: Job104Crawler | None = None,
     http_client: httpx.AsyncClient | None = None,
     wait_for_ready: bool | None = None,
+    journal: HarvestJournal | None = None,
 ) -> dict[str, Any]:
     """Execute one harvest-and-ingest cycle."""
+    if journal:
+        if config.dry_run:
+            raise ValueError("Dry runs cannot use persistent state")
+        if not journal.begin(config):
+            return {"status": "already_completed", "harvested": 0, "received": 0, "saved": 0}
     should_wait = (http_client is None and not config.dry_run) if wait_for_ready is None else wait_for_ready
     if should_wait:
         await wait_for_api_ready(
@@ -518,7 +576,7 @@ async def run_harvester(
         )
 
     skip_urls_fn = (
-        make_remote_skip_urls_fn(config.api_url, config.internal_token)
+        make_remote_skip_urls_fn(config.api_url, config.internal_token, strict=journal is not None)
         if crawler is None and not config.dry_run
         else None
     )
@@ -532,6 +590,7 @@ async def run_harvester(
         delay_min=config.delay_min,
         delay_max=config.delay_max,
         skip_urls_fn=skip_urls_fn,
+        journal=journal,
     )
     logger.info("Harvested %d unique jobs across %d keywords.", len(jobs), len(config.keywords))
 
@@ -545,9 +604,11 @@ async def run_harvester(
 
     ingest_progress = {"received": 0, "saved": 0}
     downstream_triggered = False
+    ingest_complete = False
     try:
         ingest_result = await push_leads_to_archon(
-            jobs=jobs,
+            jobs=journal.jobs(unsent=True) if journal else jobs,
+            journal=journal,
             api_url=config.api_url,
             internal_token=config.internal_token,
             batch_size=config.batch_size,
@@ -555,22 +616,30 @@ async def run_harvester(
             http_client=http_client,
             progress=ingest_progress,
         )
+        ingest_complete = True
     finally:
-        if ingest_progress["saved"] > 0:
+        saved = journal.totals()["saved"] if journal else ingest_progress["saved"]
+        if saved > 0 and (not journal or (ingest_complete and not journal.acknowledged("trigger-downstream"))):
             downstream_triggered = await trigger_lead_downstream(
+                journal=journal,
                 api_url=config.api_url,
                 internal_token=config.internal_token,
                 timeout_secs=config.ingest_timeout_secs,
                 http_client=http_client,
             )
 
-    liveness_result = await sync_closed_qualified_leads(
+    liveness_result = None if journal and journal.acknowledged("mark-closed") else await sync_closed_qualified_leads(
+        journal=journal,
         api_url=config.api_url,
         internal_token=config.internal_token,
         crawler=crawler,
         timeout_secs=config.ingest_timeout_secs,
         http_client=http_client,
     )
+    if journal:
+        ingest_result = journal.totals()
+        downstream_triggered = journal.acknowledged("trigger-downstream")
+        journal.finish()
     return {
         "status": "success",
         "harvested": len(jobs),
@@ -651,14 +720,24 @@ def main() -> int:
         delay_max=args.delay_max,
         log_file=args.log_file,
     )
+    journal_dir = os.getenv("HARVESTER_STATE_DIR")
+    journal = None
+    if journal_dir and not config.dry_run:
+        from scripts.harvest_journal import HarvestJournal
+
+        os.umask(0o077)
+        journal = HarvestJournal(Path(journal_dir) / "harvest.sqlite3")
     try:
-        result = asyncio.run(run_harvester(config))
+        result = asyncio.run(run_harvester(config, journal=journal))
     except CrawlerBlockedException as exc:
         logger.error("Stopped immediately due to 104 WAF/Rate-Limit block: %s", exc)
         return 2
     except TimeoutError as exc:
         logger.error("Stopped because backend did not become ready in time: %s", exc)
         return 3
+    finally:
+        if journal:
+            journal.db.close()
     logger.info("Harvester finished: %s", result)
     return 0
 

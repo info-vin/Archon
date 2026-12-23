@@ -189,10 +189,12 @@ class Job104Crawler:
                 raise CrawlerBlockedException(f"104 WAF/Rate-Limit detected (HTTP {response.status_code}).")
 
             if response.status_code != 200 or "application/json" not in response.headers.get("content-type", ""):
-                return []
+                raise ValueError(f"Invalid 104 search response HTTP {response.status_code}")
 
             data = response.json()
-            raw_jobs = data.get("data", [])
+            raw_jobs = data["data"]
+            if not isinstance(raw_jobs, list):
+                raise ValueError("104 search data must be an array")
             parsed_jobs = []
             for item in raw_jobs[:limit]:
                 raw_link = item.get("link", {}).get("job", "")
@@ -213,7 +215,7 @@ class Job104Crawler:
             raise
         except Exception as e:
             logger.exception(f"Error fetching jobs: {e}")
-            return []
+            raise
 
     def _fetch_job_detail_payload_sync(
         self,
@@ -305,25 +307,20 @@ class Job104Crawler:
         client: curl_requests.Session | None = None,
         page: int = 1,
         area_codes: str | None = None,
+        *,
+        load_listing: Callable[[Callable[[], list[JobData]]], list[JobData]] | None = None,
+        on_detail: Callable[[JobData], None] | None = None,
+        remaining: int | None = None,
     ) -> list[JobData]:
         logger.info(f"Searching jobs (Sync-Thru Mode) | keyword={keyword}")
 
         def _fetch_all(session: curl_requests.Session) -> list[JobData]:
             try:
-                warmup_res = None
-                try:
-                    warmup_res = session.get(f"https://www.104.com.tw/jobs/search/?keyword={quote(keyword)}")  # 合法
-                    if warmup_res.status_code == 403:
-                        logger.warning("403 Detected during warm-up. WAF might be blocking curl_cffi.")
-                        import time
-                        time.sleep(10) # Increased backoff
-                except Exception as e:
-                    logger.warning(f"Warm-up failed: {e}")
+                def fetch_page() -> list[JobData]:
+                    return self._fetch_from_104_sync(session, keyword, limit, page=page, area_codes=area_codes)
 
-                jobs = self._fetch_from_104_sync(session, keyword, limit, page=page, area_codes=area_codes)
+                jobs = load_listing(fetch_page) if load_listing else fetch_page()
                 if not jobs:
-                    if warmup_res and warmup_res.status_code == 403:
-                        raise CrawlerBlockedException("104 WAF Blocked access.")
                     return []
 
                 if self._skip_urls_fn:
@@ -338,12 +335,16 @@ class Job104Crawler:
                         if not jobs:
                             return []
 
+                if remaining is not None:
+                    jobs = jobs[:remaining]
                 for i, job in enumerate(jobs):
                     if job.real_id:
                         if i > 0:
                             import time
                             time.sleep(random.uniform(3.0, 7.0)) # Increased jitter
-                        payload = self._fetch_job_detail_payload_sync(session, job.real_id, job.url)
+                        payload = self._fetch_job_detail_payload_sync(session, job.real_id, job.url, raise_on_block=True)
+                        if on_detail and not payload:
+                            raise ValueError("Incomplete 104 detail response")
                         if payload:
                             job.description_full = payload.get("description") or f"[Snippet Only] {job.description}"
                             job.location = payload.get("location") or job.location
@@ -355,10 +356,14 @@ class Job104Crawler:
                             job.industry = payload.get("industry") or job.industry
                         else:
                             job.description_full = f"[Snippet Only] {job.description}"
+                    if on_detail:
+                        on_detail(job)
                 return jobs
             except CrawlerBlockedException:
                 raise
             except Exception as e:
+                if load_listing or on_detail:
+                    raise
                 logger.error(f"Error in 104 crawler _fetch_all: {e}")
                 return []
 

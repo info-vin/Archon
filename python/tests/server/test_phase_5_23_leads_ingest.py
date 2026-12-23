@@ -668,3 +668,24 @@ class TestPhase72LivenessLoop:
             await run_harvester(cfg, wait_for_ready=True)
 
         mock_harvest.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("success", "data", "expected"), [(False, [], 503), (True, None, 503), (True, [], 200)])
+def test_existing_urls_distinguishes_db_outage_from_empty(monkeypatch, success, data, expected):
+    from src.server.services.job_board_service import JobBoardService
+
+    monkeypatch.setenv("ARCHON_INTERNAL_TOKEN", "test-only")
+    client = _create_test_client()
+    with patch.object(JobBoardService, "__init__", return_value=None), patch.object(
+        JobBoardService, "supabase", MagicMock(), create=True
+    ), patch.object(JobBoardService, "execute_query", return_value=(success, {"data": data})):
+        response = client.post(
+            "/internal/leads/existing-urls",
+            headers={INTERNAL_HEADER: "test-only"},
+            json={"urls": ["https://example.invalid/job/a"]},
+        )
+    assert response.status_code == expected
+    if expected == 200:
+        assert response.json() == {"existing_urls": []}
+    else:
+        assert "existing_urls" not in response.json()
