@@ -20,6 +20,7 @@ from src.server.schemas.projects import (
     ProjectDetailResponse,
     ProjectFeaturesResponse,
     ProjectListResponse,
+    UpdateDocumentRequest,
     UpdateProjectRequest,
 )
 from src.server.services.projects.project_service import (
@@ -253,19 +254,24 @@ async def get_project_document(
 async def update_project_document(
     project_id: str,
     doc_id: str,
-    updates: dict[str, Any],
+    updates: UpdateDocumentRequest,
     current_user: UserProfileDTO = Depends(get_current_user),
 ) -> dict[str, Any]:
+    fields = updates.model_dump(exclude_unset=True)
+    if not fields:
+        _err("No updatable fields provided", 422)
     s_proj, proj_res = await ProjectService().get_project(project_id)
     if not s_proj or not isinstance(proj_res, dict) or not proj_res.get("project"):
         _err("Project not found", 404)
     if not RBACService().validate_project_access(proj_res["project"], current_user):
         _err("Permission denied: Cannot update other department's documents.", 403)
-    s, res = DocumentService().update_document(project_id, doc_id, updates)
+    s, res = DocumentService().update_document(project_id, doc_id, fields)
     if not s:
         _err(res, 404 if "not found" in str(res).lower() else 500)
-    _, fetched = DocumentService().get_document(project_id, doc_id)
-    doc = fetched.get("document") if isinstance(fetched, dict) else None
+    fetch_ok, fetched = DocumentService().get_document(project_id, doc_id)
+    doc = fetched.get("document") if fetch_ok and isinstance(fetched, dict) else None
+    if not isinstance(doc, dict) or not doc or str(doc.get("id") or "") != doc_id:
+        _err("Document updated but failed to reload matching document; reconcile before retrying", 500)
     return {"success": True, "document": doc}
 
 

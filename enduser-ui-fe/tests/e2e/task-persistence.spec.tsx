@@ -41,7 +41,9 @@ describe('Task assignee round trip through MSW', () => {
         expect(payloads).toHaveLength(1);
         expect(await payloads[0]).toMatchObject({ title: 'Persist Test Task', assignee_id: 'user-1' });
         expect(writes).toHaveLength(1);
-        const created = await writes[0] as { id: string };
+        const envelope = await writes[0] as { message: string; task: { id: string } };
+        expect(envelope.message).toBe('Task created successfully');
+        const created = envelope.task;
         expect(created).toMatchObject({ id: expect.any(String), title: 'Persist Test Task', assignee_id: 'user-1' });
         expect(await screen.findByText('Persist Test Task', {}, { timeout: 15000 })).toBeInTheDocument();
         expect(await screen.findByTitle(/Alice/i, {}, { timeout: 15000 })).toBeInTheDocument();

@@ -26,13 +26,14 @@ export const documentService = {
    * Get a single document by ID
    */
   async getDocument(projectId: string, documentId: string): Promise<ProjectDocument> {
-    const response = await callAPIWithETag<{ success: boolean; document: ProjectDocument }>(
-      `/api/projects/${projectId}/docs/${documentId}`,
-    );
-    if (!response.document) {
+    const response = await callAPIWithETag<ProjectDocument>(`/api/projects/${projectId}/docs/${documentId}`);
+    if (!response || !response.id) {
       throw new Error(`Document not found: ${documentId} in project ${projectId}`);
     }
-    return response.document;
+    if (response.id !== documentId) {
+      throw new Error(`Document ID mismatch: requested=${documentId} received=${response.id}`);
+    }
+    return response;
   },
 
   /**
@@ -43,15 +44,20 @@ export const documentService = {
     documentId: string,
     updates: { content?: unknown; title?: string; tags?: string[] },
   ): Promise<ProjectDocument> {
-    const response = await callAPIWithETag<{ success: boolean; document: ProjectDocument }>(
+    const response = await callAPIWithETag<{ success?: boolean; document?: ProjectDocument }>(
       `/api/projects/${projectId}/docs/${documentId}`,
       {
         method: "PUT",
         body: JSON.stringify(updates),
       },
     );
-    if (!response.document) {
+    if (!response?.success || !response.document?.id) {
       throw new Error(`Failed to update document: ${documentId} in project ${projectId}`);
+    }
+    if (response.document.id !== documentId) {
+      throw new Error(
+        `Updated document ID mismatch: requested=${documentId} received=${response.document.id}`,
+      );
     }
     return response.document;
   },

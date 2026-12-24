@@ -1203,30 +1203,59 @@ def extract_created_task_id(payload: object) -> str:
     return task_id
 
 
+def _render_markdown_to_visible_text(raw_markdown: str) -> str:
+    """Render raw CommonMark Markdown (matching ReactMarkdown) to collapsed visible text."""
+    from bs4 import BeautifulSoup
+    from markdown_it import MarkdownIt
+
+    html_str = MarkdownIt("commonmark").render(raw_markdown)
+    soup = BeautifulSoup(html_str, "html.parser")
+    for block in soup.find_all(["p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "br", "pre", "blockquote"]):
+        block.insert_after(" ")
+    return " ".join(soup.get_text("").split())
+
+
+def _collapse_dom_text(dom_text: str) -> str:
+    """Collapse whitespace on already-rendered DOM textContent without re-parsing Markdown."""
+    return " ".join(dom_text.split())
+
+
 def extract_latest_agent_output_from_attachments(attachments: object) -> dict[str, Any] | None:
-    """Mirror query_logic.py: extract the latest attachment entry's `output` dict."""
+    """Mirror query_logic.py: select the latest attachment's `output` without falling back to older chats."""
     if not isinstance(attachments, list):
         return None
-    latest_output: dict[str, Any] | None = None
+    latest_output: object = None
     for att in attachments:
-        if isinstance(att, dict) and isinstance(att.get("output"), dict):
+        if isinstance(att, dict) and "output" in att:
             latest_output = att["output"]
-    return latest_output
+    return latest_output if isinstance(latest_output, dict) else None
 
 
 def validate_multi_agent_output(
     expected_task_id: str,
     actual_task_id: str,
-    messages: list[dict[str, Any]],
+    messages: object,
 ) -> None:
-    """Validate deterministic DB/API/DOM multi-agent chat contract."""
-    if not str(expected_task_id or "").strip():
+    """Validate deterministic DB/API/DOM multi-agent chat contract with strict type checks."""
+    if not isinstance(expected_task_id, str) or not expected_task_id.strip():
         raise ValueError("expected_task_id is empty")
     if actual_task_id != expected_task_id:
         raise ValueError(f"task_id mismatch: expected={expected_task_id} actual={actual_task_id}")
-    if not messages:
+    if not isinstance(messages, list) or not messages:
         raise ValueError("messages is empty")
-    roles = [str(m.get("role", "")).lower() for m in messages if str(m.get("content", "")).strip()]
+    roles: list[str] = []
+    for idx, m in enumerate(messages):
+        if not isinstance(m, dict):
+            raise ValueError(f"message[{idx}] must be an object")
+        raw_role = m.get("role")
+        raw_content = m.get("content")
+        if not isinstance(raw_role, str) or not raw_role.strip():
+            raise ValueError(f"message[{idx}] invalid or empty role")
+        if not isinstance(raw_content, str) or not raw_content.strip():
+            if raw_role.strip().lower() == "supervisor":
+                raise ValueError("missing supervisor message")
+            raise ValueError(f"message[{idx}] invalid or empty content")
+        roles.append(raw_role.strip().lower())
     if "supervisor" not in roles:
         raise ValueError("missing supervisor message")
     if not any(r in _MULTI_AGENT_WORKER_ROLES for r in roles):
@@ -1265,17 +1294,28 @@ def reconcile_multi_agent_chat(
                 False,
                 f"multi_agent_dom_foreign_bubble idx={idx} expected={expected_task_id} actual={msg_tid}",
             )
-    db_roles = sorted(
-        str(m.get("role", "")).lower() for m in db_messages if str(m.get("content", "")).strip()
-    )
-    dom_roles = sorted(
-        str(m.get("role", "")).lower() for m in dom_messages if str(m.get("content", "")).strip()
-    )
-    if db_roles != dom_roles:
+    if len(db_messages) != len(dom_messages):
         return Verdict(
             False,
-            f"multi_agent_role_mismatch expected_task_id={expected_task_id} db_roles={db_roles} dom_roles={dom_roles}",
+            f"multi_agent_role_mismatch expected_task_id={expected_task_id} db_len={len(db_messages)} dom_len={len(dom_messages)}",
         )
+    for idx, (db_m, dom_m) in enumerate(zip(db_messages, dom_messages, strict=True)):
+        db_role = db_m["role"].strip().lower()
+        dom_role = dom_m["role"].strip().lower()
+        if db_role != dom_role:
+            return Verdict(
+                False,
+                f"multi_agent_role_mismatch idx={idx} expected_task_id={expected_task_id} db_role={db_role} dom_role={dom_role}",
+            )
+        db_text = _render_markdown_to_visible_text(db_m["content"])
+        dom_text = _collapse_dom_text(dom_m["content"])
+        if db_text != dom_text:
+            return Verdict(
+                False,
+                f"multi_agent_content_mismatch idx={idx} expected_task_id={expected_task_id} "
+                f"db_len={len(db_text)} dom_len={len(dom_text)}",
+            )
+    dom_roles = sorted(m["role"].strip().lower() for m in dom_messages)
     return Verdict(
         True,
         f"multi_agent_verified task_id={expected_task_id} messages={len(dom_messages)} roles={dom_roles}",
@@ -1425,7 +1465,8 @@ class YAMLScenarioRunner:
                             await pg.wait_for_selector(selector, timeout=step_timeout)
                         if step.get("capture_task_id"):
                             async with pg.expect_response(
-                                lambda r: r.request.method == "POST" and "/api/tasks" in r.url,
+                                lambda r: r.request.method == "POST"
+                                and urlsplit(r.url).path.rstrip("/") == "/api/tasks",
                                 timeout=step_timeout,
                             ) as resp_info:
                                 await pg.locator(selector).first.click(timeout=step_timeout)

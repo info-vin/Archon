@@ -61,19 +61,30 @@ export const tasksApi = {
       schedule_config: task_data.schedule_config
     };
 
-    return await callAPI<Task>('/api/tasks', {
+    const res = await callAPI<{ message: string; task: Task }>('/api/tasks', {
         method: 'POST',
         body: JSON.stringify(payload)
     });
+    if (!res?.task?.id) {
+      throw new Error('CreateTaskResponse missing task.id');
+    }
+    return res.task;
   },
 
   async updateTask(taskId: string, updates: UpdateTaskData): Promise<Task> {
     const { assigneeId, ...rest } = updates;
     const payload = { ...rest, assignee_id: assigneeId };
-    return await callAPI<Task>(`/api/tasks/${taskId}`, {
+    const res = await callAPI<{ message: string; task: Task }>(`/api/tasks/${taskId}`, {
         method: 'PATCH',
         body: JSON.stringify(payload)
     });
+    if (!res?.task?.id) {
+      throw new Error(`UpdateTaskResponse missing task.id for ${taskId}`);
+    }
+    if (res.task.id !== taskId) {
+      throw new Error(`UpdateTaskResponse task.id mismatch: requested=${taskId} received=${res.task.id}`);
+    }
+    return res.task;
   },
 
   async refineTaskDescription(title: string, description: string): Promise<string> {

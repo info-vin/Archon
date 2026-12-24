@@ -218,6 +218,8 @@ class CreateDocumentRequest(BaseModel):
 
 
 class UpdateDocumentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str | None = None
     content: dict[str, Any] | None = None
     tags: list[str] | None = None

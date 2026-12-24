@@ -69,7 +69,18 @@ export const handlers = [
         createdAt: new Date().toISOString()
     };
     dynamicTasks.push(task);
-    return HttpResponse.json(task, { status: 201 });
+    return HttpResponse.json({ message: 'Task created successfully', task }, { status: 200 });
+  }),
+  http.patch('*/api/tasks/:id', async ({ params, request }) => {
+    const taskId = String(params.id || '');
+    const updates = await request.json() as any;
+    const idx = dynamicTasks.findIndex(t => t.id === taskId);
+    if (idx === -1) {
+      return HttpResponse.json({ detail: `Task ${taskId} not found` }, { status: 404 });
+    }
+    const updated = { ...dynamicTasks[idx], ...updates, id: taskId };
+    dynamicTasks[idx] = updated;
+    return HttpResponse.json({ message: 'Task updated successfully', task: updated }, { status: 200 });
   }),
   http.post('*/api/tasks/refine-description', async () => {
     return HttpResponse.json({

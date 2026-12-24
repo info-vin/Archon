@@ -47,7 +47,14 @@ export const knowledgeService = {
    * Get a specific knowledge item
    */
   async getKnowledgeItem(sourceId: string): Promise<KnowledgeItem> {
-    return callAPIWithETag<KnowledgeItem>(`/api/knowledge-items/${sourceId}`);
+    const response = await callAPIWithETag<{ item?: KnowledgeItem }>(`/api/knowledge-items/${sourceId}`);
+    if (!response?.item || !response.item.source_id) {
+      throw new Error(`Knowledge item not found or missing source_id: ${sourceId}`);
+    }
+    if (response.item.source_id !== sourceId) {
+      throw new Error(`Knowledge item source_id mismatch: requested=${sourceId} received=${response.item.source_id}`);
+    }
+    return response.item;
   },
 
   /**
@@ -68,12 +75,22 @@ export const knowledgeService = {
     sourceId: string,
     updates: Partial<KnowledgeItem> & { tags?: string[] },
   ): Promise<KnowledgeItem> {
-    const response = await callAPIWithETag<KnowledgeItem>(`/api/knowledge-items/${sourceId}`, {
-      method: "PUT",
-      body: JSON.stringify(updates),
-    });
-
-    return response;
+    const receipt = await callAPIWithETag<{ message?: string; source_id?: string }>(
+      `/api/knowledge-items/${sourceId}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(updates),
+      },
+    );
+    if (!receipt?.source_id) {
+      throw new Error(`Knowledge item update receipt missing source_id: ${sourceId}`);
+    }
+    if (receipt.source_id !== sourceId) {
+      throw new Error(
+        `Knowledge item update receipt source_id mismatch: requested=${sourceId} received=${receipt.source_id}`,
+      );
+    }
+    return this.getKnowledgeItem(sourceId);
   },
 
   /**

@@ -222,3 +222,96 @@ def test_openapi_declares_create_task_required_title_and_response_envelope() -> 
     resp_ref = post_op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].split("/")[-1]
     resp_schema = schema["components"]["schemas"][resp_ref]
     assert {"message", "task"}.issubset(set(resp_schema.get("properties", {}).keys()))
+
+
+def test_g12_no_double_prefixed_knowledge_item_routes() -> None:
+    """Verify duplicate /api/knowledge-items/knowledge-items/* routes are removed, unique, and static precedes dynamic."""
+    knowledge_routes = [
+        r for r in app.routes if isinstance(r, APIRoute) and r.path.startswith("/api/knowledge-items")
+    ]
+    bad_routes = [r.path for r in knowledge_routes if "/knowledge-items/knowledge-items" in r.path]
+    assert not bad_routes, f"Double-prefixed routes still registered: {bad_routes}"
+
+    seen: set[tuple[str, str]] = set()
+    dups: list[tuple[str, str]] = []
+    for r in knowledge_routes:
+        for method in r.methods:
+            key = (method, r.path)
+            if key in seen:
+                dups.append(key)
+            seen.add(key)
+    assert not dups, f"Duplicate knowledge-items method/path registrations: {dups}"
+
+    get_paths = [r.path for r in knowledge_routes if "GET" in r.methods]
+    assert "/api/knowledge-items/sources" in get_paths
+    assert "/api/knowledge-items/{source_id}" in get_paths
+    assert get_paths.index("/api/knowledge-items/sources") < get_paths.index("/api/knowledge-items/{source_id}")
+
+    openapi_paths = set(app.openapi()["paths"].keys())
+    assert not any("/knowledge-items/knowledge-items" in p for p in openapi_paths)
+    assert "/api/knowledge-items/sources" in openapi_paths
+    assert "/api/knowledge-items/{source_id}" in openapi_paths
+    assert "/api/knowledge-items/{source_id}/chunks" in openapi_paths
+
+
+def test_g11_update_document_rejects_unknown_and_empty_fields() -> None:
+    """Verify PUT /api/projects/{id}/docs/{doc_id} rejects id/project_id/unknown fields and empty body with 422."""
+    from unittest.mock import MagicMock, patch
+
+    from fastapi.testclient import TestClient
+
+    from src.server.auth.dependencies import get_current_user
+    from src.server.models.auth_models import UserProfileDTO
+
+    admin = UserProfileDTO(id="u-adm", email="admin@archon.com", name="Admin", role="system_admin", department="IT")
+    mock_doc_svc = MagicMock()
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        with patch("src.server.api_routes.projects.core.DocumentService", return_value=mock_doc_svc):
+            client = TestClient(app)
+            for payload in ({}, {"id": "hijack"}, {"project_id": "other"}, {"unknown_field": 1}):
+                resp = client.put("/api/projects/p-1/docs/d-1", json=payload)
+                assert resp.status_code == 422, f"{payload} got {resp.status_code}: {resp.text}"
+            mock_doc_svc.update_document.assert_not_called()
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.parametrize(
+    "reload_result",
+    [
+        (False, {"error": "reload failed"}),
+        (True, {"document": {}}),
+        (True, {"document": {"id": "other-doc"}}),
+    ],
+)
+def test_g11_update_document_never_returns_success_with_null_document(
+    reload_result: tuple[bool, dict[str, object]],
+) -> None:
+    """Verify PUT /api/projects/{id}/docs/{doc_id} returns 500 on reload error, empty dict, or ID mismatch."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from fastapi.testclient import TestClient
+
+    from src.server.auth.dependencies import get_current_user
+    from src.server.models.auth_models import UserProfileDTO
+
+    admin = UserProfileDTO(id="u-adm", email="admin@archon.com", name="Admin", role="system_admin", department="IT")
+    mock_doc_svc = MagicMock()
+    mock_doc_svc.update_document.return_value = (True, {"data": []})
+    mock_doc_svc.get_document.return_value = reload_result
+
+    mock_proj_svc = MagicMock()
+    mock_proj_svc.get_project = AsyncMock(return_value=(True, {"project": {"id": "p-1", "department": "IT"}}))
+
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        with (
+            patch("src.server.api_routes.projects.core.DocumentService", return_value=mock_doc_svc),
+            patch("src.server.api_routes.projects.core.ProjectService", return_value=mock_proj_svc),
+        ):
+            resp = TestClient(app).put("/api/projects/p-1/docs/d-1", json={"title": "Updated"})
+        assert resp.status_code == 500
+        assert "reconcile" in resp.text.lower()
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

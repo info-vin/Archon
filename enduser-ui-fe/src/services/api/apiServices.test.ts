@@ -109,8 +109,8 @@ describe("api/tasks", () => {
     callAPI.mockResolvedValueOnce({ project: { id: "p2" } });
     expect(await tasksApi.createProject({ title: "P2" } as any)).toEqual({ project: { id: "p2" } });
 
-    callAPI.mockResolvedValueOnce({ id: "t3" });
-    await tasksApi.createTask({ title: "T3", assigneeId: "emp-1" } as any);
+    callAPI.mockResolvedValueOnce({ message: "Task created successfully", task: { id: "t3" } });
+    expect(await tasksApi.createTask({ title: "T3", assigneeId: "emp-1" } as any)).toEqual({ id: "t3" });
     expect(callAPI).toHaveBeenLastCalledWith(
       "/api/tasks",
       expect.objectContaining({
@@ -119,8 +119,8 @@ describe("api/tasks", () => {
       }),
     );
 
-    callAPI.mockResolvedValueOnce({ id: "t3", status: "done" });
-    await tasksApi.updateTask("t3", { status: "done", assigneeId: "emp-2" } as any);
+    callAPI.mockResolvedValueOnce({ message: "Task updated successfully", task: { id: "t3", status: "done" } });
+    expect(await tasksApi.updateTask("t3", { status: "done", assigneeId: "emp-2" } as any)).toEqual({ id: "t3", status: "done" });
 
     callAPI.mockResolvedValueOnce({ refined_description: "Better" });
     expect(await tasksApi.refineTaskDescription("T", "D")).toBe("Better");

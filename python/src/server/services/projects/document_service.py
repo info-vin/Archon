@@ -6,6 +6,7 @@ from typing import Any
 
 from ...config.logfire_config import get_logger
 from ...repositories.base_repository import BaseRepository
+from ...schemas.projects import UpdateDocumentRequest
 
 logger = get_logger(__name__)
 
@@ -97,6 +98,12 @@ class DocumentService(BaseRepository):
     def update_document(
         self, project_id: str, doc_id: str, update_fields: dict[str, Any]
     ) -> tuple[bool, dict[str, Any]]:
+        allowed_fields = frozenset(UpdateDocumentRequest.model_fields.keys())
+        disallowed = set(update_fields.keys()) - allowed_fields
+        if disallowed:
+            return False, {"error": f"Disallowed update fields: {sorted(disallowed)}"}
+        if not update_fields:
+            return False, {"error": "No updatable fields provided"}
         select_query = self.supabase_client.table("archon_projects").select("docs").eq("id", project_id) # 合法
         success, res = self.execute_query(select_query, "Failed to fetch docs")
         if not success:

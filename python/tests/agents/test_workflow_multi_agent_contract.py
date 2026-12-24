@@ -364,3 +364,147 @@ async def test_assignable_agents_enforces_archon_role_agents_without_leaking_sup
     agents = await AgentService().get_assignable_agents(user_role="system_admin")
     ids = {str(a["id"]) for a in agents}
     assert AgentUUIDs.SUPERVISOR not in ids
+
+
+# --- G9: Three false-positive cases that baseline 40788bd1 wrongly accepted ---
+
+
+def test_g9_latest_plain_text_attachment_must_not_fallback_to_old_chat() -> None:
+    db_row = {
+        "id": "task-g9-1",
+        "attachments": [
+            {
+                "agent_id": "f0f00000-0000-0000-0000-000000000000",
+                "output": {
+                    "messages": [
+                        {"role": "supervisor", "content": "Old dispatch."},
+                        {"role": "marketbot", "content": "Old report."},
+                    ]
+                },
+            },
+            {
+                "agent_id": "f0f00000-0000-0000-0000-000000000000",
+                "output": "Plain text final output.",
+            },
+        ],
+    }
+    dom_messages = [
+        {"task_id": "task-g9-1", "role": "supervisor", "content": "Old dispatch."},
+        {"task_id": "task-g9-1", "role": "marketbot", "content": "Old report."},
+    ]
+    verdict = reconcile_multi_agent_chat("task-g9-1", db_row, "task-g9-1", dom_messages)
+    assert verdict.passed is False
+    assert "multi_agent_db_invalid" in verdict.detail
+
+
+def test_g9_rejects_null_non_string_and_non_dict_message_entries() -> None:
+    db_row = {
+        "id": "task-g9-2",
+        "attachments": [
+            {
+                "output": {
+                    "messages": [
+                        {"role": "supervisor", "content": None},
+                        {"role": "marketbot", "content": "Report."},
+                    ]
+                }
+            }
+        ],
+    }
+    dom_messages = [
+        {"task_id": "task-g9-2", "role": "supervisor", "content": "DOM has text"},
+        {"task_id": "task-g9-2", "role": "marketbot", "content": "Report."},
+    ]
+    verdict = reconcile_multi_agent_chat("task-g9-2", db_row, "task-g9-2", dom_messages)
+    assert verdict.passed is False
+    assert "multi_agent_db_invalid" in verdict.detail
+
+
+def test_g9_rejects_stale_dom_content_with_same_task_and_roles() -> None:
+    db_row = {
+        "id": "task-g9-3",
+        "attachments": [
+            {
+                "output": {
+                    "messages": [
+                        {"role": "supervisor", "content": "New dispatch: target 13%."},
+                        {"role": "marketbot", "content": "New funnel: 5% -> 13%."},
+                    ]
+                }
+            }
+        ],
+    }
+    dom_messages = [
+        {"task_id": "task-g9-3", "role": "supervisor", "content": "Old dispatch: target 3%."},
+        {"task_id": "task-g9-3", "role": "marketbot", "content": "Old funnel: 5% -> 3%."},
+    ]
+    verdict = reconcile_multi_agent_chat("task-g9-3", db_row, "task-g9-3", dom_messages)
+    assert verdict.passed is False
+    assert "content_mismatch" in verdict.detail
+
+
+def test_g9_accepts_markdown_newlines_and_duplicate_roles_when_content_matches() -> None:
+    db_row = {
+        "id": "task-g9-ok",
+        "attachments": [
+            {
+                "output": {
+                    "messages": [
+                        {"role": "supervisor", "content": "**Step 1:**\nDispatch to MarketBot."},
+                        {"role": "marketbot", "content": "- Rate: `5%`\n- Target: **12%**"},
+                        {"role": "supervisor", "content": "Approved 12%."},
+                    ]
+                }
+            }
+        ],
+    }
+    dom_messages = [
+        {"task_id": "task-g9-ok", "role": "supervisor", "content": "Step 1: Dispatch to MarketBot."},
+        {"task_id": "task-g9-ok", "role": "marketbot", "content": "Rate: 5% Target: 12%"},
+        {"task_id": "task-g9-ok", "role": "supervisor", "content": "Approved 12%."},
+    ]
+    verdict = reconcile_multi_agent_chat("task-g9-ok", db_row, "task-g9-ok", dom_messages)
+    assert verdict.passed is True
+
+
+@pytest.mark.parametrize(
+    ("db_text", "dom_text", "expect_pass"),
+    [
+        ("2*3", "23", False),
+        ("#123", "123", False),
+        ("*重要*", "重要", True),
+        ("_重要_", "重要", True),
+        ("1. 第一項", "第一項", True),
+        ("2*3*4", "234", True),
+        ("50%", "**50%**", False),
+        ("## 標題", "標題", True),
+        ("[報表](https://example.org)", "報表", True),
+        ("**50%**", "50%", True),
+        ("50%", "51%", False),
+    ],
+)
+def test_g9_markdown_normalization_preserves_math_and_links(
+    db_text: str, dom_text: str, expect_pass: bool
+) -> None:
+    db_row = {
+        "id": "task-g9-md",
+        "attachments": [
+            {
+                "output": {
+                    "messages": [
+                        {"role": "supervisor", "content": db_text},
+                        {"role": "marketbot", "content": "Done."},
+                    ]
+                }
+            }
+        ],
+    }
+    dom_messages = [
+        {"task_id": "task-g9-md", "role": "supervisor", "content": dom_text},
+        {"task_id": "task-g9-md", "role": "marketbot", "content": "Done."},
+    ]
+    verdict = reconcile_multi_agent_chat("task-g9-md", db_row, "task-g9-md", dom_messages)
+    assert verdict.passed is expect_pass, verdict.detail
+    if not expect_pass:
+        assert db_text not in verdict.detail
+        assert dom_text not in verdict.detail
