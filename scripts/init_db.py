@@ -230,6 +230,13 @@ def seed_data(cursor: PGCursor) -> None:
             updated_at = NOW();
     """)
 
+    # Allow system_admin to assign Supervisor in isolated test DB without relaxing runtime RBAC.
+    cursor.execute("""
+        INSERT INTO public.archon_role_agents (user_role, agent_key)
+        VALUES ('system_admin', 'supervisor')
+        ON CONFLICT DO NOTHING;
+    """)
+
 def sync_auth_users(cursor: PGCursor) -> None:
     if not HAS_SERVER_DEPS:
         raise RuntimeError("Server dependencies missing for Auth sync")

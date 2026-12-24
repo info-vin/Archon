@@ -1,6 +1,6 @@
 # Phase 7.3　Archon 四機工作流與跨層回歸驗收 PRP
 
-**狀態**　2026-12-23 核對至 dev/twins @ dbf37d44。八項中 P0.4 已結案。P0.1 A–E 已接線，正式五角色在 45f5e6ef 連三輪 5/5，三份報告均記錄 Scout dirty=true。F 隔離寫入劇本通過 3/4，marketing_chat 與真實多代理驗收仍須分開判定（第 10 節）。P0.2 尚缺完整跨層證據，P0.3 本機變更尚未提交及實機驗收。第 11 節記錄 mini 的 104 排程交接、分端點驗證及正式補採。
+**狀態**　2026-12-23 交接基準 dev/twins @ 15dc8fbd。八項中 P0.4 已結案。P0.1 A–E 已接線，正式五角色在 45f5e6ef 連三輪 5/5，三份報告均記錄 Scout dirty=true。F 隔離寫入劇本通過 3/4，marketing_chat 與真實多代理驗收仍須分開判定（第 10 節）。P0.2 尚缺完整跨層證據，P0.3 已提交 b806b978，mini 手動補採通過，隔離故障驗收及三日自動觀察尚待補齊。第 11 節記錄 mini 的 104 排程交接、分端點驗證及正式補採。
 **日期**　2026-12-21　**基準**　dev/twins @ 02a99fdd
 **前置**　[Phase 7.2](Phase_7.2_Raspberry_Pi_104_Edge_Harvester.md) 的三日觀察仍獨立待驗。下列代碼為工作項目，並非已建立的 GitHub PR。
 
@@ -12,7 +12,7 @@
 |---|---|---|---|
 | [ ] P0.1 驗收判定 | scripts/twin_scout.py 的角色結果、彙總、診斷與 CLI 出口；Makefile 對應入口 | 必要角色齊全且全部明確成功才回 0。缺資料、錯誤和未執行須可區分並阻擋通過 | 分別跑 audit、scenario、smoke；單角色逾時、空報告、預期 3 卻顯示 13 均不得誤放。合法 0、空態及預期拒絕仍能通過 |
 | [ ] P0.2 跨層契約 | 擴充 test_phase_7_1_route_parity.py、test_phase_6_11_contracts.py 和 dev-twins-pr-checks.yml。沿用 OpenAPI 與既有 RBAC 來源 | 同一記錄從 UI 動作到 HTTP method、schema、權限、Service、隔離 DB 回讀，再刷新 UI | 兩個前端各列實際呼叫者。錯 method、缺欄位、無權限、標題存在但內容失敗必須被抓到；拒絕寫入的 DB 差異為零 |
-| [ ] P0.3 Pi 保全 | 見第 7 節；先固定版本、分辨空頁及失敗、持久化，再啟用後續補送 | 斷網重啟後能列出所有已提交項、未完成頁及錯誤 | SSD 缺席不得退寫 SD；不得重複執行採集或跳過未知頁。此階段不自動重送結果不明的 POST |
+| [ ] P0.3 採集保全 | mini 主機見第 11 節，Pi 回切見第 7 節。先固定版本、分辨空頁及失敗、持久化，再啟用後續補送 | 斷網重啟後能列出所有已提交項、未完成頁及錯誤 | 狀態卷缺席不得退寫其他位置；不得重複執行採集或跳過未知頁。此階段不自動重送結果不明的 POST |
 | [x] P0.4 mini 唯讀 | 見第 4 節；另存私人清單 | 可重現逐位元組相同比對和失敗清單 | 重疊共享、硬連結、未讀取項不得算成已確認節省；不刪檔 |
 | [ ] P1.1 開發隔離 | 見第 6 節；先配置正式環境，再改 lifespan、Compose、Makefile | dev-core 僅 API、MCP，重載兩次無背景消費 | 隔離環境模擬正式模式啟動一次排程及 Worker；停用時 trigger-downstream 保留既有 503 |
 | [ ] P1.2 成本 | 沿用 token_usage_service.py、下方查詢及分表實測 | 同一期間分開核對 Codex、業務模型與電費 | 缺費率、缺事件或未知單價標待查；快取及訂閱內用量不可重複收費 |
@@ -32,7 +32,8 @@
 | 工作項／案例 | 受影響 B | 基準結果 | 候選結果 | 故意漏 B 的結果 | 歸檔證據 | 結論 |
 |---|---|---|---|---|---|---|
 | P0.1 單角色逾時 | 報告、log_twin_diagnosis、程序退出碼 | 基準判定式錯誤放行 | 隔離測試退出 1 | 移除全員成功條件後測試失敗 | 下方重跑指令 | 角色實機待驗 |
-| P0.2 欄位缺漏 | 兩站實際消費者、DB 回讀與刷新 | 未執行 | 未執行 | 未執行 | 待填 | 待驗 |
+| P0.1 `marketing_chat` 任務綁定與多代理契約 | `TaskAgentGroupChat.tsx`、`twin_scout.py`、`marketing_chat.yaml` | 原 YAML 用不存在的全域 `.chat-bubble-agent` / `.chat-bubble-supervisor`，未綁定 `task_id` 且契約僅存在測試檔 | 基準 `15dc8fbd` 補齊 `data-testid`/`data-task-id`/`data-role`、`reconcile_multi_agent_chat` 與 `assert_multi_agent_chat`：`pytest 167 passed, 6 warnings`、`vitest 3/3`、`tsc` 0 錯、`ruff` 0 錯、`smoke --public-only` Exit 0（4 routes + 2 APIs） | 隔離副本將 `if msg_tid != expected_task_id:` 改為 `if False:`，`OLD_TASK` 舊氣泡誤過（`MUTATED_PASSED= True`，斷言 Exit 1） | 第 10 節 | 離線契約與 DOM 屬性已驗；實機隔離寫入劇本（Docker 未啟動且付費模型未授權）待驗 |
+| P0.2 欄位缺漏 | 兩站實際消費者、DB 回讀與刷新 | `test_phase_7_1_route_parity.py` 原僅掃描 `enduser-ui-fe`，漏檢 `archon-ui-main`（41 處 `callAPIWithETag` 中 5 處 404/405） | 已修畢全部 5 處不一致：`projectService.ts` `PUT→PATCH`；`projects/core.py` 補 `PUT`/`DELETE /projects/{id}/docs/{doc_id}`（含部門 RBAC）；`knowledge/items.py` 補 `GET`/`PUT /knowledge-items/{source_id}`；`_KNOWN_ARCHON_UI_MAIN_MISMATCHES` 清零為 `frozenset()`；P0 pytest **`176 passed, 6 warnings in 5.28s`**、`ruff` 0 錯、`archon-ui-main` `tsc --noEmit` Exit 0 | 先前 `assignee_id`/`project_id` 缺漏皆觸發 422 阻擋寫入；`enduser-ui-fe` 移除 POST 即失敗 | `test_phase_7_1_route_parity.py`、`test_phase_6_11_contracts.py`、`.github/workflows/dev-twins-pr-checks.yml` | 雙前端 0 不一致已驗證；遠端 PR CI 實跑待推送觸發 |
 
 每個工作項沿用上表加列。證據含基準及候選 SHA、環境、角色、去識別資料 ID、命令、預期與實際、退出碼、通過／失敗／跳過數、CI run 或產物位置、未驗範圍。第一個可交付變更限定 P0.1，不混入產品功能。
 
@@ -639,6 +640,40 @@ Pi 歷史紀錄見 PRPs/Phase_7.2_Raspberry_Pi_104_Edge_Harvester.md 第 2、4�
   - 前期暖身/對齊報告（Round 1 `4/5`、Round 2 `4/5`、Round 3 `5/5`）亦完整保留於 `.twin/diagnostics/archive_2e942564/`。
 - **反例與契約回歸**：`test_workflow_multi_agent_contract.py`（`dbf37d44`，**`9 passed in 0.31s`**，含 5 項反例：`messages` 空白、缺 Supervisor、缺 Worker、`task_id` 不一致、空白 Supervisor 偽裝多代理）。
   - 隔離容器均已執行 `supabase stop` 釋放資源，未刪除既有 volume，未觸碰 Pi4 未提交檔案。
+- **P0.1 `marketing_chat` 任務綁定與 DOM/DB 契約接線（`2026-12-23`，基於 `15dc8fbd`，未提交）**：
+  - **發現缺陷**：`marketing_chat.yaml` 原先使用的 `div.chat-bubble-agent` 與 `div.chat-bubble-supervisor` 在 `TaskAgentGroupChat.tsx` 不存在；且 `validate_multi_agent_output` 僅存在於測試檔，未接線至 `scripts/twin_scout.py` 的 `YAMLScenarioRunner`。
+  - **最小修復**：
+    - `enduser-ui-fe/src/components/task-modal/TaskAgentGroupChat.tsx`：新增靜態屬性 `data-testid="task-group-chat"` / `data-task-id`、`data-testid="task-chat-message"` / `data-role`、`data-testid="task-chat-message-content"`、`data-testid="task-legacy-report"`（未改動任何 Tailwind 樣式或動態類別）。
+    - `scripts/twin_scout.py`：新增 `validate_multi_agent_output` 與 `reconcile_multi_agent_chat`（共用 SSOT）、於 `YAMLScenarioRunner` 攔截 `POST /api/tasks` 回傳的 `id`，並新增 `assert_multi_agent_chat` 步驟（嚴格綁定新建 `task_id`、驗證 Supervisor + Worker 非空訊息與 DB ↔ DOM 角色對齊；以安全陣列查詢 `.limit(1)`，不用 `.single()`）。
+    - `scripts/twin_scenarios/02_stateful_daily/marketing_chat.yaml`：移除全域鬼 selector，改用 `assert_multi_agent_chat`（保留 `analysis.type: "static"` 零付費視覺判讀）。
+    - `python/tests/agents/test_workflow_multi_agent_contract.py` 改匯入 `scripts.twin_scout` 並補 7 項 `reconcile_multi_agent_chat` 正反例；`python/tests/server/test_twin_scenarios_contracts.py` 補 1 項防回退斷言。
+  - **實跑證據**：
+    - `cd python && .venv/bin/python -m pytest -q tests/server/test_twin_scout_verdict.py tests/server/test_twin_scenarios_contracts.py tests/agents/test_workflow_multi_agent_contract.py tests/server/test_phase_7_1_route_parity.py tests/server/test_phase_6_11_contracts.py tests/server/test_harvest_journal.py tests/server/test_pi_runner_storage.py tests/server/test_phase_5_23_leads_ingest.py tests/server/services/test_job_board_service.py` → **`167 passed, 6 warnings in 5.07s`**（`Exit 0`，較交接基準 `159 passed` 增加 8 項）。
+    - `cd enduser-ui-fe && npx vitest run src/components/task-modal/TaskAgentGroupChat.test.tsx && npx tsc --noEmit` → **`3 passed`**、`tsc` `Exit 0`。
+    - `cd python && .venv/bin/ruff check tests/agents/test_workflow_multi_agent_contract.py tests/server/test_twin_scenarios_contracts.py ../scripts/twin_scout.py` → `All checks passed!`（`Exit 0`）。
+    - **故意漏 B（隔離暫存副本）**：將 `scripts/twin_scout.py` 的 `if msg_tid != expected_task_id:` 替換為 `if False:`，注入 `OLD_TASK` 舊氣泡後回傳 `MUTATED_PASSED= True`，斷言失敗（`Exit 1`, `AssertionError: guard failed to catch foreign bubble`）。
+    - `python/.venv/bin/python scripts/twin_scout.py --mode smoke --public-only` → `Exit 0`（`4 routes + 2 APIs, 0 broken images`，`14s`）。
+  - **未驗範圍（維持未勾選）**：本機 Docker 未啟動（`DOCKER=DOWN`，`54321`/`18181`/`15173` 無監聽）且真實多代理付費模型未授權，因此 `marketing_chat` **實機隔離寫入劇本（目標 4/4）**與 `audit` 五角色重跑仍待後續補齊。
+- **P0.1 Code Review 發現 G1–G8 修復與離線契約驗收（`2026-12-23`，基於 `15dc8fbd`，未提交）**：
+  - **G1**：`scripts/init_db.py` 為隔離測試 DB 補寫 `archon_role_agents ('system_admin', 'supervisor') ON CONFLICT DO NOTHING`（未放寬 `agent_service.py` 正式 RBAC；新增反例確認缺列時 `get_assignable_agents("system_admin")` 不會洩漏 Supervisor）。
+  - **G2**：`scripts/twin_scout.py` 新增 `extract_created_task_id()`，嚴格讀取真實 `CreateTaskResponse` 的 `body["task"]["id"]`，拒絕平層 `body["id"]` 或空白 ID。
+  - **G3 / G4**：`scripts/twin_scout.py` 改查真實資料表 `archon_tasks`（`select("id,title,attachments")`），並新增 `extract_latest_agent_output_from_attachments()` 對齊 `query_logic.py`，不再讀取不存在的 `tasks` 表或 `agent_output` 欄位。
+  - **G5**：移除非同步 `pg.on("response", asyncio.create_task(...))` 競爭監聽，於 `YAMLScenarioRunner` 新增 `capture_task_id: true`，在送出 `click` 外包覆 `pg.expect_response(...)` 同步擷取 `POST /api/tasks` 的 `task.id`（`marketing_chat.yaml` 已啟用）。
+  - **G6**：`enduser-ui-fe/src/components/task-modal/TaskAgentGroupChat.tsx` 將 `useMemo` 依賴由 `[messagesLength]` 改為 `[task.id, messages]` 並將 key 改為 `${task.id}-${idx}`。修復前新增的同數量切換測試先呈現 RED（仍顯示 `Task A supervisor dispatch`），修復後轉 GREEN（`4 passed`）。
+  - **G7**：`reconcile_multi_agent_chat()` 移除 `or dom_task_id` 回退；泡泡缺失或空白 `data-task-id` 直接回傳 `multi_agent_dom_missing_bubble_task_id`。
+  - **G8 測試證據**：`pytest` P0 回歸 **`172 passed, 6 warnings in 4.48s`**（`Exit 0`）、`TaskAgentGroupChat.test.tsx` **`4/4 passed`**、`tsc --noEmit` `Exit 0`、`ruff check`（`twin_scout.py` 及兩支契約測試）`All checks passed!`；G2/G7 隔離變異測試皆成功抓出回退。
+  - **Docker 隔離實機驗證（`2026-12-23 11:28–11:35 CST`，Supabase `54321`/`54322` + API `18181` + UI Vite proxy `15173`，`4/4` 寫入劇本全數通過）**：
+    - **G1 實庫對帳**：`init_db.py` 執行前 `archon_role_agents`（`system_admin`）僅 `[dev-bot, librarian, market-bot]`，執行後補齊 `supervisor`；`GET /api/agents/assignable` 回 HTTP 200（4 筆，含 `f0f00000-0000-0000-0000-000000000000 | Supervisor (Group Chat)`）。實庫 `archon_tasks` 確認 `attachments=True, agent_output=False`。
+    - **`marketing_chat`（固定非付費模型輸出，真實 Auth → UI → API → Service → DB → UI）**：
+      - Task A `b38e6fd6-ec9a-4664-9b33-ca7903cb9fef`：實測 `POST /api/tasks` 回傳 `envelope_keys=['message', 'task']`，經 `TaskService.save_agent_output`（實際 `assignee='Supervisor (Group Chat)'`）寫入 `archon_tasks.attachments`，重整 UI 後 `reconcile_multi_agent_chat` 通過（`messages=2, roles=['marketbot', 'supervisor']`）。
+      - 錯誤 `expected_task_id` 反例：`multi_agent_db_invalid: task_id mismatch` 拒絕。
+      - Task B `89ae4d91-6be9-48a9-ae5a-0d0135189d34`（同訊息數 2，角色 `devbot` + `supervisor`）：G6 實機確認無 Task A 舊泡泡殘留（`PASS`）。兩筆測資均已刪除。
+    - **`david_rbac_matrix.yaml`**：`EXIT=0`（`# WORKFLOW_SUCCESS`，`report_scenario_20261223_113406_080271.md`）。
+    - **`fanout_executive_summary.yaml`**：`EXIT=0`（`# WORKFLOW_SUCCESS`，`report_scenario_20261223_113408_045458.md`）。
+    - **`charlie_approval_guard.yaml`**：`EXIT=0`（`# WORKFLOW_SUCCESS`，`report_scenario_20261223_113459_809731.md`，實庫確認 `changes_requested` + `review_notes`，fixture 已刪除）。
+    - **`smoke --public-only`**：`Exit 0`（`4 routes + 2 APIs, 0 broken images`，`13s`）。
+    - 測試後已關閉隔離 API/UI 並執行 `supabase stop`（不刪 volume，不動 `archon-server`/`mcp`/`agents`）。
+  - **獨立待驗項（維持未勾選）**：真實付費多代理模型整合驗收（未授權）與本次 `TaskAgentGroupChat.tsx` 修改部署後的正式五角色 `audit` 回歸。
 
 
 ## 11. 104 採集交接給 Mac mini（已交接，正式補採成功，三日觀察待驗）

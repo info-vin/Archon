@@ -44,8 +44,8 @@
 >     - **Schema 對帳**: 在執行任何 API 或資料庫欄位修改前，必須讀取 `migration/` 資料夾下的 SQL 實體。**嚴禁幻想欄位名稱**。
 >     - **雙生對帳**: 執行 `make twin-scout` 巡檢前，必須讀取 `scripts/twin_scout.py`，確保 Reality Snapshot 的 SQL 指標與 UI 頁面路徑 100% 物理對齊，防止 false mismatch。
 > 3.  **第三步：口頭確認 (Verbal Confirmation)**: 讀取後，我會向您用一兩句話總結我所理解的「**上次會話的最終狀態**」和「**今天的第一個目標**」。
-*   **當前狀態 (Current Context)**: 2026-12-22，`dev/twins`（`b22457dd`）已部署 HF（`chiawei6/myrmidon`，`/health=200`, `ready=true`, `schema_valid=true`）。`pi4` 已移除 3 行重複 `.env` 覆寫、改由 `hf-restart.yml` 動態同步 `crontab`（`21 7 * * *` `07:21 CST`）並加 `/health` readiness gate（`0cce6d21` / `ac3381f1` / `7bd11025`），Wi-Fi 已關閉省電（`power save disabled`），但仍偵測到 `Undervoltage detected!` 待換足瓦 5V/3A 電源。Non-Compensatory Lead Rubric（`da945f6c` / `89581f0a` / `b22457dd`，已統一收斂至 `Phase_7.2` 第 8 節）與雲端 SQL 已生效，已封存 6 筆不符名單（`龍星`、`正風`、`輝葉`、`福又達`、`拓緯`、`全日物流`），剩餘 `qualified=2`（`士盟`、`衛利`）。
-*   **今日目標 (Today's Goal)**: 觀察明日 `pi4` 首次 `07:21 CST` 冷啟動 `readiness gate` + 新 rubric 實跑（`12/23`、`12/24` 連兩日無重複／無 `429` 即完成 `Phase_7.2`），並更換 `pi4` 5V/3A 電源解決 `Undervoltage`。
+*   **目前狀態**　2026-12-23 交接基準 `dev/twins@15dc8fbd`。先讀 [Phase 7.3 PRP](PRPs/Phase_7.3_Four_Node_Workflow_and_Regression_Gates.md) 第 1、2、10、11 節。104 僅由 Mac mini 每日台北 07:21 執行，Pi 4 的 cron 已停用，勿恢復雙機採集。
+*   **第一個目標**　依第三章的 Phase 7.3 交接完成 P0.1-F 隔離驗收。先確認 `marketing_chat.yaml` 能證明同一任務的 Supervisor 與 Worker 真的協作。首筆交付只處理 P0.1，勿混入其他功能。
 
 > 4.  **第四步：取得您的確認**: 在您確認我對起點的理解無誤後，我才能開始執行第一個指令。
 
@@ -114,6 +114,26 @@
 ---
 
 # 第三章：近期工作日誌 (Recent Activity Logs)
+
+### 2026-12-23　Phase 7.3 P0 交接與結案順序
+
+依 PRP 第 2 節逐項回填同一張證據表。每次先核對工作區、候選 SHA、前後端實際版本，列出受影響的呼叫者。每項留下基準失敗、候選通過、隔離副本故意破壞相依行為後失敗、復原後通過的證據。附環境、角色、去識別 ID、命令、退出碼、通過／失敗／跳過數、CI 或報告位置及未驗範圍。缺證據就保留未勾選。
+
+1. **P0.1　先補最後一支隔離劇本。** A–E 有歷史證據。正式 `45f5e6ef` 連三輪五角色全過，Scout 當時為 dirty。隔離寫入 3/4。檢查 `scripts/twin_scenarios/02_stateful_daily/marketing_chat.yaml`、`scripts/twin_scout.py` 與 `python/tests/agents/test_workflow_multi_agent_contract.py`。劇本已指派 Supervisor，驗證要綁定新建的 task_id，核對 Supervisor、Worker、非空訊息、DB 與 UI。其他任務的舊氣泡、缺角色、空訊息均應失敗。只在隔離 Auth、API、前端及 DB 執行寫入劇本並清理測資。未授權付費模型時先跑離線契約，真實多代理項標待驗。分別重跑 audit、scenario、smoke，保留 5000 ms 門檻。缺角色、逾時、空報告及預期 3 卻顯示 13 必須拒絕，合法零值、空態及預期拒絕要通過。
+2. **P0.2　追同一筆資料跨層驗收。** 從任務建立與刷新開始。列出 archon-ui-main 與 enduser-ui-fe 實際呼叫點及動態路由，按 OpenAPI、RBAC 核對 HTTP 方法、欄位、權限、Service、隔離 DB 回讀和刷新後 DOM。錯方法、漏欄位、越權及只有標題無內容都要抓到，拒絕後 DB 差異為零。擴充下列兩份契約測試，確認 `.github/workflows/dev-twins-pr-checks.yml` 實際執行並保存結果。
+3. **P0.3　按第 11 節驗收 mini。** 第 7 節的 Pi 設定供回切參考。mini 的 `trial-a0b23cc0` 手動採集 20、HF 收到 20、入庫 0，檢查既有 15 筆。核對部署檔與 `b806b978`，另驗 HF 查重故障回 503。隔離測試斷網重啟、狀態卷缺席、鎖衝突、空頁與錯誤、寫入後回應遺失。逐筆對帳已提交及未完成項，未知 POST 不重送。另查三日 launchd 自動執行、SQLite、HF 回執、重複 URL、429、漏報和下游。實查 1 個關鍵字即達 20 筆上限，其餘 3 個未驗。手動成功不計入三日觀察。維持單工、每批 10、每日 20、逾時 180 秒，未達條件不升量。
+4. **P0.4　已結案。** 保留私人唯讀盤點清單，勿刪除或搬移原始檔案。
+
+從儲存庫根目錄執行下列離線回歸。2026-12-23 在 15dc8fbd 實跑 159 passed、6 warnings、退出碼 0。劇本、實庫、部署與排程另行取證。
+
+```bash
+(cd python && .venv/bin/python -m pytest -q \
+  tests/server/test_twin_scout_verdict.py tests/server/test_twin_scenarios_contracts.py \
+  tests/agents/test_workflow_multi_agent_contract.py tests/server/test_phase_7_1_route_parity.py \
+  tests/server/test_phase_6_11_contracts.py tests/server/test_harvest_journal.py \
+  tests/server/test_pi_runner_storage.py tests/server/test_phase_5_23_leads_ingest.py \
+  tests/server/services/test_job_board_service.py)
+```
 
 ### 2026-12-22：Phase 7.2 穩定化／Readiness Gate 與 Non-Compensatory Lead Rubric 收斂（`0cce6d21` → `b22457dd`）
 1.  **Pi 4 Wi-Fi 診斷與 SSOT 動態排程（`0cce6d21` / `ac3381f1` / `7bd11025`）**：移除 `bootfs/user-data` 異常 `bootcmd`、`pi4` 啟用 `CHT15681_5G1`（100）+ `netplan-wlan0-CHT15681`（10）雙向 `autoconnect` 與 `*/5` 守門 cron，並永久關閉 Wi-Fi 省電（`power save disabled`）；`dmesg` 實證仍有 `Undervoltage detected!` 待換足瓦 5V/3A 電源。移除 `pi4 .env` 3 行重複覆寫，於 `grok_vm_lead_harvester.py` 新增 `/health` `wait_for_api_ready()` 退避輪詢，並由 `rpi_run_harvester.sh` 解析 `hf-restart.yml` 自動對齊 `crontab`（`21 7 * * *`）。今日 `09:34–10:05` 實跑 `150` 筆 `15/15 200 OK`、零 `429`、downstream 觸發成功。

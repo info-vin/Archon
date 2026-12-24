@@ -77,3 +77,20 @@ async def test_write_scenario_blocks_before_initialize_services(tmp_path: Path, 
     reports = list(tmp_path.glob(".twin/diagnostics/report_scenario_*.md"))
     assert len(reports) == 1
     assert "stage=isolation_guard" in reports[0].read_text(encoding="utf-8")
+
+
+def test_marketing_chat_scenario_binds_task_id_and_drops_global_bubble_selectors() -> None:
+    path = SCENARIOS_DIR / "02_stateful_daily" / "marketing_chat.yaml"
+    raw = path.read_text(encoding="utf-8")
+    assert "chat-bubble-agent" not in raw
+    assert "chat-bubble-supervisor" not in raw
+    data = yaml.safe_load(raw)
+    steps = data.get("steps", [])
+    actions = [step.get("action") for step in steps]
+    assert "assert_multi_agent_chat" in actions
+    assert any(step.get("capture_task_id") is True for step in steps)
+
+    scout_src = (REPO_ROOT / "scripts" / "twin_scout.py").read_text(encoding="utf-8")
+    assert 'sb.table("tasks")' not in scout_src
+    assert 'sb.table("archon_tasks")' in scout_src
+    assert 'db_row.get("agent_output")' not in scout_src

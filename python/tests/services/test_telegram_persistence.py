@@ -74,7 +74,7 @@ async def test_task_dispatcher_flush(mock_sb_client):
                 fake_desc = json.dumps({"text": "Queued Message", "parse_mode": "HTML"})
                 return True, {"data": [{"id": "task_123", "title": "Queued", "description": fake_desc}]}
             raise Exception("Stop here")
-        mock_repo.execute_query = mock_exec
+        mock_repo.execute_query_async = AsyncMock(side_effect=mock_exec)
 
         with patch("src.server.services.system.telegram_service.TelegramService.send_message", new_callable=AsyncMock) as mock_send:
             mock_send.return_value = True

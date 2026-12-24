@@ -247,3 +247,40 @@ async def get_project_document(
     if not doc or not isinstance(doc, dict):
         _err("Document not found", 404)
     return DocumentItemResponse(**doc)
+
+
+@router.put("/projects/{project_id}/docs/{doc_id}")
+async def update_project_document(
+    project_id: str,
+    doc_id: str,
+    updates: dict[str, Any],
+    current_user: UserProfileDTO = Depends(get_current_user),
+) -> dict[str, Any]:
+    s_proj, proj_res = await ProjectService().get_project(project_id)
+    if not s_proj or not isinstance(proj_res, dict) or not proj_res.get("project"):
+        _err("Project not found", 404)
+    if not RBACService().validate_project_access(proj_res["project"], current_user):
+        _err("Permission denied: Cannot update other department's documents.", 403)
+    s, res = DocumentService().update_document(project_id, doc_id, updates)
+    if not s:
+        _err(res, 404 if "not found" in str(res).lower() else 500)
+    _, fetched = DocumentService().get_document(project_id, doc_id)
+    doc = fetched.get("document") if isinstance(fetched, dict) else None
+    return {"success": True, "document": doc}
+
+
+@router.delete("/projects/{project_id}/docs/{doc_id}")
+async def delete_project_document(
+    project_id: str,
+    doc_id: str,
+    current_user: UserProfileDTO = Depends(get_current_user),
+) -> dict[str, Any]:
+    s_proj, proj_res = await ProjectService().get_project(project_id)
+    if not s_proj or not isinstance(proj_res, dict) or not proj_res.get("project"):
+        _err("Project not found", 404)
+    if not RBACService().validate_project_access(proj_res["project"], current_user):
+        _err("Permission denied: Cannot delete other department's documents.", 403)
+    s, res = DocumentService().delete_document(project_id, doc_id)
+    if not s:
+        _err(res, 404 if "not found" in str(res).lower() else 500)
+    return {"success": True, "message": "Document deleted successfully"}

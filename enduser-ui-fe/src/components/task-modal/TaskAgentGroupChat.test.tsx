@@ -42,6 +42,16 @@ describe('TaskAgentGroupChat Component', () => {
         
         // Assert metrics rendered
         expect(screen.getByText('$0.0500')).toBeInTheDocument();
+
+        // Assert task_id and role bindings for deterministic E2E checks
+        const container = screen.getByTestId('task-group-chat');
+        expect(container).toHaveAttribute('data-task-id', 'task-chat-123');
+        const msgNodes = screen.getAllByTestId('task-chat-message');
+        expect(msgNodes).toHaveLength(3);
+        expect(msgNodes[0]).toHaveAttribute('data-task-id', 'task-chat-123');
+        expect(msgNodes[0]).toHaveAttribute('data-role', 'supervisor');
+        expect(msgNodes[1]).toHaveAttribute('data-role', 'devbot');
+        expect(msgNodes[2]).toHaveAttribute('data-role', 'david');
     });
 
     it('should properly render Scenario A (General Workflow) with Librarian and MarketBot', () => {
@@ -101,5 +111,60 @@ describe('TaskAgentGroupChat Component', () => {
         expect(screen.getByText('AI Agent Report')).toBeInTheDocument();
         expect(screen.getByText('This is a legacy string output.')).toBeInTheDocument();
         expect(screen.queryByText('Multi-Agent Group Chat')).not.toBeInTheDocument();
+        expect(screen.getByTestId('task-legacy-report')).toHaveAttribute('data-task-id', 'task-legacy');
+    });
+
+    it('recomputes bubbles when switching between two tasks with the same message count', () => {
+        const base = {
+            project_id: 'p-1',
+            description: 'Test',
+            status: 'done' as any,
+            assignee_id: 'f0f00000-0000-0000-0000-000000000000',
+            assignee: 'Archon Supervisor',
+            task_order: 1,
+            priority: 'medium' as any,
+            due_date: new Date().toISOString(),
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+        };
+        const taskA: Task = {
+            ...base,
+            id: 'task-a',
+            title: 'Task A',
+            agent_output: {
+                step_count: 2,
+                messages: [
+                    { role: 'supervisor', content: 'Task A supervisor dispatch' },
+                    { role: 'marketbot', content: 'Task A worker report' },
+                ],
+            },
+        };
+        const taskB: Task = {
+            ...base,
+            id: 'task-b',
+            title: 'Task B',
+            agent_output: {
+                step_count: 2,
+                messages: [
+                    { role: 'supervisor', content: 'Task B supervisor dispatch' },
+                    { role: 'devbot', content: 'Task B engineering report' },
+                ],
+            },
+        };
+
+        const { rerender } = render(<TaskAgentGroupChat task={taskA} />);
+        expect(screen.getByText('Task A supervisor dispatch')).toBeInTheDocument();
+        expect(screen.getByText('Task A worker report')).toBeInTheDocument();
+
+        rerender(<TaskAgentGroupChat task={taskB} />);
+        expect(screen.queryByText('Task A supervisor dispatch')).not.toBeInTheDocument();
+        expect(screen.queryByText('Task A worker report')).not.toBeInTheDocument();
+        expect(screen.getByTestId('task-group-chat')).toHaveAttribute('data-task-id', 'task-b');
+        expect(screen.getByText('Task B supervisor dispatch')).toBeInTheDocument();
+        expect(screen.getByText('Task B engineering report')).toBeInTheDocument();
+        const msgNodes = screen.getAllByTestId('task-chat-message');
+        expect(msgNodes[0]).toHaveAttribute('data-task-id', 'task-b');
+        expect(msgNodes[1]).toHaveAttribute('data-task-id', 'task-b');
+        expect(msgNodes[1]).toHaveAttribute('data-role', 'devbot');
     });
 });

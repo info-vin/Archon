@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
@@ -1186,6 +1187,101 @@ async def inspect_and_analyze(pg, persona, *, role_label: str | None = None):
     )
 
 
+_MULTI_AGENT_WORKER_ROLES = frozenset({"marketbot", "devbot", "librarian", "summary", "david"})
+
+
+def extract_created_task_id(payload: object) -> str:
+    """Extract task ID strictly from CreateTaskResponse envelope (`task.id`)."""
+    if not isinstance(payload, dict):
+        raise ValueError("CreateTaskResponse payload must be a JSON object")
+    task_obj = payload.get("task")
+    if not isinstance(task_obj, dict):
+        raise ValueError("CreateTaskResponse missing 'task' object (flat 'id' is not accepted)")
+    task_id = str(task_obj.get("id") or "").strip()
+    if not task_id:
+        raise ValueError("CreateTaskResponse missing non-empty 'task.id'")
+    return task_id
+
+
+def extract_latest_agent_output_from_attachments(attachments: object) -> dict[str, Any] | None:
+    """Mirror query_logic.py: extract the latest attachment entry's `output` dict."""
+    if not isinstance(attachments, list):
+        return None
+    latest_output: dict[str, Any] | None = None
+    for att in attachments:
+        if isinstance(att, dict) and isinstance(att.get("output"), dict):
+            latest_output = att["output"]
+    return latest_output
+
+
+def validate_multi_agent_output(
+    expected_task_id: str,
+    actual_task_id: str,
+    messages: list[dict[str, Any]],
+) -> None:
+    """Validate deterministic DB/API/DOM multi-agent chat contract."""
+    if not str(expected_task_id or "").strip():
+        raise ValueError("expected_task_id is empty")
+    if actual_task_id != expected_task_id:
+        raise ValueError(f"task_id mismatch: expected={expected_task_id} actual={actual_task_id}")
+    if not messages:
+        raise ValueError("messages is empty")
+    roles = [str(m.get("role", "")).lower() for m in messages if str(m.get("content", "")).strip()]
+    if "supervisor" not in roles:
+        raise ValueError("missing supervisor message")
+    if not any(r in _MULTI_AGENT_WORKER_ROLES for r in roles):
+        raise ValueError("missing worker message")
+
+
+def reconcile_multi_agent_chat(
+    expected_task_id: str,
+    db_row: dict[str, Any] | None,
+    dom_task_id: str,
+    dom_messages: list[dict[str, Any]],
+) -> Verdict:
+    """Reconcile newly created task_id across archon_tasks.attachments and rendered DOM bubbles."""
+    if not isinstance(db_row, dict):
+        return Verdict(False, f"multi_agent_db_missing expected_task_id={expected_task_id}")
+    db_task_id = str(db_row.get("id") or "")
+    latest_output = extract_latest_agent_output_from_attachments(db_row.get("attachments"))
+    db_messages = latest_output.get("messages", []) if isinstance(latest_output, dict) else []
+    try:
+        validate_multi_agent_output(expected_task_id, db_task_id, db_messages)
+    except ValueError as exc:
+        return Verdict(False, f"multi_agent_db_invalid: {exc}")
+    try:
+        validate_multi_agent_output(expected_task_id, dom_task_id, dom_messages)
+    except ValueError as exc:
+        return Verdict(False, f"multi_agent_dom_invalid: {exc}")
+    for idx, msg in enumerate(dom_messages):
+        msg_tid = str(msg.get("task_id") or "").strip()
+        if not msg_tid:
+            return Verdict(
+                False,
+                f"multi_agent_dom_missing_bubble_task_id idx={idx} expected={expected_task_id}",
+            )
+        if msg_tid != expected_task_id:
+            return Verdict(
+                False,
+                f"multi_agent_dom_foreign_bubble idx={idx} expected={expected_task_id} actual={msg_tid}",
+            )
+    db_roles = sorted(
+        str(m.get("role", "")).lower() for m in db_messages if str(m.get("content", "")).strip()
+    )
+    dom_roles = sorted(
+        str(m.get("role", "")).lower() for m in dom_messages if str(m.get("content", "")).strip()
+    )
+    if db_roles != dom_roles:
+        return Verdict(
+            False,
+            f"multi_agent_role_mismatch expected_task_id={expected_task_id} db_roles={db_roles} dom_roles={dom_roles}",
+        )
+    return Verdict(
+        True,
+        f"multi_agent_verified task_id={expected_task_id} messages={len(dom_messages)} roles={dom_roles}",
+    )
+
+
 class YAMLScenarioRunner:
     def __init__(self, yaml_path, client, target_model, is_record, headless, enable_chaos=False):
         with open(yaml_path, encoding='utf-8') as f:
@@ -1197,6 +1293,7 @@ class YAMLScenarioRunner:
         self.enable_chaos = enable_chaos
         self.current_step_index = 0
         self.screenshot_path = None
+        self.created_task_ids: list[str] = []
 
     async def run(self):
         print(f"🚀 [Scout-Runner] Executing scenario: {self.config.get('name', 'Unknown')}")
@@ -1285,6 +1382,7 @@ class YAMLScenarioRunner:
             pg.on("dialog", handle_dialog)
 
             observer = PageObserver(pg)
+            self.created_task_ids = []
 
             # Auth
             auth = self.config.get("auth", {})
@@ -1325,7 +1423,21 @@ class YAMLScenarioRunner:
                         if "wait_selector" in step:
                             # The original logic waited for the element itself to appear before clicking
                             await pg.wait_for_selector(selector, timeout=step_timeout)
-                        await pg.locator(selector).first.click(timeout=step_timeout)
+                        if step.get("capture_task_id"):
+                            async with pg.expect_response(
+                                lambda r: r.request.method == "POST" and "/api/tasks" in r.url,
+                                timeout=step_timeout,
+                            ) as resp_info:
+                                await pg.locator(selector).first.click(timeout=step_timeout)
+                            created_resp = await resp_info.value
+                            if created_resp.status not in (200, 201):
+                                raise ValueError(
+                                    f"POST /api/tasks failed with status {created_resp.status}"
+                                )
+                            created_body = await created_resp.json()
+                            self.created_task_ids.append(extract_created_task_id(created_body))
+                        else:
+                            await pg.locator(selector).first.click(timeout=step_timeout)
                         # If a specific wait_selector was provided, wait for it AFTER clicking
                         if "wait_selector" in step and step["wait_selector"] != step["selector"] and isinstance(step["wait_selector"], str):
                             ws = step["wait_selector"].replace("{TIMESTAMP}", session_timestamp)
@@ -1347,6 +1459,49 @@ class YAMLScenarioRunner:
                     elif action == "assert_dialog":
                         if not dialogs or dialogs[-1] != step["message"]:
                             raise ValueError("Expected confirmation dialog missing")
+                        verified = True
+                    elif action == "assert_multi_agent_chat":
+                        if not self.created_task_ids:
+                            raise ValueError("No task_id captured from POST /api/tasks for multi-agent assertion")
+                        expected_task_id = self.created_task_ids[-1]
+                        chat_sel = f'[data-testid="task-group-chat"][data-task-id="{expected_task_id}"]'
+                        await pg.wait_for_selector(chat_sel, timeout=step_timeout)
+                        dom_payload = await pg.evaluate(
+                            """(sel) => {
+                                const root = document.querySelector(sel);
+                                if (!root) return { taskId: "", messages: [] };
+                                const bubbles = Array.from(root.querySelectorAll('[data-testid="task-chat-message"]'));
+                                return {
+                                    taskId: root.getAttribute("data-task-id") || "",
+                                    messages: bubbles.map((b) => {
+                                        const c = b.querySelector('[data-testid="task-chat-message-content"]');
+                                        return {
+                                            task_id: b.getAttribute("data-task-id") || "",
+                                            role: b.getAttribute("data-role") || "",
+                                            content: c ? (c.textContent || "") : "",
+                                        };
+                                    }),
+                                };
+                            }""",
+                            chat_sel,
+                        )
+                        sb = get_supabase_client()
+                        res = (
+                            sb.table("archon_tasks")
+                            .select("id,title,attachments")
+                            .eq("id", expected_task_id)
+                            .limit(1)
+                            .execute()
+                        )
+                        db_row = res.data[0] if isinstance(res.data, list) and res.data else None
+                        check = reconcile_multi_agent_chat(
+                            expected_task_id,
+                            db_row,
+                            str(dom_payload.get("taskId") or ""),
+                            list(dom_payload.get("messages") or []),
+                        )
+                        if not check.passed:
+                            raise ValueError(check.detail)
                         verified = True
                     elif action == "reload":
                         await pg.reload(timeout=step_timeout)

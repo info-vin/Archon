@@ -48,22 +48,25 @@ steps:
 
   - action: "click"
     selector: 'button[type="submit"]'
+    capture_task_id: true
+    timeout: 30000
 
-  # Wait for the star-topology multi-agent workflow - replacing 90s sleep with polling
+  # Wait for the newly created task card and open its AI Report tab (no global bubble selectors)
   - action: "wait_selector"
-    selector: 'div.chat-bubble-agent'
+    selector: 'text=Marketing Data Deep Dive [Scout Action {TIMESTAMP}]'
     timeout: 120000
 
   - action: "click"
     selector: 'text=Marketing Data Deep Dive [Scout Action {TIMESTAMP}]'
     wait_selector: 'button:has-text("AI Report")'
+    timeout: 120000
 
   - action: "click"
     selector: 'button:has-text("AI Report")'
 
-  - action: "wait_selector"
-    selector: 'div.chat-bubble-supervisor'
-    timeout: 15000
+  # Verify Supervisor + Worker non-empty messages strictly bound to the newly created task_id across DB and DOM
+  - action: "assert_multi_agent_chat"
+    timeout: 120000
 
 analysis:
   type: "static"

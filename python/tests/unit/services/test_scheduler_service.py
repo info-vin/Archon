@@ -293,7 +293,7 @@ async def test_task_dispatcher_clears_reclaimed_retry_before_dispatch():
         return True, {"data": []}
 
     mock_repo = MagicMock()
-    mock_repo.execute_query.side_effect = _exec
+    mock_repo.execute_query_async = AsyncMock(side_effect=_exec)
     mock_agent = MagicMock()
     mock_agent.run_agent_task = AsyncMock()
     mock_settings = MagicMock()

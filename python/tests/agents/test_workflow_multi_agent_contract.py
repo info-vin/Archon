@@ -1,33 +1,28 @@
 """Zero-token contract tests for multi-agent Supervisor vs single-agent MarketBot dispatch."""
 
+import sys
+from pathlib import Path
+
 import pytest
 
-from src.agents.workflow.state import SharedState
-from src.server.services.agents.dispatcher import (
+REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.twin_scout import (  # noqa: E402
+    extract_created_task_id,
+    extract_latest_agent_output_from_attachments,
+    reconcile_multi_agent_chat,
+    validate_multi_agent_output,
+)
+
+from src.agents.workflow.state import SharedState  # noqa: E402
+from src.server.services.agents.dispatcher import (  # noqa: E402
     DefaultLLMStrategy,
     SupervisorStrategy,
     agent_dispatcher,
 )
-from src.server.services.shared_constants import AgentUUIDs
-
-_WORKER_ROLES = frozenset({"marketbot", "devbot", "librarian", "summary", "david"})
-
-
-def validate_multi_agent_output(
-    expected_task_id: str,
-    actual_task_id: str,
-    messages: list[dict[str, str]],
-) -> None:
-    """Validate deterministic DB/API/DOM multi-agent chat contract."""
-    if actual_task_id != expected_task_id:
-        raise ValueError(f"task_id mismatch: expected={expected_task_id} actual={actual_task_id}")
-    if not messages:
-        raise ValueError("messages is empty")
-    roles = [str(m.get("role", "")).lower() for m in messages if str(m.get("content", "")).strip()]
-    if "supervisor" not in roles:
-        raise ValueError("missing supervisor message")
-    if not any(r in _WORKER_ROLES for r in roles):
-        raise ValueError("missing worker message")
+from src.server.services.shared_constants import AgentUUIDs  # noqa: E402
 
 
 def test_supervisor_routes_to_supervisor_strategy() -> None:
@@ -107,3 +102,265 @@ def test_multi_agent_output_rejects_invalid_contracts(
 ) -> None:
     with pytest.raises(ValueError, match=expected_err):
         validate_multi_agent_output(expected_id, actual_id, messages)
+
+
+def test_extract_created_task_id_requires_create_task_response_envelope() -> None:
+    assert extract_created_task_id({"message": "Task created successfully", "task": {"id": "task-uuid-1"}}) == (
+        "task-uuid-1"
+    )
+    for bad in (
+        {"id": "flat-id-not-allowed"},
+        {"message": "ok", "task": {}},
+        {"message": "ok", "task": {"id": "   "}},
+        {"message": "ok"},
+        [],
+    ):
+        with pytest.raises(ValueError):
+            extract_created_task_id(bad)
+
+
+def test_extract_latest_agent_output_from_attachments_uses_latest_entry() -> None:
+    attachments = [
+        {
+            "agent_id": "old",
+            "timestamp": "2026-12-23T01:00:00Z",
+            "output": {"messages": [{"role": "marketbot", "content": "old single"}]},
+        },
+        {
+            "agent_id": "f0f00000-0000-0000-0000-000000000000",
+            "timestamp": "2026-12-23T01:01:00Z",
+            "output": {
+                "messages": [
+                    {"role": "supervisor", "content": "Dispatching."},
+                    {"role": "marketbot", "content": "Final report."},
+                ]
+            },
+        },
+    ]
+    latest = extract_latest_agent_output_from_attachments(attachments)
+    assert isinstance(latest, dict)
+    assert len(latest["messages"]) == 2
+    assert latest["messages"][0]["role"] == "supervisor"
+    assert extract_latest_agent_output_from_attachments([]) is None
+    assert extract_latest_agent_output_from_attachments(None) is None
+
+
+def test_reconcile_multi_agent_chat_passes_when_db_and_dom_match() -> None:
+    db_row = {
+        "id": "task-new-1",
+        "attachments": [
+            {
+                "agent_id": "f0f00000-0000-0000-0000-000000000000",
+                "output": {
+                    "messages": [
+                        {"role": "supervisor", "content": "Dispatching to MarketBot."},
+                        {"role": "marketbot", "content": "Funnel report ready."},
+                    ]
+                },
+            }
+        ],
+    }
+    dom_messages = [
+        {"task_id": "task-new-1", "role": "supervisor", "content": "Dispatching to MarketBot."},
+        {"task_id": "task-new-1", "role": "marketbot", "content": "Funnel report ready."},
+    ]
+    verdict = reconcile_multi_agent_chat("task-new-1", db_row, "task-new-1", dom_messages)
+    assert verdict.passed is True
+    assert "multi_agent_verified task_id=task-new-1" in verdict.detail
+
+
+@pytest.mark.parametrize(
+    ("expected_id", "db_row", "dom_task_id", "dom_messages", "expected_snippet"),
+    [
+        ("task-new-1", None, "task-new-1", [], "multi_agent_db_missing"),
+        (
+            "task-new-1",
+            {
+                "id": "task-new-1",
+                "attachments": [
+                    {"output": {"messages": [{"role": "marketbot", "content": "No supervisor."}]}}
+                ],
+            },
+            "task-new-1",
+            [{"task_id": "task-new-1", "role": "marketbot", "content": "No supervisor."}],
+            "multi_agent_db_invalid: missing supervisor message",
+        ),
+        (
+            "task-new-1",
+            {
+                "id": "task-new-1",
+                "agent_output": {
+                    "messages": [
+                        {"role": "supervisor", "content": "Wrong column ignored."},
+                        {"role": "marketbot", "content": "Wrong column ignored."},
+                    ]
+                },
+            },
+            "task-new-1",
+            [
+                {"task_id": "task-new-1", "role": "supervisor", "content": "Wrong column ignored."},
+                {"task_id": "task-new-1", "role": "marketbot", "content": "Wrong column ignored."},
+            ],
+            "multi_agent_db_invalid: messages is empty",
+        ),
+        (
+            "task-new-1",
+            {
+                "id": "task-new-1",
+                "attachments": [
+                    {
+                        "output": {
+                            "messages": [
+                                {"role": "supervisor", "content": "Dispatching."},
+                                {"role": "marketbot", "content": "Report."},
+                            ]
+                        }
+                    }
+                ],
+            },
+            "task-old-9",
+            [
+                {"task_id": "task-old-9", "role": "supervisor", "content": "Old task bubble."},
+                {"task_id": "task-old-9", "role": "marketbot", "content": "Old report."},
+            ],
+            "multi_agent_dom_invalid: task_id mismatch",
+        ),
+        (
+            "task-new-1",
+            {
+                "id": "task-new-1",
+                "attachments": [
+                    {
+                        "output": {
+                            "messages": [
+                                {"role": "supervisor", "content": "Dispatching."},
+                                {"role": "marketbot", "content": "Report."},
+                            ]
+                        }
+                    }
+                ],
+            },
+            "task-new-1",
+            [
+                {"task_id": "task-new-1", "role": "supervisor", "content": "Dispatching."},
+                {"task_id": "", "role": "marketbot", "content": "Missing bubble task ID."},
+            ],
+            "multi_agent_dom_missing_bubble_task_id",
+        ),
+        (
+            "task-new-1",
+            {
+                "id": "task-new-1",
+                "attachments": [
+                    {
+                        "output": {
+                            "messages": [
+                                {"role": "supervisor", "content": "Dispatching."},
+                                {"role": "marketbot", "content": "Report."},
+                            ]
+                        }
+                    }
+                ],
+            },
+            "task-new-1",
+            [
+                {"task_id": "task-new-1", "role": "supervisor", "content": "Dispatching."},
+                {"task_id": "task-old-9", "role": "marketbot", "content": "Foreign bubble."},
+            ],
+            "multi_agent_dom_foreign_bubble",
+        ),
+        (
+            "task-new-1",
+            {
+                "id": "task-new-1",
+                "attachments": [
+                    {
+                        "output": {
+                            "messages": [
+                                {"role": "supervisor", "content": "Dispatching."},
+                                {"role": "marketbot", "content": "Report."},
+                                {"role": "devbot", "content": "Metrics."},
+                            ]
+                        }
+                    }
+                ],
+            },
+            "task-new-1",
+            [
+                {"task_id": "task-new-1", "role": "supervisor", "content": "Dispatching."},
+                {"task_id": "task-new-1", "role": "marketbot", "content": "Report."},
+            ],
+            "multi_agent_role_mismatch",
+        ),
+        (
+            "task-new-1",
+            {
+                "id": "task-new-1",
+                "attachments": [
+                    {
+                        "output": {
+                            "messages": [
+                                {"role": "supervisor", "content": "Dispatching."},
+                                {"role": "marketbot", "content": "Report."},
+                            ]
+                        }
+                    }
+                ],
+            },
+            "task-new-1",
+            [
+                {"task_id": "task-new-1", "role": "supervisor", "content": "   "},
+                {"task_id": "task-new-1", "role": "marketbot", "content": "Report."},
+            ],
+            "multi_agent_dom_invalid: missing supervisor message",
+        ),
+    ],
+)
+def test_reconcile_multi_agent_chat_rejects_invalid_cases(
+    expected_id: str,
+    db_row: dict[str, object] | None,
+    dom_task_id: str,
+    dom_messages: list[dict[str, object]],
+    expected_snippet: str,
+) -> None:
+    verdict = reconcile_multi_agent_chat(expected_id, db_row, dom_task_id, dom_messages)
+    assert verdict.passed is False
+    assert expected_snippet in verdict.detail
+
+
+@pytest.mark.asyncio
+async def test_assignable_agents_enforces_archon_role_agents_without_leaking_supervisor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.server.services.agent_service import AgentService
+
+    class _FakeRepo:
+        def __init__(self, _supabase: object) -> None:
+            pass
+
+        def execute_query(self, _q: object, _ctx: str) -> tuple[bool, dict[str, object]]:
+            return True, {
+                "data": [
+                    {"agent_key": "market-bot"},
+                    {"agent_key": "librarian"},
+                    {"agent_key": "dev-bot"},
+                ]
+            }
+
+    class _FakeQuery:
+        def select(self, *_a: object, **_kw: object) -> "_FakeQuery":
+            return self
+
+        def eq(self, *_a: object, **_kw: object) -> "_FakeQuery":
+            return self
+
+    class _FakeSupabase:
+        def table(self, _name: str) -> _FakeQuery:
+            return _FakeQuery()
+
+    monkeypatch.setattr("src.server.utils.get_supabase_client", lambda: _FakeSupabase())
+    monkeypatch.setattr("src.server.repositories.base_repository.BaseRepository", _FakeRepo)
+
+    agents = await AgentService().get_assignable_agents(user_role="system_admin")
+    ids = {str(a["id"]) for a in agents}
+    assert AgentUUIDs.SUPERVISOR not in ids

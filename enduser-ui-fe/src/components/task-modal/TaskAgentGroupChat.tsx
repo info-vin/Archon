@@ -56,12 +56,21 @@ export const TaskAgentGroupChat: React.FC<TaskAgentGroupChatProps> = ({ task }) 
       const proposalId = proposalMatch ? proposalMatch[1] : null;
 
       return (
-        <div key={idx} className={`flex w-full mb-4 ${isRight ? 'justify-end' : 'justify-start'} animate-in fade-in slide-in-from-bottom-2`}>
+        <div
+          key={`${task.id}-${idx}`}
+          data-testid="task-chat-message"
+          data-task-id={task.id}
+          data-role={role}
+          className={`flex w-full mb-4 ${isRight ? 'justify-end' : 'justify-start'} animate-in fade-in slide-in-from-bottom-2`}
+        >
           {!isRight && <div className="text-2xl mr-2 flex-shrink-0 mt-1">{config.avatar}</div>}
           
           <div className={`max-w-[75%] p-3 rounded-xl ${config.color} shadow-sm border border-black/5 dark:border-white/5`}>
             <div className="text-[10px] font-bold opacity-70 mb-1 tracking-wide uppercase">{config.name}</div>
-            <div className="text-sm break-words prose prose-sm prose-indigo max-w-none dark:prose-invert leading-tight">
+            <div
+              data-testid="task-chat-message-content"
+              className="text-sm break-words prose prose-sm prose-indigo max-w-none dark:prose-invert leading-tight"
+            >
               <ReactMarkdown components={audioMarkdownComponents}>{msg.content}</ReactMarkdown>
             </div>
             
@@ -109,13 +118,16 @@ export const TaskAgentGroupChat: React.FC<TaskAgentGroupChatProps> = ({ task }) 
         </div>
       );
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messagesLength]);
+  }, [task.id, messages]);
 
   // Fallback to simple report if it's an old task without array messages
   if (messagesLength === 0) {
     return (
-      <div className="p-4 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800 rounded-xl space-y-3 animate-in fade-in zoom-in-95 duration-300">
+      <div
+        data-testid="task-legacy-report"
+        data-task-id={task.id}
+        className="p-4 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800 rounded-xl space-y-3 animate-in fade-in zoom-in-95 duration-300"
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <h3 className="text-xs font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-widest flex items-center gap-2">
@@ -146,7 +158,11 @@ export const TaskAgentGroupChat: React.FC<TaskAgentGroupChatProps> = ({ task }) 
 
   // Phase 5.0.2 Native Group Chat UI
   return (
-    <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col h-[500px] animate-in fade-in zoom-in-95 duration-300">
+    <div
+      data-testid="task-group-chat"
+      data-task-id={task.id}
+      className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col h-[500px] animate-in fade-in zoom-in-95 duration-300"
+    >
       <div className="bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 p-3 flex items-center justify-between z-10 shrink-0 shadow-sm">
         <div className="flex items-center gap-2">
           <SparklesIcon className="w-4 h-4 text-indigo-500" />

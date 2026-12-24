@@ -171,3 +171,54 @@ def test_missing_write_verb_fails_even_when_get_exists(monkeypatch):
         with pytest.raises(AssertionError, match=f"POST {endpoint}"):
             _assert_enduser_routes()
     _assert_enduser_routes()
+
+
+_KNOWN_ARCHON_UI_MAIN_MISMATCHES: frozenset[tuple[str, str]] = frozenset()
+
+
+def test_archon_ui_main_route_parity_and_no_new_mismatches() -> None:
+    """Scan archon-ui-main callAPIWithETag calls against FastAPI OpenAPI routes."""
+    repo_root = Path(__file__).resolve().parents[3]
+    ui_root = repo_root / "archon-ui-main" / "src"
+    assert ui_root.is_dir()
+
+    be_paths: set[tuple[str, str]] = set()
+    for route in app.routes:
+        if isinstance(route, APIRoute):
+            be_paths.update((method, _normalize_be_path(route.path)) for method in route.methods)
+
+    pat = re.compile(r"callAPIWithETag(?:<[^>]+>)?\(\s*[`'\"](/api/[^`'\"]+)[`'\"]")
+    checked = 0
+    missing: set[tuple[str, str]] = set()
+    for ts_file in sorted(ui_root.rglob("*.ts*")):
+        if ".test." in ts_file.name or "__tests__" in str(ts_file):
+            continue
+        text = ts_file.read_text(encoding="utf-8", errors="ignore")
+        for match in pat.finditer(text):
+            raw_ep = match.group(1)
+            norm = _normalize_fe_path(raw_ep)
+            tail = text[match.end() : match.end() + 120].lstrip()
+            verb_m = re.match(r",\s*\{\s*method:\s*['\"]([A-Z]+)['\"]", tail)
+            method = verb_m.group(1) if verb_m else "GET"
+            checked += 1
+            if (method, norm) not in be_paths:
+                missing.add((method, norm))
+
+    assert checked >= 35, f"Expected >= 35 archon-ui-main API calls, found {checked}"
+    assert missing == _KNOWN_ARCHON_UI_MAIN_MISMATCHES, (
+        f"archon-ui-main route parity drifted: "
+        f"new={sorted(missing - _KNOWN_ARCHON_UI_MAIN_MISMATCHES)} "
+        f"resolved={sorted(_KNOWN_ARCHON_UI_MAIN_MISMATCHES - missing)}"
+    )
+
+
+def test_openapi_declares_create_task_required_title_and_response_envelope() -> None:
+    """Verify OpenAPI contract for POST /api/tasks matches FE CreateTaskResponse."""
+    schema = app.openapi()
+    post_op = schema["paths"]["/api/tasks"]["post"]
+    req_ref = post_op["requestBody"]["content"]["application/json"]["schema"]["$ref"].split("/")[-1]
+    req_schema = schema["components"]["schemas"][req_ref]
+    assert "title" in req_schema.get("required", [])
+    resp_ref = post_op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].split("/")[-1]
+    resp_schema = schema["components"]["schemas"][resp_ref]
+    assert {"message", "task"}.issubset(set(resp_schema.get("properties", {}).keys()))

@@ -3,6 +3,8 @@ Knowledge Items API Hardened - Secure management of knowledge sources and chunks
 Standardized alignment with L2 modularity infrastructure.
 """
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from src.server.models.auth_models import UserProfileDTO
@@ -58,6 +60,39 @@ async def list_knowledge_items(
     if isinstance(res, list):
         return KnowledgeItemListResponse(items=res, total=len(res), page=page, per_page=per_page)
     return KnowledgeItemListResponse.model_validate(res)
+
+
+@router.get("/knowledge-items/{source_id}")
+async def get_knowledge_item(
+    source_id: str,
+    current_user: UserProfileDTO = Depends(requires_permission(TASK_READ_OWN)),
+) -> dict[str, Any]:
+    """Gets a single knowledge item by source_id. Requires TASK_READ_OWN."""
+    service = KnowledgeItemService(get_supabase_client())
+    success, res = await service.get_item(source_id)
+    if not success:
+        raise HTTPException(
+            status_code=404 if "not found" in str(res).lower() else 500,
+            detail=str(res.get("error") if isinstance(res, dict) else res),
+        )
+    return res
+
+
+@router.put("/knowledge-items/{source_id}")
+async def update_knowledge_item(
+    source_id: str,
+    updates: dict[str, Any],
+    current_user: UserProfileDTO = Depends(requires_permission(TASK_UPDATE_ALL)),
+) -> dict[str, Any]:
+    """Updates a knowledge item metadata by source_id. Requires TASK_UPDATE_ALL."""
+    service = KnowledgeItemService(get_supabase_client())
+    success, res = await service.update_item(source_id, updates)
+    if not success:
+        raise HTTPException(
+            status_code=404 if "not found" in str(res).lower() else 400,
+            detail=str(res.get("error") if isinstance(res, dict) else res),
+        )
+    return res
 
 
 @router.get("/knowledge-items/{source_id}/chunks", response_model=SourceChunksResponse)

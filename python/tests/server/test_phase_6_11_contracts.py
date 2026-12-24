@@ -254,3 +254,115 @@ def test_patch_admin_user_works_for_admin_and_blocks_manager() -> None:
     assert resp.status_code == 200
     assert resp.json()["profile"]["email"] == "alice@archon.com"
 
+
+def test_create_task_contract_rejects_invalid_method_schema_and_cross_dept_with_zero_db_write() -> None:
+    """Verify wrong HTTP verb, missing required title, and cross-dept RBAC reject before TaskService.create_task."""
+    app = FastAPI()
+    app.include_router(projects_ops_router, prefix="/api")
+    mock_task_svc = MagicMock()
+    mock_task_svc.create_task = AsyncMock(
+        return_value=(
+            True,
+            {
+                "task": {
+                    "id": "t-created-1",
+                    "project_id": "00000000-0000-0000-0000-000000000000",
+                    "title": "Cross-layer contract task",
+                    "description": "Full body content preserved.",
+                    "status": "todo",
+                    "assignee": "Alice",
+                }
+            },
+        )
+    )
+    sales_user = UserProfileDTO(
+        id="u-sales", email="alice@archon.com", name="Alice", role="sales", department="Sales"
+    )
+    app.dependency_overrides[get_current_user] = lambda: sales_user
+    client = TestClient(app)
+    try:
+        with (
+            patch("src.server.api_routes.projects.ops.TaskService", return_value=mock_task_svc),
+            patch(
+                "src.server.api_routes.projects.ops.ProfileService.get_profile",
+                return_value=(True, {"id": "u-eng", "name": "Dev", "department": "Engineering"}),
+            ),
+        ):
+            # 1) Wrong HTTP method -> 405, zero DB write
+            assert client.put("/api/tasks", json={"title": "Bad method"}).status_code == 405
+            mock_task_svc.create_task.assert_not_awaited()
+
+            # 2) Missing required field `title` -> 422, zero DB write
+            assert client.post("/api/tasks", json={"description": "No title"}).status_code == 422
+            mock_task_svc.create_task.assert_not_awaited()
+
+            # 3) Cross-department assignment by non-admin -> 403, zero DB write
+            resp_403 = client.post(
+                "/api/tasks",
+                json={
+                    "project_id": "00000000-0000-0000-0000-000000000000",
+                    "title": "Cross dept",
+                    "description": "Blocked",
+                    "assignee_id": "11111111-1111-1111-1111-111111111111",
+                },
+            )
+            assert resp_403.status_code == 403, resp_403.text
+            mock_task_svc.create_task.assert_not_awaited()
+
+            # 4) Valid payload -> 200 with CreateTaskResponse envelope containing task.id & description
+            resp_ok = client.post(
+                "/api/tasks",
+                json={
+                    "project_id": "00000000-0000-0000-0000-000000000000",
+                    "title": "Cross-layer contract task",
+                    "description": "Full body content preserved.",
+                },
+            )
+            assert resp_ok.status_code == 200, resp_ok.text
+            body = resp_ok.json()
+            assert body["message"] == "Task created successfully"
+            assert body["task"]["id"] == "t-created-1"
+            assert body["task"]["description"] == "Full body content preserved."
+            mock_task_svc.create_task.assert_awaited_once()
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_get_task_preserves_description_and_maps_attachments_to_agent_output() -> None:
+    """Verify GET task conversion never returns title-only without description or attachments->agent_output."""
+    from src.server.services.projects.tasks.query_logic import get_task_logic
+
+    svc = MagicMock()
+    svc.supabase_client = MagicMock()
+    svc.execute_query.side_effect = [
+        (
+            True,
+            {
+                "data": [
+                    {
+                        "id": "t-read-1",
+                        "project_id": "00000000-0000-0000-0000-000000000000",
+                        "title": "Readback check",
+                        "description": "Detailed body must survive DB readback.",
+                        "status": "done",
+                        "attachments": [
+                            {
+                                "agent_id": "f0f00000-0000-0000-0000-000000000000",
+                                "timestamp": "2026-12-23T00:00:00Z",
+                                "output": {"messages": [{"role": "supervisor", "content": "ok"}]},
+                            }
+                        ],
+                    }
+                ]
+            },
+        ),
+        (True, {"data": []}),  # token_usage
+    ]
+    ok, res = await get_task_logic(svc, "t-read-1")
+    assert ok is True
+    task = res["task"]
+    assert task["title"] == "Readback check"
+    assert task["description"] == "Detailed body must survive DB readback."
+    assert task["agent_output"]["messages"][0]["role"] == "supervisor"
+

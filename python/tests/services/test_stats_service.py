@@ -94,12 +94,13 @@ async def test_stats_domains_contracts_with_mocked_queries():
     assert synergy["snapshot"]["total_7d"] == 2
     assert synergy["snapshot"]["hot_bridge"] != "None"
 
-    # 4. Agent XP Stats
+    # 4. Agent XP Stats (xp_logs, cost_logs, profile overrides, archon_agents)
     stats.performance.execute_query_async = AsyncMock(
         side_effect=[
             (True, {"data": [{"details": {"agent_name": "Archon MarketBot", "xp_change": 10}}]}),
             (True, {"data": []}),
             (True, {"data": []}),
+            (True, {"data": [{"id": "a11ce000-0000-0000-0000-000000000000", "agent_key": "market-bot", "name": "Archon MarketBot"}]}),
         ]
     )
     xp_stats = await stats.get_agent_xp_stats()

@@ -123,7 +123,7 @@ export const projectService = {
     try {
       // Sending update request to API
       const project = await callAPIWithETag<Project>(`/api/projects/${projectId}`, {
-        method: "PUT",
+        method: "PATCH",
         body: JSON.stringify(validation.data),
       });
 
