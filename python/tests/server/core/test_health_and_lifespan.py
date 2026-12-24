@@ -102,25 +102,15 @@ async def test_lazy_mcp_neural_wiring_success():
     assert fake_agent_svc.mcp_client is fake_mcp_client
 
 
-@pytest.mark.asyncio
-async def test_server_lifespan_startup_and_shutdown():
-    app = FastAPI()
-    mock_scheduler = MagicMock()
-    mock_scheduler.start = AsyncMock()
-    mock_scheduler.stop = AsyncMock()
-
-    mock_worker = MagicMock()
-    mock_worker.start = AsyncMock()
-    mock_worker.stop = AsyncMock()
-
+def _build_fake_lifespan_modules(mock_scheduler, mock_worker, background_enabled: bool):
     mock_prompt_svc = MagicMock()
     mock_prompt_svc.load_prompts = AsyncMock()
-
     mock_rerank = MagicMock()
     mock_rerank.is_available.return_value = True
-
-    fake_modules = {
-        "src.server.config.config": SimpleNamespace(get_config=lambda: MagicMock()),
+    return {
+        "src.server.config.config": SimpleNamespace(
+            get_config=lambda: SimpleNamespace(background_enabled=background_enabled)
+        ),
         "src.server.config.logfire_config": SimpleNamespace(
             api_logger=MagicMock(), setup_logfire=MagicMock()
         ),
@@ -138,6 +128,20 @@ async def test_server_lifespan_startup_and_shutdown():
         "src.server.services.system.worker_service": SimpleNamespace(worker_service=mock_worker),
     }
 
+
+@pytest.mark.asyncio
+async def test_server_lifespan_startup_and_shutdown():
+    app = FastAPI()
+    mock_scheduler = MagicMock()
+    mock_scheduler.start = AsyncMock()
+    mock_scheduler.shutdown = MagicMock()
+
+    mock_worker = MagicMock()
+    mock_worker.start = AsyncMock()
+    mock_worker.stop = AsyncMock()
+
+    fake_modules = _build_fake_lifespan_modules(mock_scheduler, mock_worker, background_enabled=True)
+
     with (
         patch.dict("sys.modules", fake_modules),
         patch.object(lifespan_mod, "lazy_mcp_neural_wiring", AsyncMock()),
@@ -148,3 +152,113 @@ async def test_server_lifespan_startup_and_shutdown():
             mock_worker.start.assert_awaited_once()
         mock_scheduler.shutdown.assert_called_once()
         mock_worker.stop.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_server_lifespan_background_disabled_across_two_reloads():
+    app = FastAPI()
+    mock_scheduler = MagicMock()
+    mock_scheduler.start = AsyncMock()
+    mock_scheduler.shutdown = MagicMock()
+
+    mock_worker = MagicMock()
+    mock_worker.start = AsyncMock()
+    mock_worker.stop = AsyncMock()
+
+    fake_modules = _build_fake_lifespan_modules(mock_scheduler, mock_worker, background_enabled=False)
+
+    with (
+        patch.dict("sys.modules", fake_modules),
+        patch.object(lifespan_mod, "lazy_mcp_neural_wiring", AsyncMock()),
+    ):
+        for _ in range(2):
+            async with lifespan_mod.lifespan(app):
+                assert app_state.initialization_complete is True
+            assert app_state.initialization_complete is False
+
+    mock_scheduler.start.assert_not_called()
+    mock_scheduler.shutdown.assert_not_called()
+    mock_worker.start.assert_not_called()
+    mock_worker.stop.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_server_lifespan_partial_startup_failure_cleans_only_initialized():
+    app = FastAPI()
+    mock_scheduler = MagicMock()
+    mock_scheduler.start = AsyncMock()
+    mock_scheduler.shutdown = MagicMock()
+
+    mock_worker = MagicMock()
+    mock_worker.start = AsyncMock(side_effect=RuntimeError("worker init failed"))
+    mock_worker.stop = AsyncMock()
+
+    fake_modules = _build_fake_lifespan_modules(mock_scheduler, mock_worker, background_enabled=True)
+
+    with (
+        patch.dict("sys.modules", fake_modules),
+        patch.object(lifespan_mod, "lazy_mcp_neural_wiring", AsyncMock()),
+        pytest.raises(RuntimeError, match="worker init failed"),
+    ):
+        async with lifespan_mod.lifespan(app):
+            pass
+
+    mock_scheduler.start.assert_awaited_once()
+    mock_scheduler.shutdown.assert_called_once()
+    mock_worker.start.assert_awaited_once()
+    mock_worker.stop.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_trigger_downstream_returns_503_when_scheduler_disabled():
+    from fastapi import HTTPException
+
+    from src.server.api_routes import internal_leads_api
+
+    fake_scheduler_svc = SimpleNamespace(_scheduler=None, trigger_lead_downstream_events=MagicMock())
+    with patch.dict(
+        "sys.modules",
+        {"src.server.services.scheduler_service": SimpleNamespace(scheduler_service=fake_scheduler_svc)},
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            await internal_leads_api.trigger_lead_downstream(_=None)
+    assert exc_info.value.status_code == 503
+    fake_scheduler_svc.trigger_lead_downstream_events.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        (None, False),
+        ("false", False),
+        ("FALSE", False),
+        ("true", True),
+        (" True ", True),
+    ],
+)
+def test_load_environment_config_background_enabled_valid(monkeypatch, raw_value, expected):
+    from src.server.config.config import load_environment_config
+
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "sb_secret_test_key")
+    monkeypatch.setenv("ARCHON_MCP_PORT", "8051")
+    if raw_value is None:
+        monkeypatch.delenv("ARCHON_BACKGROUND_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("ARCHON_BACKGROUND_ENABLED", raw_value)
+
+    cfg = load_environment_config()
+    assert cfg.background_enabled is expected
+
+
+@pytest.mark.parametrize("bad_value", ["1", "0", "yes", "on", ""])
+def test_load_environment_config_background_enabled_invalid(monkeypatch, bad_value):
+    from src.server.config.config import ConfigurationError, load_environment_config
+
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "sb_secret_test_key")
+    monkeypatch.setenv("ARCHON_MCP_PORT", "8051")
+    monkeypatch.setenv("ARCHON_BACKGROUND_ENABLED", bad_value)
+
+    with pytest.raises(ConfigurationError, match="ARCHON_BACKGROUND_ENABLED"):
+        load_environment_config()

@@ -61,7 +61,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     try:
         # Load configuration
-        get_config()
+        config = get_config()
 
         # Phase 4.6.48: Physical SSOT Parity - Ensure credential table matches system specs
         api_logger.info("Aligning dynamic credentials from settings...")
@@ -103,15 +103,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         api_logger.info("Initializing Background Task Manager...")
         get_task_manager()
 
-        # Initialize Sentinel / Scheduler
-        api_logger.info("Waking up Sentinels (Scheduler Service)...")
-        scheduler = SchedulerService()
-        await scheduler.start()
-        initialized_components.add("scheduler")
-        # Initialize DB-based Worker Queue
-        api_logger.info("Starting Worker Service Queue...")
-        await worker_service.start()
-        initialized_components.add("worker")
+        if config.background_enabled:
+            # Initialize Sentinel / Scheduler
+            api_logger.info("Waking up Sentinels (Scheduler Service)...")
+            scheduler = SchedulerService()
+            await scheduler.start()
+            initialized_components.add("scheduler")
+            # Initialize DB-based Worker Queue
+            api_logger.info("Starting Worker Service Queue...")
+            await worker_service.start()
+            initialized_components.add("worker")
+        else:
+            api_logger.info(
+                "Background processing disabled (ARCHON_BACKGROUND_ENABLED=false); "
+                "skipping Scheduler and Worker startup."
+            )
 
         # Signal that all initialization steps are complete
         app_state.initialization_complete = True

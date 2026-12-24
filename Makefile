@@ -7,12 +7,13 @@ SHELL := /bin/bash
 # Docker compose command - prefer newer 'docker compose' plugin over standalone 'docker-compose'
 COMPOSE ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 
-.PHONY: help dev dev-docker stop test test-fe test-be test-be-fast test-be-tia clean install check install-ui db-init db-migrate audit-qa audit-qa-e2e deploy-hf phase-audit phase-audit-offline lint lint-fe lint-be
+.PHONY: help dev dev-core dev-docker stop test test-fe test-be test-be-fast test-be-tia clean install check install-ui db-init db-migrate audit-qa audit-qa-e2e deploy-hf phase-audit phase-audit-offline lint lint-fe lint-be
 
 help:
 	@echo "Archon Development Commands"
 	@echo "==========================="
 	@echo "  make dev        - Backend in Docker, frontend local (recommended)"
+	@echo "  make dev-core   - Core backend only (API + MCP, background disabled)"
 	@echo "  make dev-docker - Everything in Docker"
 	@echo "  make stop       - Stop all services"
 	@echo "  make db-init    - Initialize database (Base: Migrations + Seeds + Auth)"
@@ -123,6 +124,11 @@ check:
 	@$(COMPOSE) version > /dev/null 2>&1 || { echo "✗ Docker Compose not found"; exit 1; }
 	@echo "✓ Environment OK"
 
+
+# Core backend only (API + MCP)
+dev-core: check
+	@echo "Starting core backend services (API + MCP)..."
+	@ARCHON_BACKGROUND_ENABLED=false AGENTS_ENABLED=false $(COMPOSE) --profile backend up -d --build archon-server archon-mcp
 
 # Hybrid development (recommended)
 dev: check

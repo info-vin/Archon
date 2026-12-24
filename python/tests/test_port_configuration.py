@@ -113,6 +113,7 @@ class TestPortConfiguration:
                     "Default value: 8052"
                 )
 
+
     def test_agent_chat_api_requires_agents_port(self):
         """Test that agent_chat_api requires ARCHON_AGENTS_PORT for service calls."""
         os.environ.pop("ARCHON_AGENTS_PORT", None)
@@ -212,3 +213,87 @@ class TestPortValidation:
                     # Additional validation might be needed
                     port = int(port_value)
                     assert 1 <= port <= 65535, f"Port {port} out of valid range"
+
+
+class TestComposeAndMakefileIsolation:
+    """Verify Compose loopback bindings, dynamic MCP healthcheck, and dev-core target."""
+
+    @staticmethod
+    def _repo_root():
+        from pathlib import Path
+
+        return Path(__file__).resolve().parents[2]
+
+    @pytest.mark.parametrize("port_val", ["8051", "9051"])
+    def test_compose_config_loopback_mcp_healthcheck_and_background_env(self, port_val):
+        import json
+        import shutil
+        import subprocess
+
+        if shutil.which("docker") is None:
+            pytest.skip("docker not available")
+
+        env = {k: v for k, v in os.environ.items() if k != "ARCHON_BACKGROUND_ENABLED"}
+        env["ARCHON_MCP_PORT"] = port_val
+        env["SUPABASE_ANON_KEY"] = "local-test-placeholder"
+
+        res = subprocess.run(
+            [
+                "docker",
+                "compose",
+                "--env-file",
+                "/dev/null",
+                "--profile",
+                "backend",
+                "--profile",
+                "agents",
+                "config",
+                "--no-env-resolution",
+                "--format",
+                "json",
+            ],
+            cwd=self._repo_root(),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        cfg = json.loads(res.stdout)
+        services = cfg["services"]
+
+        for svc_name in ("archon-server", "archon-mcp", "archon-agents"):
+            ports = services[svc_name]["ports"]
+            assert ports, f"{svc_name} must expose at least one port"
+            for p in ports:
+                assert p["host_ip"] == "127.0.0.1", f"{svc_name} port must bind to 127.0.0.1"
+
+        assert services["archon-server"]["environment"]["ARCHON_BACKGROUND_ENABLED"] == "false"
+
+        mcp_hc_cmd = " ".join(services["archon-mcp"]["healthcheck"]["test"])
+        assert "os.environ['ARCHON_MCP_PORT']" in mcp_hc_cmd
+        assert "8051" not in mcp_hc_cmd
+
+        assert services["archon-mcp"]["environment"]["ARCHON_MCP_PORT"] == port_val
+        assert any(
+            str(p["published"]) == port_val and p["host_ip"] == "127.0.0.1"
+            for p in services["archon-mcp"]["ports"]
+        )
+
+    def test_makefile_dev_core_dry_run_forces_isolated_backend_only(self):
+        import shutil
+        import subprocess
+
+        if shutil.which("make") is None:
+            pytest.skip("make not available")
+
+        res = subprocess.run(
+            ["make", "-n", "COMPOSE=docker compose", "dev-core"],
+            cwd=self._repo_root(),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        out = res.stdout
+        assert "ARCHON_BACKGROUND_ENABLED=false" in out
+        assert "AGENTS_ENABLED=false" in out
+        assert "docker compose --profile backend up -d --build archon-server archon-mcp" in out

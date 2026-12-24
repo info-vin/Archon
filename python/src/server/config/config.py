@@ -32,6 +32,7 @@ class EnvironmentConfig:
     credential_encryption_key: str | None = None
     previous_supabase_service_key: str | None = None
     offline_mode: bool = False
+    background_enabled: bool = False
     archon_env: str = ""
     space_id: str | None = None
     is_testing: bool = False
@@ -177,6 +178,19 @@ def load_environment_config() -> EnvironmentConfig:
 
     supabase_db_url = os.getenv("SUPABASE_DB_URL")
     offline_mode = os.getenv("OFFLINE_MODE", "false").lower() == "true"
+    raw_bg_enabled = os.getenv("ARCHON_BACKGROUND_ENABLED")
+    if raw_bg_enabled is None:
+        background_enabled = False
+    else:
+        normalized_bg = raw_bg_enabled.strip().lower()
+        if normalized_bg == "true":
+            background_enabled = True
+        elif normalized_bg == "false":
+            background_enabled = False
+        else:
+            raise ConfigurationError(
+                f"ARCHON_BACKGROUND_ENABLED must be 'true' or 'false', got: {raw_bg_enabled!r}"
+            )
     archon_env = os.getenv("ARCHON_ENV", "")
     space_id = os.getenv("SPACE_ID")
     is_testing = os.getenv("TESTING", "False").lower() == "true" or bool(os.getenv("PYTEST_CURRENT_TEST"))
@@ -293,6 +307,7 @@ def load_environment_config() -> EnvironmentConfig:
         credential_encryption_key=os.getenv("CREDENTIAL_ENCRYPTION_KEY"),
         previous_supabase_service_key=os.getenv("PREVIOUS_SUPABASE_SERVICE_KEY"),
         offline_mode=offline_mode,
+        background_enabled=background_enabled,
         archon_env=archon_env,
         space_id=space_id,
         is_testing=is_testing,
