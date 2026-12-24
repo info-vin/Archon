@@ -1,6 +1,6 @@
 # Phase 7.3　Archon 四機工作流與跨層回歸驗收 PRP
 
-**狀態**　2026-12-23 交接基準 dev/twins @ 15dc8fbd。八項中 P0.4 已結案。P0.1 A–E 已接線，正式五角色在 45f5e6ef 連三輪 5/5，三份報告均記錄 Scout dirty=true。F 隔離寫入劇本通過 3/4，marketing_chat 與真實多代理驗收仍須分開判定（第 10 節）。P0.2 尚缺完整跨層證據，P0.3 已提交 b806b978，mini 手動補採通過，隔離故障驗收及三日自動觀察尚待補齊。第 11 節記錄 mini 的 104 排程交接、分端點驗證及正式補採。
+**狀態**　2026-12-24 結案狀態（`dev/twins @ a03aa038`）。**P0.1（免費範圍）、P0.2、P0.4 已結案勾選**；真實付費多代理模型維持未授權待驗。P0.3 已完成 `12/23`–`12/24` 40 筆 `saved=0` 對帳（`unknown=0`）與 26 項隔離故障恢復測試，僅待 `2026-12-25`、`2026-12-26` Mac mini `07:21 CST` 自動排程觀察通過後勾選（Pi 4 維持停用）。
 **日期**　2026-12-21　**基準**　dev/twins @ 02a99fdd
 **前置**　[Phase 7.2](Phase_7.2_Raspberry_Pi_104_Edge_Harvester.md) 的三日觀察仍獨立待驗。下列代碼為工作項目，並非已建立的 GitHub PR。
 
@@ -10,8 +10,8 @@
 
 | 待辦 | 實作位置與邊界 | A 必須達成 | B 必須保留或拒絕 |
 |---|---|---|---|
-| [ ] P0.1 驗收判定 | scripts/twin_scout.py 的角色結果、彙總、診斷與 CLI 出口；Makefile 對應入口 | 必要角色齊全且全部明確成功才回 0。缺資料、錯誤和未執行須可區分並阻擋通過 | 分別跑 audit、scenario、smoke；單角色逾時、空報告、預期 3 卻顯示 13 均不得誤放。合法 0、空態及預期拒絕仍能通過 |
-| [ ] P0.2 跨層契約 | 擴充 test_phase_7_1_route_parity.py、test_phase_6_11_contracts.py 和 dev-twins-pr-checks.yml。沿用 OpenAPI 與既有 RBAC 來源 | 同一記錄從 UI 動作到 HTTP method、schema、權限、Service、隔離 DB 回讀，再刷新 UI | 兩個前端各列實際呼叫者。錯 method、缺欄位、無權限、標題存在但內容失敗必須被抓到；拒絕寫入的 DB 差異為零 |
+| [x] P0.1 驗收判定 | scripts/twin_scout.py 的角色結果、彙總、診斷與 CLI 出口；Makefile 對應入口 | 必要角色齊全且全部明確成功才回 0。缺資料、錯誤和未執行須可區分並阻擋通過 | 分別跑 audit、scenario、smoke；單角色逾時、空報告、預期 3 卻顯示 13 均不得誤放。合法 0、空態及預期拒絕仍能通過 |
+| [x] P0.2 跨層契約 | 擴充 test_phase_7_1_route_parity.py、test_phase_6_11_contracts.py 和 dev-twins-pr-checks.yml。沿用 OpenAPI 與既有 RBAC 來源 | 同一記錄從 UI 動作到 HTTP method、schema、權限、Service、隔離 DB 回讀，再刷新 UI | 兩個前端各列實際呼叫者。錯 method、缺欄位、無權限、標題存在但內容失敗必須被抓到；拒絕寫入的 DB 差異為零 |
 | [ ] P0.3 採集保全 | mini 主機見第 11 節，Pi 回切見第 7 節。先固定版本、分辨空頁及失敗、持久化，再啟用後續補送 | 斷網重啟後能列出所有已提交項、未完成頁及錯誤 | 狀態卷缺席不得退寫其他位置；不得重複執行採集或跳過未知頁。此階段不自動重送結果不明的 POST |
 | [x] P0.4 mini 唯讀 | 見第 4 節；另存私人清單 | 可重現逐位元組相同比對和失敗清單 | 重疊共享、硬連結、未讀取項不得算成已確認節省；不刪檔 |
 | [ ] P1.1 開發隔離 | 見第 6 節；先配置正式環境，再改 lifespan、Compose、Makefile | dev-core 僅 API、MCP，重載兩次無背景消費 | 隔離環境模擬正式模式啟動一次排程及 Worker；停用時 trigger-downstream 保留既有 503 |
@@ -741,3 +741,27 @@ HF 兩批各收到 10 筆，皆 HTTP 200、saved=0。批次耗時約 33 秒及 1
 | **合計** | **40** | **0** | **40** | **0** | **18** | **9** | **6** | **3** | **2** | **2** |
 
 兩輪皆 0 `ERROR` / 0 `WARNING`，無未明遺失；`saved=0` 全數為既定 Layer 1 / 1.5 / 2 業務規則正常淘汰。
+
+### 2026-12-24 `a03aa038` 最終部署回歸與 P0.3 隔離故障恢復證據
+
+- **PR #688 CI（`8c9099eb`）**：[Run `51498554488`](https://github.com/info-vin/Archon/actions/runs/51498554488) 三大 job 全數 `success`（Backend `pytest, ruff, mypy` 含 `ffmpeg`、Playwright Chromium、`backend_type_health`、`preflight_cross_container`、`phase_audit --offline`；`enduser-ui-fe` `tsc, vitest, test:e2e`；`archon-ui-main` `tsc, vitest, build`）。
+- **Merge & HF 部署（`a03aa038`）**：[Deploy to Hugging Face Spaces `51499912204`](https://github.com/info-vin/Archon/actions/runs/51499912204) `success`；`/health` 回報 `git_sha: "a03aa038"`、`ready: true`、`schema_valid: true`。
+- **公開 Smoke（`a03aa038`）**：`uv run --project python python scripts/twin_scout.py --mode smoke --public-only` → Exit 0（`4 routes + 2 APIs, 0 broken images`）。
+- **正式五角色 Audit 連續三輪（`EXPECTED_FRONTEND_SHA=a03aa038 EXPECTED_API_SHA=a03aa038`，`status=VERIFIED`）**：
+  - 完整三輪原始輸出已永久封存於 `.twin/diagnostics/archive_a03aa038/three_round_audit_a03aa038.log`（`12,085 bytes`），並同步保留 R3 獨立報告 `.twin/diagnostics/archive_a03aa038/report_20261224_113041_469103.md`（因 `twin_scout.py` 預設 Metabolism 自動清除舊報告，故前兩輪單檔未留於根目錄，改以 `three_round_audit_a03aa038.log` 完整保存）。
+  - R1：`report_20261224_112925_400099.md` — `WORKFLOW_SUCCESS`（5/5：`MANAGER=6`, `ADMIN=6`, `SALES=19`, `MARKETING=5`, `AGENT=188`）
+  - R2：`report_20261224_113002_129186.md` — `WORKFLOW_SUCCESS`（5/5）
+  - R3：`report_20261224_113041_469103.md` — `WORKFLOW_SUCCESS`（5/5）
+- **P0.2 Playwright + 隔離 Supabase + 真實 Backend (`18181`) 實機驗證（`a03aa038`，Exit 0，測資已清理）**：
+  - `G12`：`/api/knowledge-items/knowledge-items/{id}` → `404`；`/api/knowledge-items/sources` → `200`。
+  - `G10`（Knowledge）：`GET {item}` (`source_id=iso-p02-src-93aa9cb8`) → `PUT` 更新標題 → `page.reload()` → `GET` 與 DB `archon_sources` 回讀一致（`ISO Source Updated 93aa9cb8`）。
+  - `G11`（Project Documents）：`POST` 建立 (`doc_id=7af4f03d-83e6-4c06-8003-c382032cdabe`) → 空物件 `PUT {}` 回 `422` → `PUT` 更新回 `200` (`success=true`, `document.id` 一致) → `page.reload()` → DB 回讀一致 → `DELETE` `200` → 再 `GET` `404`。
+  - `Task Envelope`：`POST /api/tasks` `200` (`{message, task}`，`task_id=2b20e461-4972-4e5f-8f4f-0d5691928735`) → `PATCH /api/tasks/{id}` `200` → `page.reload()` → DB `archon_tasks.status='doing'`。
+  - `RBAC`：`sales` (`alice@archon.com`) `DELETE /api/knowledge-items/{source_id}` → `403`，DB `archon_sources` 寫入前後 **零差異 (`db_diff=0`)**。
+  - 隔離 Backend 與本機 Supabase 已停止清理。
+- **P0.3 隔離故障恢復回歸（Pi/journal 單元測試，`a03aa038`）**：
+  - 命令：`uv run --project python pytest -v python/tests/server/test_harvest_journal.py python/tests/server/test_pi_runner_storage.py`
+  - 結果：**`26 passed, 2 warnings in 2.08s`**（Exit 0），涵蓋中斷續跑、合法空頁/異常頁區分、POST 遺失不重送、`os._exit` 未提交回滾、查重故障阻擋、403/429/503 停抓、狀態目錄缺失與執行鎖衝突。（註：`test_pi_runner_storage.py` 為 Linux/Pi runner 單元測試，Mac mini 實機排程驗收獨立記錄。）
+- **明確保留的未結案項目**：
+  1. **付費多代理模型**（`marketing_chat`）：未授權，獨立保留待驗。
+  2. **Mac mini 自動觀察**：`2026-12-25` 與 `2026-12-26` `07:21 CST` 尚未到達（Pi 4 維持停用，禁止手動補跑冒充）。
