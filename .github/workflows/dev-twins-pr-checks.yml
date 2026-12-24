@@ -75,7 +75,7 @@ jobs:
         working-directory: .
         run: |
           uv run --directory python python ../scripts/preflight_cross_container.py
-          uv run --directory python python ../scripts/phase_audit.py --offline
+          uv run --project python python scripts/phase_audit.py --offline
 
   frontend:
     name: Frontend (tsc, vitest)
