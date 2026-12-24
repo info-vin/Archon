@@ -19,7 +19,7 @@ concurrency:
 jobs:
   backend:
     name: Backend (pytest, ruff, mypy)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
       run:
@@ -53,6 +53,12 @@ jobs:
       - name: Sync dependencies
         run: uv sync --frozen --group dev --group mcp --group agents --group server
 
+      - name: Install runtime media and browser dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          uv run playwright install --with-deps chromium
+
       - name: Ruff
         run: uv run ruff check
 
@@ -69,7 +75,7 @@ jobs:
         working-directory: .
         run: |
           uv run --directory python python ../scripts/preflight_cross_container.py
-          uv run --directory python python ../scripts/phase_audit.py --offline
+          uv run --project python python scripts/phase_audit.py --offline
 
   frontend:
     name: Frontend (tsc, vitest)
@@ -105,3 +111,38 @@ jobs:
 
       - name: Vitest
         run: pnpm run test:coverage
+
+  archon-ui-main:
+    name: Admin UI (archon-ui-main tsc, vitest, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: archon-ui-main
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: archon-ui-main/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm exec tsc --noEmit
+
+      - name: Vitest
+        run: pnpm run test:run
+
+      - name: Build
+        run: pnpm run build

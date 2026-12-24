@@ -477,6 +477,8 @@ def test_g9_accepts_markdown_newlines_and_duplicate_roles_when_content_matches()
         ("1. 第一項", "第一項", True),
         ("2*3*4", "234", True),
         ("50%", "**50%**", False),
+        ("A <b>B</b>", "A <b>B</b>", True),
+        ("A <b>B</b>", "A B", False),
         ("## 標題", "標題", True),
         ("[報表](https://example.org)", "報表", True),
         ("**50%**", "50%", True),

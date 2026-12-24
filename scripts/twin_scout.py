@@ -1208,7 +1208,8 @@ def _render_markdown_to_visible_text(raw_markdown: str) -> str:
     from bs4 import BeautifulSoup
     from markdown_it import MarkdownIt
 
-    html_str = MarkdownIt("commonmark").render(raw_markdown)
+    # ReactMarkdown escapes raw HTML by default (no rehype-raw); match with html=False.
+    html_str = MarkdownIt("commonmark", {"html": False}).render(raw_markdown)
     soup = BeautifulSoup(html_str, "html.parser")
     for block in soup.find_all(["p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "br", "pre", "blockquote"]):
         block.insert_after(" ")
