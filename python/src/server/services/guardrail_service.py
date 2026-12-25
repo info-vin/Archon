@@ -183,6 +183,45 @@ class GuardrailService:
             issues.append(f"字數超過 {max_chars} 字上限（目前 {len((text or '').strip())} 字）")
         return issues
 
+    @staticmethod
+    def _is_editorial_shape(data_shape: list[str] | None) -> bool:
+        return "editorial" in {s.lower() for s in (data_shape or [])}
+
+    @classmethod
+    def _score_mode_depth(
+        cls,
+        full_lower: str,
+        cfg: BlogQualityConfig,
+        *,
+        is_editorial: bool,
+    ) -> tuple[int, list[str]]:
+        """Score technical depth (arch terms) or editorial structure (BLUF/attribution/takeaways) from SSOT."""
+        if is_editorial:
+            groups = (
+                cfg.bluf_marker_list(),
+                cfg.attribution_marker_list(),
+                cfg.takeaway_marker_list(),
+            )
+            hits = sum(1 for markers in groups if any(m.lower() in full_lower for m in markers))
+            if hits >= cfg.blog_min_editorial_hits:
+                return cfg.blog_score_arch_bonus, []
+            if hits > 0:
+                return (
+                    0,
+                    [f"編輯結構要素偏薄（僅命中 {hits} 項，需至少 {cfg.blog_min_editorial_hits} 項：BLUF／署名方法論／重點摘要）"],
+                )
+            return 0, ["缺少編輯結構要素（BLUF／署名方法論／重點摘要）"]
+
+        arch_hits = sum(1 for term in cfg.arch_term_list() if term.lower() in full_lower)
+        if arch_hits >= cfg.blog_min_arch_hits:
+            return cfg.blog_score_arch_bonus, []
+        if arch_hits > 0:
+            return (
+                max(1, cfg.blog_score_arch_bonus // 3),
+                [f"技術架構邊界偏薄（僅命中 {arch_hits} 項工程名詞，需至少 {cfg.blog_min_arch_hits} 項）"],
+            )
+        return 0, ["缺少具體系統邊界或工程實作機制（如 API、冪等、DLQ、RAG、Schema）"]
+
     @classmethod
     def score_b2b_article(
         cls,
@@ -191,6 +230,7 @@ class GuardrailService:
         *,
         context_text: str = "",
         config: BlogQualityConfig | None = None,
+        data_shape: list[str] | None = None,
     ) -> tuple[int, list[str]]:
         """Score a B2B article (0-100) using E-E-A-T structure, grounding, and negative-boundary checks."""
         cfg = config or BlogQualityConfig()
@@ -210,19 +250,18 @@ class GuardrailService:
         else:
             score = cfg.blog_score_base
 
-        arch_hits = sum(1 for term in cfg.arch_term_list() if term.lower() in full_lower)
-        if arch_hits >= cfg.blog_min_arch_hits:
-            score += cfg.blog_score_arch_bonus
-        elif arch_hits > 0:
-            score += max(1, cfg.blog_score_arch_bonus // 3)
-            reasons.append(f"技術架構邊界偏薄（僅命中 {arch_hits} 項工程名詞，需至少 {cfg.blog_min_arch_hits} 項）")
-        else:
-            reasons.append("缺少具體系統邊界或工程實作機制（如 API、冪等、DLQ、RAG、Schema）")
+        is_editorial = cls._is_editorial_shape(data_shape)
+        depth_bonus, depth_reasons = cls._score_mode_depth(
+            full_lower, cfg, is_editorial=is_editorial
+        )
+        score += depth_bonus
+        reasons.extend(depth_reasons)
 
         neg_hits = sum(1 for term in cfg.negative_boundary_list() if term.lower() in full_lower)
         if neg_hits >= cfg.blog_min_negative_hits:
             score += cfg.blog_score_negative_bonus
         else:
+            score -= cfg.blog_score_negative_bonus // 2
             reasons.append("缺少『何時不該導入／維運代價』等負向邊界條件")
 
         issues = cls.find_b2b_quality_issues(full_text, context_text=context_text, config=cfg)
@@ -246,6 +285,10 @@ class GuardrailService:
         else:
             score = min(score, cfg.blog_max_ungrounded_score)
 
+        # Layer 1 editorial checks are structural floors only; reserve >88 for Layer 2 / human review.
+        if is_editorial:
+            score = min(score, cfg.blog_max_ungrounded_score)
+
         return max(0, min(100, score)), reasons
 
     @staticmethod
@@ -253,17 +296,30 @@ class GuardrailService:
         content: str,
         *,
         data_shape: list[str] | None = None,
+        config: BlogQualityConfig | None = None,
     ) -> list[str]:
-        """Advisory check for visual B2B marketing blog structure (supports Mermaid and HTTP(S) image links)."""
+        """Advisory check for visual/editorial B2B blog structure using SSOT config markers."""
+        cfg = config or BlogQualityConfig()
         text = content or ""
         lower = text.lower()
         shapes = {s.lower() for s in (data_shape or [])}
         text_only = shapes == {"text_only"}
+        is_editorial = GuardrailService._is_editorial_shape(data_shape)
         has_mermaid = "```mermaid" in lower
         has_image_link = bool(re.search(r"!\[[^\]]*\]\(https?://[^)\s]+\)", text))
         gaps: list[str] = []
+
         if not text_only and not (has_mermaid or has_image_link):
             gaps.append("缺少 Mermaid 或已驗證圖片連結之視覺流程／架構圖")
+        if is_editorial:
+            if not any(m.lower() in lower for m in cfg.bluf_marker_list()):
+                gaps.append("缺少開頭 BLUF／重點結論")
+            if not any(m.lower() in lower for m in cfg.attribution_marker_list()):
+                gaps.append("缺少撰稿署名或統計方法／資料來源說明")
+            if not any(m.lower() in lower for m in cfg.takeaway_marker_list()):
+                gaps.append("缺少 Key Takeaways／核心重點摘要")
+            return gaps
+
         if not ("|" in text and ("---" in text or ":---" in text)):
             gaps.append("缺少 Markdown 可掃讀對照表格")
         if not (("as-is" in lower and "to-be" in lower) or "導入前後" in text):

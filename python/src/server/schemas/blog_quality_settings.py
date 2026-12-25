@@ -15,6 +15,7 @@ class BlogQualityConfig(BaseModel):
     blog_candidate_fallback_limit: int = Field(default=3, alias="BLOG_CANDIDATE_FALLBACK_LIMIT")
     blog_enable_search_grounding: bool = Field(default=True, alias="BLOG_ENABLE_SEARCH_GROUNDING")
     blog_min_arch_hits: int = Field(default=2, alias="BLOG_MIN_ARCH_HITS")
+    blog_min_editorial_hits: int = Field(default=3, alias="BLOG_MIN_EDITORIAL_HITS")
     blog_min_negative_hits: int = Field(default=1, alias="BLOG_MIN_NEGATIVE_HITS")
     blog_min_evidence_hits: int = Field(default=2, alias="BLOG_MIN_EVIDENCE_HITS")
     blog_score_stub: int = Field(default=30, alias="BLOG_SCORE_STUB")
@@ -55,6 +56,18 @@ class BlogQualityConfig(BaseModel):
         default="實測,案例,上線,紀錄,數據",
         alias="BLOG_EVIDENCE_TERMS",
     )
+    blog_bluf_markers: str = Field(
+        default="重點結論,BLUF,核心結論",
+        alias="BLOG_BLUF_MARKERS",
+    )
+    blog_takeaway_markers: str = Field(
+        default="Key Takeaways,核心重點摘要,重點摘要",
+        alias="BLOG_TAKEAWAY_MARKERS",
+    )
+    blog_attribution_markers: str = Field(
+        default="撰稿,數據查核,統計方法,資料來源",
+        alias="BLOG_ATTRIBUTION_MARKERS",
+    )
 
     @staticmethod
     def split_terms(raw_terms: str) -> list[str]:
@@ -72,6 +85,15 @@ class BlogQualityConfig(BaseModel):
 
     def template_leak_list(self) -> list[str]:
         return self.split_terms(self.blog_template_leak_terms)
+
+    def bluf_marker_list(self) -> list[str]:
+        return self.split_terms(self.blog_bluf_markers)
+
+    def takeaway_marker_list(self) -> list[str]:
+        return self.split_terms(self.blog_takeaway_markers)
+
+    def attribution_marker_list(self) -> list[str]:
+        return self.split_terms(self.blog_attribution_markers)
 
     def compute_eeat_score(self, scores: dict[str, object]) -> int:
         """Compute weighted 0-100 E-E-A-T score from 1-5 dimension ratings."""

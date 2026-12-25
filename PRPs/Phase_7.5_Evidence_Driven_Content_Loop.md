@@ -125,7 +125,7 @@ flowchart LR
 ### Wave 3：端到端閉環與人工放行（Business Outcome）
 - [ ] 至少完成 **3 篇** 基於真實 `git-case-<sha>` 的完整端到端文章（對照既有失敗範例重製，不含任何未佐證 `%` 或錯誤 ROI 算術），且由人類**親自審核願意按發布（`published`）**。
 - [ ] 該 3 篇發布後，系統將其結構特徵與 `source_id` 寫回既有 `style-lesson-*`；退件時留存結構化退件原因且不觸發無上限重寫。
-- [ ] Telegram 預演通過 `b2b-content-hygiene` 技能（`preflight_telegram.py --dry-run`）。
+- [x] Telegram 預演通過 `b2b-content-hygiene` 技能（`preflight_telegram.py --dry-run`：`html_chunks=1, swiss_png=261556B, swiss_pdf=391123B, editorial_png=188525B`，退出碼 `0`）。
 - [ ] **正式結案硬指標**：連續 **2 天** 觀察期內，自動排程在「無真實 `Evidence Pack`」時 **0 次起稿（0 生成 Token）**，不再持續把套殼文塞進 `draft`。
 
 ---

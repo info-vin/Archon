@@ -492,3 +492,75 @@ def test_find_visual_structure_gaps_accepts_https_image_and_respects_text_only()
 
     gaps_text_only = GuardrailService.find_visual_structure_gaps(no_visual, data_shape=["text_only"])
     assert gaps_text_only == []
+
+
+def test_find_visual_structure_gaps_editorial_mode_uses_ssot_markers() -> None:
+    """Editorial mode requires BLUF, attribution, takeaways, and visual link instead of rigid table."""
+    editorial_ok = (
+        "> **重點結論（BLUF）**：月度統計顯示問題集中於隔離與契約。\n\n"
+        "*撰稿／數據查核：Archon 團隊｜統計方法：近 3 個月真實紀錄。*\n\n"
+        "![月度數據](https://example.com/editorial.png)\n\n"
+        "### 核心重點摘要（Key Takeaways）\n- 重點一"
+    )
+    assert GuardrailService.find_visual_structure_gaps(editorial_ok, data_shape=["editorial"]) == []
+
+    missing_all = "一段沒有結論、沒有署名、沒有摘要、也沒有圖的普通文字。"
+    gaps = GuardrailService.find_visual_structure_gaps(missing_all, data_shape=["editorial"])
+    assert len(gaps) == 4
+
+
+def test_score_b2b_article_separates_technical_and_editorial_modes() -> None:
+    """Editorial mode scores BLUF/attribution/takeaways instead of requiring backend arch terms."""
+    cfg = BlogQualityConfig()
+    plain_filler = "這是一個純主管視角的營運觀察，記錄團隊過去三個月的真實協作與止損過程。" * 25
+    editorial_body = (
+        "> **重點結論（BLUF）**：過去三個月實測顯示維護量上升 3 倍，實測案例與數據紀錄如下。\n"
+        "*撰稿／數據查核：Archon 團隊｜統計方法：真實變更紀錄。*\n"
+        f"{plain_filler}\n"
+        "### 核心重點摘要（Key Takeaways）\n- 若異常次數為零則不需要重構。"
+    )
+    tech_score, tech_reasons = GuardrailService.score_b2b_article(
+        "月度營運觀察", editorial_body, context_text="3 倍 實測", config=cfg
+    )
+    ed_score, ed_reasons = GuardrailService.score_b2b_article(
+        "月度營運觀察", editorial_body, context_text="3 倍 實測", config=cfg, data_shape=["editorial"]
+    )
+    assert ed_score > tech_score
+    assert ed_score == 88
+    assert tech_score == 85
+    assert ed_reasons == []
+    assert any("工程實作機制" in r for r in tech_reasons)
+
+    # Reverse proof 1: missing 1 of 3 editorial elements (2/3) must NOT earn full editorial bonus
+    two_of_three = (
+        "> **重點結論（BLUF）**：過去三個月實測顯示維護量上升 3 倍，實測案例與數據紀錄如下。\n"
+        f"{plain_filler}\n"
+        "### 核心重點摘要（Key Takeaways）\n- 若異常次數為零則不需要重構。"
+    )
+    partial_score, partial_reasons = GuardrailService.score_b2b_article(
+        "月度營運觀察", two_of_three, context_text="3 倍 實測", config=cfg, data_shape=["editorial"]
+    )
+    assert partial_score < ed_score
+    assert any("僅命中 2 項" in r for r in partial_reasons)
+
+    # Reverse proof 2: editorial article missing BLUF/attribution/takeaways loses the editorial bonus
+    plain_body = f"過去三個月維護量上升 3 倍，實測案例與數據紀錄顯示異常為零則不需要重構。\n{plain_filler}"
+    plain_score, plain_reasons = GuardrailService.score_b2b_article(
+        "月度營運觀察", plain_body, context_text="3 倍 實測", config=cfg, data_shape=["editorial"]
+    )
+    assert plain_score <= partial_score < ed_score
+    assert any("編輯結構要素" in r for r in plain_reasons)
+
+    # Reverse proof 3: missing negative boundary applies half-bonus penalty so it stays strictly < 85
+    no_neg_body = (
+        "> **重點結論（BLUF）**：過去三個月實測顯示維護量上升 3 倍，實測案例與數據紀錄如下。\n"
+        "*撰稿／數據查核：Archon 團隊｜統計方法：真實變更紀錄。*\n"
+        f"{plain_filler}\n"
+        "### 核心重點摘要（Key Takeaways）\n- 建議立即全面導入。"
+    )
+    no_neg_score, no_neg_reasons = GuardrailService.score_b2b_article(
+        "月度營運觀察", no_neg_body, context_text="3 倍 實測", config=cfg, data_shape=["editorial"]
+    )
+    assert no_neg_score == 78
+    assert no_neg_score < cfg.blog_min_send_score
+    assert any("負向邊界" in r for r in no_neg_reasons)
