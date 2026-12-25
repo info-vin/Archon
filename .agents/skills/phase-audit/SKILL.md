@@ -32,8 +32,7 @@ description: 階段目標完整性稽核 (Phase Audit)。當啟動新階段、�
 - **Git 狀態對齊**: 必須先確認地端與遠端同步，執行 `run_shell_command("git fetch origin && git status")` 確認落差。
 - **拉取最新代碼**: 若有落後，執行 `run_shell_command("git pull --rebase origin <當前分支名稱>")` 進行乾淨的合併。
 - **檢查變更歷史**: 執行 `run_shell_command("git log -n 5 --oneline")` 確認最新變更，並檢查是否有未追蹤的垃圾檔案。
-- **巨型檔案巡邏 (Monolith Check)**: 執行 Python 腳本掃描超過 400 行的源碼檔案，預防 God Object 產生。
-  - *Script 範例*: 遍歷 `src/` 目錄，找出行數大於 400 的 `.py`, `.ts`, `.tsx` 檔案。
+- **巨型檔案巡邏 (Monolith Check)**: 直接執行 `make phase-audit`（復用現有 `scripts/phase_audit.py`），檢查是否有超過 400 行的源碼檔案與既定架構紅線，不另寫臨時 Python 腳本掃描。
 
 ### Step 4: 產出報告與行動提案 (Gap Report & Action)
 彙整所有發現，並主動向使用者提出修復計畫：
