@@ -129,6 +129,7 @@ class NotificationConfig(BaseModel):
     youtube_video_bufsize: str = Field(default="9000k", alias="YOUTUBE_VIDEO_BUFSIZE")
     youtube_video_crf: int = Field(default=19, alias="YOUTUBE_VIDEO_CRF")
     youtube_storage_bucket: str = Field(default="archon_documents", alias="YOUTUBE_STORAGE_BUCKET")
+    blog_assets_bucket: str = Field(default="blog_assets", alias="BLOG_ASSETS_BUCKET")
 
     @model_validator(mode="before")
     @classmethod
@@ -144,6 +145,7 @@ class NotificationConfig(BaseModel):
                 "PROMO_VIDEO_ENABLED",
                 "YOUTUBE_UPLOAD_ENABLED",
                 "YOUTUBE_PRIVACY_STATUS",
+                "BLOG_ASSETS_BUCKET",
                 "TELEGRAM_ALLOWED_CHAT_IDS",
                 "TELEGRAPH_API_URL",
                 "TELEGRAPH_ACCESS_TOKEN",

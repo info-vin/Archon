@@ -151,6 +151,7 @@ class TelegramBotGateway:
         ai_score: int | None = None,
         key_points: list[str] | None = None,
         used_references: list[str] | None = None,
+        image_url: str | None = None,
     ) -> bool:
         """Send an A+B hybrid Telegram approval card with red-flag audit and Instant View preview."""
         cfg = await self.get_config()
@@ -186,6 +187,7 @@ class TelegramBotGateway:
             ai_score=ai_score,
             key_points=key_points,
             used_references=used_references,
+            image_url=image_url,
             payload=payload,
             config=cfg,
         ):

@@ -84,11 +84,12 @@ async def test_generate_branded_cover_url_uploads_editorial_png_and_returns_publ
     sb = MagicMock()
     bucket = MagicMock()
     bucket.upload.return_value = {"Key": "blog_covers/cover_123.png"}
-    bucket.get_public_url.return_value = "https://example.supabase.co/storage/v1/object/public/archon_documents/blog_covers/cover_123.png"
+    bucket.get_public_url.return_value = "https://example.supabase.co/storage/v1/object/public/blog_assets/blog_covers/cover_123.png"
     sb.storage.from_.return_value = bucket
 
     with patch("src.server.services.system.briefing_renderer.render_briefing_assets", new=AsyncMock(return_value=(b"\x89PNGfake", b"%PDF"))):
         url = await generate_branded_cover_url(sb, "台灣製造業 AI 落地", "摘要", fallback_url="https://fallback.test/img.png")
 
     assert url.startswith("https://example.supabase.co/")
+    sb.storage.from_.assert_called_with("blog_assets")
     bucket.upload.assert_called_once()

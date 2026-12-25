@@ -250,7 +250,7 @@ async def generate_branded_cover_url(
         png_bytes, _ = await render_briefing_assets(payload, BriefingTheme.EDITORIAL)
         if not png_bytes:
             return fallback_url
-        bucket = NotificationConfig().youtube_storage_bucket
+        bucket = NotificationConfig().blog_assets_bucket
         await asyncio.to_thread(
             lambda: supabase_client.storage.from_(bucket).upload(
                 object_path, png_bytes, {"content-type": "image/png", "upsert": "true"}

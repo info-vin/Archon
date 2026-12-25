@@ -126,6 +126,29 @@ def build_blog_card_payload(
     }
 
 
+async def _fetch_public_hero_image(image_url: str | None, post_id: str) -> tuple[bytes, str] | None:
+    """Download a verified https:// hero image for Telegram approval cards; return None on fallback."""
+    url = (image_url or "").strip()
+    if not url.startswith("https://"):
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            resp = await client.get(url)
+        if resp.status_code != 200 or not resp.content:
+            return None
+        data = resp.content
+        if data[:8] == b"\x89PNG\r\n\x1a\n":
+            return data, f"blog_hero_{post_id[:8]}.png"
+        if data[:3] == b"\xff\xd8\xff":
+            return data, f"blog_hero_{post_id[:8]}.jpg"
+        if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            return data, f"blog_hero_{post_id[:8]}.webp"
+        return None
+    except Exception as err:
+        logger.debug(f"TelegramBlogHandlers: hero image fetch failed, fallback to BMC: {err}")
+        return None
+
+
 async def send_editorial_approval_photo(
     *,
     post_id: str,
@@ -137,8 +160,9 @@ async def send_editorial_approval_photo(
     used_references: list[str] | None,
     payload: dict[str, Any],
     config: NotificationConfig,
+    image_url: str | None = None,
 ) -> bool:
-    """Render Internal BMC PNG preview for approval decision and send via telegram_service.send_photo."""
+    """Send the article's public hero PNG when available, falling back to Internal BMC preview."""
     try:
         from datetime import UTC, datetime, timedelta
 
@@ -150,29 +174,36 @@ async def send_editorial_approval_photo(
         from .briefing_renderer import BriefingTheme, render_briefing_assets
         from .telegram_service import telegram_service
 
-        roi_summary = ""
-        try:
-            sb = get_supabase_client()
-            lookback_hours = load_settings_model(SchedulerConfig, sb).market_report_fallback_hours
-            since_iso = (datetime.now(UTC) - timedelta(hours=lookback_hours)).isoformat()
-            roi_summary = build_daily_roi_summary(sb, since_iso, max(1, len(used_references or []))).strip()
-        except Exception:
+        hero = await _fetch_public_hero_image(image_url, post_id)
+        if hero is not None:
+            png_bytes, filename = hero
+        else:
             roi_summary = ""
+            try:
+                sb = get_supabase_client()
+                lookback_hours = load_settings_model(SchedulerConfig, sb).market_report_fallback_hours
+                since_iso = (datetime.now(UTC) - timedelta(hours=lookback_hours)).isoformat()
+                roi_summary = build_daily_roi_summary(sb, since_iso, max(1, len(used_references or []))).strip()
+            except Exception:
+                roi_summary = ""
 
-        deck = build_bmc_deck_payload(
-            target_title=title,
-            references=used_references,
-            key_points=key_points,
-            roi_summary=roi_summary,
-            config=config,
-        )
-        png_bytes, _ = await render_briefing_assets(deck, BriefingTheme.BMC, config=config)
+            deck = build_bmc_deck_payload(
+                target_title=title,
+                references=used_references,
+                key_points=key_points,
+                roi_summary=roi_summary,
+                config=config,
+            )
+            png_bytes, _ = await render_briefing_assets(deck, BriefingTheme.BMC, config=config)
+            filename = f"bob_bmc_{post_id[:8]}.png"
         sent = await send_photo_with_overflow_text(
             telegram_service,
             png_bytes,
             caption=str(payload.get("text") or ""),
-            filename=f"bob_bmc_{post_id[:8]}.png",
+            filename=filename,
+            parse_mode=str(payload.get("parse_mode") or ""),
             reply_markup=payload.get("reply_markup"),
+            config=config,
         )
         msg_id = getattr(telegram_service, "last_sent_message_id", None)
         if sent and msg_id is not None and config.telegram_chat_id:

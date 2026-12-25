@@ -143,12 +143,49 @@ async def test_bob_editorial_approval_sends_png_and_post_approve_pdf() -> None:
             ai_score=90,
             key_points=["重點一"],
             used_references=["來源一"],
-            payload={"text": long_text, "reply_markup": {"inline_keyboard": []}},
+            payload={"text": long_text, "parse_mode": "HTML", "reply_markup": {"inline_keyboard": []}},
             config=cfg,
         )
     assert sent is True
     mock_photo.assert_awaited_once()
-    mock_msg.assert_awaited_once_with(long_text, parse_mode="")
+    assert mock_photo.await_args.kwargs["parse_mode"] == "HTML"
+    mock_msg.assert_awaited_once_with(long_text, parse_mode="HTML")
+
+
+@pytest.mark.asyncio
+async def test_bob_editorial_approval_prefers_public_hero_png_over_bmc() -> None:
+    cfg = NotificationConfig()
+    fake_png = b"\x89PNG\r\n\x1a\nfakehero"
+    mock_resp = MagicMock(status_code=200, content=fake_png)
+    mock_client = AsyncMock()
+    mock_client.get = AsyncMock(return_value=mock_resp)
+    mock_client_cm = AsyncMock()
+    mock_client_cm.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client_cm.__aexit__ = AsyncMock(return_value=False)
+
+    with (
+        patch("src.server.services.system.telegram_blog_handlers.httpx.AsyncClient", return_value=mock_client_cm),
+        patch("src.server.services.system.briefing_renderer.render_briefing_assets", new_callable=AsyncMock) as mock_bmc,
+        patch.object(telegram_service, "send_photo", new_callable=AsyncMock, return_value=True) as mock_photo,
+    ):
+        sent = await send_editorial_approval_photo(
+            post_id="12345678-aaaa-bbbb-cccc-1234567890ab",
+            title="編輯風測試",
+            excerpt="摘要",
+            content="正文",
+            ai_score=88,
+            key_points=["重點一"],
+            used_references=["來源一"],
+            image_url="https://example.supabase.co/storage/v1/object/public/blog_assets/editorial/test.png",
+            payload={"text": "<b>測試</b>", "parse_mode": "HTML", "reply_markup": {"inline_keyboard": []}},
+            config=cfg,
+        )
+    assert sent is True
+    mock_bmc.assert_not_awaited()
+    mock_photo.assert_awaited_once()
+    assert mock_photo.await_args.args[0] == fake_png
+    assert mock_photo.await_args.kwargs["parse_mode"] == "HTML"
+    assert mock_photo.await_args.kwargs["filename"] == "blog_hero_12345678.png"
 
     mock_sb = MagicMock()
     mock_sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(

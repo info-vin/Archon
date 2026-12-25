@@ -213,6 +213,7 @@ class BlogGenerator(BaseRepository):
                 content=str(new_post["content"]), ai_score=raw_score if isinstance(raw_score, int) else None,
                 key_points=[str(p) for p in raw_points] if isinstance(raw_points, list) else None,
                 used_references=[str(r) for r in raw_refs] if isinstance(raw_refs, list) else None,
+                image_url=str(new_post.get("image_url") or "") or None,
             )
         except Exception as tg_err:
             logger.warning(f"BlogGenerator: Failed to send Telegram blog approval card: {tg_err}")
