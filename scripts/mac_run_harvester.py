@@ -72,9 +72,14 @@ for line in config.read_text().splitlines():
         "ARCHON_INTERNAL_TOKEN",
         "GROK_HARVESTER_KEYWORDS",
         "CRAWLER_104_AREA_CODES",
+        "HARVESTER_MAX_TOTAL_JOBS",
     }:
         raise SystemExit("Expected an allowed KEY=value entry in the harvester config")
     os.environ[key] = value.strip()
+if "HARVESTER_MAX_TOTAL_JOBS" in os.environ:
+    max_total_jobs = os.environ["HARVESTER_MAX_TOTAL_JOBS"]
+    if not re.fullmatch(r"[0-9]+", max_total_jobs) or int(max_total_jobs) <= 0:
+        raise SystemExit("HARVESTER_MAX_TOTAL_JOBS must be a positive integer")
 os.environ["HARVESTER_STATE_DIR"] = str(state)
 os.execl(
     sys.executable,
@@ -83,8 +88,6 @@ os.execl(
     "scripts/grok_vm_lead_harvester.py",
     "--batch-size",
     "10",
-    "--max-total",
-    "20",
     "--ingest-timeout",
     "180",
 )

@@ -41,6 +41,10 @@ mini 的 LaunchAgent 退出 0，07:21 啟動，07:25:12 完成。兩批各收到
 
 唯讀比對 SQLite `items` 當日已分批的 URL 與 `archon_logs` 來源 `job_board_service_triage`（UTC 12/24 23:21 至 23:26，不含終點）。兩邊各 20 筆，逐 URL 含出現次數完全吻合，20 個唯一 URL，unknown=0。按 stage 分為 layer1_5_hard_filter 13 筆、layer2_llm_judge 4 筆、layer2_dual_track_filter 3 筆。此為階段統計，與下方細項分類分列。
 
+### 2026-12-25　第三日升量設定
+
+依使用者決定，12/26 07:21 起以 mini 私有設定 HARVESTER_MAX_TOTAL_JOBS=50 限制本輪採集量，維持單工、每批 10、逾時 180 秒。升量持續至另行調整。原 trial-a0b23cc0 目錄內僅更新 mac_run_harvester.py，SHA-256 為 ecf180cab23ac8c6510184e01a71f5033c13842592f64772ee31709d3fecd29b，原檔備份在 ~/archon-harvester/runner-before-50-20261225.py。沿用 02a99fdd 的共用載入器，未指定上限時依關鍵字數 × 每頁上限 × 頁數推算（目前 4 × 32 × 3 = 384），故升量期間須保留明確上限。已攔截實機 exec 並驗證載入器讀得 50，未啟動採集。第三日自動結果與重啟續跑仍待驗。
+
 ## 104 交接與回切
 
 以下是初次交接及回切程序。現有 mini 已接手，日常觀察不重做切換。
@@ -50,7 +54,7 @@ mini 的 LaunchAgent 退出 0，07:21 啟動，07:25:12 完成。兩批各收到
 1. 在 Late 2012 Intel mini 上先確認可用磁碟、備份、網路、睡眠及斷電重啟行為。先用無正式憑證的環境驗證 Python 3.12、curl_cffi、TLS 和 SQLite。若 Catalina 上依賴或系統維護有問題，優先評估獨立外接 SSD 開機的受維護 x86_64 Linux，保留原系統與私人資料。需確認能接受切換開機系統。若必須維持 macOS，另做 launchd 入口，驗證掛載卷識別、可寫性及 Python fcntl 排他鎖。現有 runner 依賴 Linux 的 findmnt、flock 和獨立 ext4，不能直接照搬。
 2. 沿用 scripts/grok_vm_lead_harvester.py 和 scripts/harvest_journal.py。以專用帳戶執行固定 SHA 的乾淨版本，憑證放在 repo 外。正式入口強制驗證 HARVESTER_STATE_DIR，缺卷、錯卷、無法寫入或鎖被占用時禁止啟動第二份採集。SQLite 放本機持久卷。先用錄製的測試資料驗證重啟、查重故障及 POST 遺失回應，再錯開 Pi 做小量 --dry-run。此旗標跳過遠端查重及日誌資料庫，不能證明寫入安全。
 3. 先部署查重失敗回 503 的 API，確認 /health 就緒。停 Pi cron，等舊程序退出，核對最後一批 URL、回執和下游執行結果。有未結案狀態就先對帳，禁止以空白 SQLite 重跑同一天。若已有同版日誌，停寫後用 SQLite 備份並驗證完整性，只交給一台機器。兩台的本機鎖無法互斥。
-4. 下一個台北日才啟用 mini 唯一排程。由 .github/workflows/hf-restart.yml 換算時間（目前台北 07:21），保留 /health 等待。單工、每批 10、每日最多 20、寫入逾時 180 秒。連續三日依下列規則對帳，另驗證重啟後能續跑。遇到 429、查重失敗、未明 POST 或重複下游就停止升量。P2.1 回執完成前禁止自動重送未明寫入。
+4. 下一個台北日才啟用 mini 唯一排程。由 .github/workflows/hf-restart.yml 換算時間（目前台北 07:21），保留 /health 等待。單工、每批 10、前兩日每日上限 20、第三日起上限 50、寫入逾時 180 秒。連續三日依下列規則對帳，另驗證重啟後能續跑。遇到 429、查重失敗、未明 POST 或重複下游就停止升量。P2.1 回執完成前禁止自動重送未明寫入。
 5. 回切時先停 mini 並確認程序退出，核對或移交最新日誌及未明批次，再恢復 Pi 的已驗證版本及唯一排程。無法確認 mini 是否仍在執行時先告警，保持停跑。
 
 每輪核對 run_id、版本、頁進度、抓取、收到、寫入、拒絕、失敗原因、HTTP 狀態、耗時與下游處理。查重失敗不得當成空集合。確認沒有重複 URL、漏報或新增 SalesBot 429，已儲存批次有對應下游結果。未明寫入保留待查。重啟後比對待處理、在途、已完成、明確失敗與唯一項總數。
