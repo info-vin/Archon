@@ -14,12 +14,12 @@
 2. 查 migration 與實庫的唯一約束及既有重複資料。JobBoardService 目前先查再 insert，無法單靠預查保證併發去重。確認業務唯一鍵與租戶範圍後才補缺少的唯一索引。對同批重送以穩定 run_id + batch_id 記錄處理狀態及結果，成功重播回原結果，執行中不可再次呼叫 LLM。downstream 依 run_id 去重，保留部分批次成功也會觸發的語意。
 3. 每個 PR 檢視 git diff --stat 與 git diff --check，按 .github/workflows/dev-twins-pr-checks.yml 執行相關檢查，重點為 python/tests/server/test_phase_5_23_leads_ingest.py、重送、逾時與停用排程。先確認 mini 固定版本，再合併 dev/twins。deploy-hf.yml 對僅改 migration、PRPs 或 Markdown 的 push 會略過，SQL 需獨立套用並記錄。確認 HF build SHA 對應來源提交、健康及新端點契約後才切 mini。回退順序為暫停 mini LaunchAgent、確認程序退出並切回上一版採集程式、必要時回退 HF，保留已寫入資料並對帳後才恢復。
 
-## P2.1-A　現況與上線前置門檻（已實作離線版，尚未部署）
+## P2.1-A　現況與上線前置門檻（已部署）
 
 - **已實作範圍**：服務端回執（`lead_receipts` + `execute_with_receipt`）已覆蓋帶 ID 的 `/internal/leads/ingest` 與 `/internal/leads/trigger-downstream`（無 ID 舊請求不防重），並完成 G13（技術失敗拋 `LeadTriageError` 回 503、不寫成功回執）與 G14（部分成功觸發一次下游、全零不觸發、下游失敗不掩蓋原 503）。
 - **上線啟用前置門檻（不阻止 P2.1-B 隔離開發）**：先完成隔離實庫驗證與 CI，再依序套用正式 SQL、部署 HF（核對 build SHA）與切換 Mini（沿用上方發布/回退順序）。
 
-## P2.1-B（G15）Mini 自動恢復與安全補送計畫（規劃中）
+## P2.1-B（G15）Mini 自動恢復與安全補送（已部署，待實機觀察）
 
 **分工**：Gemini 實作與自驗；Codex 唯讀審查。
 
@@ -28,8 +28,8 @@
    - 發送 `POST` 前於 SQLite **同一交易**原子保存 `run_id`、`batch_id` 關聯與原始請求 `payload`（不於本機另算雜湊，不 import 後端）；`ingest` 傳 `run_id` 與 `batch_id`，`trigger-downstream` 只傳 `run_id`（`batch` 標記由服務端決定）。
    - 跨日重啟沿用未完成 `day` 與既有 `run_id`/`batch_id`；舊無 ID 未知 `POST` 不可補造 ID，維持不自動重送。
    - `HarvestJournal.begin()` 改為先對帳未明 `POST`，再決定是否阻擋。
-2. **單一查詢方案（規劃中，尚未實作）**：
-   - 規劃新增受 `_require_internal_token` 驗證的只讀查詢端點 `POST /internal/leads/receipt-status`（同時適用 `ingest` 與 `trigger-downstream`，沿用現有 schema，由服務端單一計算並驗證原 `payload` 一致性）。
+2. **單一查詢方案（已實作離線與隔離實庫版）**：
+   - 新增受 `_require_internal_token` 驗證的只讀查詢端點 `POST /internal/leads/receipt-status`（同時適用 `ingest` 與 `trigger-downstream`，沿用現有 schema，由服務端單一計算並驗證原 `payload` 一致性）。
 3. **狀態分支與安全補送規則（嚴禁盲重試）**：
    - **僅當**確認新版 HF、查詢明確回傳 `not_found`、原請求有 ID 且內容一致、且無未知扣費時，才允許有界原鍵補送。
    - HTTP 404/503/timeout/無法辨識**絕不**當作 `not_found`，僅有界重查；`pending` 只查不送；重查耗盡轉人工對帳。
@@ -50,4 +50,9 @@
 - **P2.1-B（G15）離線與本機隔離實庫驗證（2026-12-25）**：
   - **實作範圍**：新增只讀查詢端點 `POST /internal/leads/receipt-status`（共用 `RECEIPT_PROTOCOL_VERSION`、`DOWNSTREAM_BATCH_ID`、`build_downstream_receipt_payload` 與 `compute_payload_hash`）；`harvest_journal.py` 相容遷移 `runs.run_id`、`batches.run_id`、`batches.batch_id`、`batches.retry_count`、`batches.replay_blocked`；`grok_vm_lead_harvester.py` 支援 `HARVESTER_AUTO_REPLAY`（預設關閉）、首次發送前協議探針、有界原鍵補送一次及 `409`/`5xx`/`pending` 阻擋重送。
   - **實測數據**：含 `test_lead_replay.py` 共 **`141 passed, 3 warnings in 1.27s`（exit code 0）**；`ruff check` 通過（exit code 0）；`mypy` 通過（`319` 檔 0 錯誤）；`phase_audit.py --offline` 通過（exit code 0）；本機隔離 Supabase 實庫腳本 `python -m scripts.verify_lead_receipts` 通過（驗證併發 `409`、同 ID 重播、異內容 `409`、`receipt-status` 兩 action / `pending` / `not_found` 與資料清理）。
-  - **待辦**：尚未部署至正式/HF 環境與 Mac mini LaunchAgent；實機觀察與 ROI 實測待上線後補齊，故 `P2.1` 維持未勾選。
+  - **待辦**：`12/26` 自動採集與 DB/下游/用量對帳、ROI 實測待驗，故 `P2.1` 維持未勾選。
+- **P2.1 正式部署紀錄（2026-12-25）**：
+  - **PR #690（`62408ea4`）**：三項 CI（`51746223397`）通過並合併至 `dev/twins`。
+  - **正式 SQL**：`lead_receipts` PK（`['action', 'run_id', 'batch_id']`）、RLS 與權限（`anon`/`authenticated` 無權、`service_role` 可讀寫）已驗。
+  - **HF 部署**：run `51747110176`（`62408ea4`）`/health` 回傳 `ready=true`、`schema_valid=true`。
+  - **Mac mini 部署**：`trial-62408ea4` 四檔 SHA256 一致、真實 `verify_receipt_protocol`（`not_found`）通過；備份於 `~/archon-harvester/backups/20261225T072945Z`；LaunchAgent 為 `waiting`（`07:21`、`HARVESTER_MAX_TOTAL_JOBS=50`、`HARVESTER_AUTO_REPLAY=true`），未手跑採集。
