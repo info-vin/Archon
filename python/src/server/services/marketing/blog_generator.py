@@ -19,6 +19,7 @@ from .blog_research_audit import (
     build_daily_research_context,
     evaluate_eeat_judge,
     fetch_expert_style_context,
+    has_grounded_evidence_pack,
     resolve_daily_candidates,
     score_and_rewrite_draft,
 )
@@ -225,7 +226,6 @@ class BlogGenerator(BaseRepository):
                 return f"Skipped duplicate daily market report (existing post: {existing_post_id})."
 
             from src.server.schemas.blog_quality_settings import BlogQualityConfig
-            from src.server.services.settings_service import load_settings_model
 
             blog_config = load_settings_model(BlogQualityConfig, self.supabase_client)
             sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
@@ -239,6 +239,9 @@ class BlogGenerator(BaseRepository):
             failed_attempts: list[tuple[str, int, list[str]]] = []
             for company_label, cand_desc in candidates:
                 full_context = await build_daily_research_context(cand_desc, self._get_expert_style_context)
+                if not has_grounded_evidence_pack(task_data, full_context):
+                    failed_attempts.append((company_label, 0, ["缺少真實 Evidence Pack（跳過起稿，0 Token）"]))
+                    continue
                 raw_text, result = await _gen_grounded(
                     f"Generate the daily market report based on this instruction:\n\n{full_context}",
                     sys_prompt, "BlogGenerator.draft_daily_market_report",

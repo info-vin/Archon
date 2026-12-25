@@ -69,6 +69,19 @@ async def evaluate_eeat_judge(
         return None
 
 
+def has_grounded_evidence_pack(task_data: dict[str, Any], full_context: str) -> bool:
+    """Return True only when task metadata or context carries verified first-party/RAG/site evidence."""
+    meta = task_data.get("metadata") if isinstance(task_data.get("metadata"), dict) else {}
+    if isinstance(meta, dict):
+        if meta.get("evidence_pack"):
+            return True
+        src_id = str(meta.get("source_id") or "")
+        if src_id.startswith("git-case-"):
+            return True
+    ctx = full_context or ""
+    return any(marker in ctx for marker in ("[RAG]:", "[官網實證摘要]:", "git-case-"))
+
+
 async def score_and_rewrite_draft(
     result: dict[str, Any],
     raw_text: str,
@@ -80,10 +93,13 @@ async def score_and_rewrite_draft(
     generate_json_fn: GenerateJsonFn,
     evaluate_judge_fn: EvaluateJudgeFn,
     audit_out: dict[str, Any] | None = None,
+    data_shape: list[str] | None = None,
 ) -> tuple[dict[str, Any], str, str, int, list[str]]:
     """Two-layer cascade: Layer 1 deterministic floor -> Layer 2 E-E-A-T judge, with guided rewrite."""
     t0, c0 = str(result.get("title", default_title)), str(result.get("content", ""))
-    s0, reasons0 = GuardrailService.score_b2b_article(t0, c0, context_text=full_context, config=blog_config)
+    s0, reasons0 = GuardrailService.score_b2b_article(
+        t0, c0, context_text=full_context, config=blog_config, data_shape=data_shape
+    )
     layer2_used = False
     feedback = list(reasons0) if s0 < blog_config.blog_min_send_score else []
     if not feedback:
@@ -110,7 +126,7 @@ async def score_and_rewrite_draft(
         if rewritten:
             rw_t, rw_c = str(rewritten.get("title", default_title)), str(rewritten.get("content", ""))
             rw_s, rw_reasons = GuardrailService.score_b2b_article(
-                rw_t, rw_c, context_text=full_context, config=blog_config
+                rw_t, rw_c, context_text=full_context, config=blog_config, data_shape=data_shape
             )
             rw_l2_used = False
             if rw_s >= blog_config.blog_min_send_score:
@@ -204,11 +220,17 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
         logger.info("BlogGenerator: Post %s reached max revision count (%s); holding without loop.", post_id, rev_count)
         return False
 
+    raw_shape = meta.get("data_shape")
+    data_shape = [str(s) for s in raw_shape if isinstance(s, str)] if isinstance(raw_shape, list) else None
     gen = BlogGenerator(supabase_client)
     effective_notes = review_notes.strip()
     if not effective_notes or effective_notes == "Rejected via Telegram":
-        _, auto_reasons = GuardrailService.score_b2b_article(orig_title, orig_content, config=blog_cfg)
-        visual_gaps = GuardrailService.find_visual_structure_gaps(orig_content)
+        _, auto_reasons = GuardrailService.score_b2b_article(
+            orig_title, orig_content, config=blog_cfg, data_shape=data_shape
+        )
+        visual_gaps = GuardrailService.find_visual_structure_gaps(
+            orig_content, data_shape=data_shape, config=blog_cfg
+        )
         combined = [*auto_reasons, *visual_gaps]
         effective_notes = "；".join(combined) if combined else "消除樣板套話，補強具體工程架構邊界、實測數據與不適用條件"
 
@@ -244,6 +266,7 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
         generate_json_fn=_gen_rev,
         evaluate_judge_fn=gen._evaluate_eeat_judge,
         audit_out=audit_payload,
+        data_shape=data_shape,
     )
     passes = bool(audit_payload.get("passed", final_score >= blog_cfg.blog_min_send_score))
     from ..shared_constants import BlogStatusEnum

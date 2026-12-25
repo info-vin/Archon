@@ -116,7 +116,7 @@ flowchart LR
 - [x] 無 `chore/docs/style/test` 純雜訊混入；每個候選明確標註 `data_shape`（拓樸 / 量測 / 成本 / 純文字）。
 
 ### Wave 2：入庫既有 RAG + 門禁對齊 `Phase 7.4`
-- [x] 重複執行寫入腳本，`archon_sources` 中 `source_id LIKE 'git-case-%'` 筆數不重複膨脹（實測 `BEFORE (10, 32, 0)` → `RUN 1 (13, 35, 3)` → `RUN 2 (13, 35, 3)`；註：`embedding` 欄位目前為空，後續若需語意向量檢索再補）。
+- [x] 重複執行寫入腳本，`archon_sources` 中 `source_id LIKE 'git-case-%'` 筆數不重複膨脹（實測 `BEFORE (10, 32, 0)` → `RUN 1 (13, 35, 3)` → `RUN 2 (13, 35, 3)`；且 `embedding` 已透過既有 `BusinessArchiver._generate_valid_embedding` 補齊 `3/3`）。
 - [x] 單元測試實證：`initial_score=73, final_score=50` 時 **保留初稿**（`kept_rewrite=False`）。
 - [x] 單元測試實證：`layer2_used=False` 時狀態必為 `draft` 且標記 `unscored`，**嚴禁**冒充過審。
 - [x] 單元測試實證：`find_visual_structure_gaps` 認列合法 `![...](https://...)` 圖片連結；且無圖但 `data_shape` 需圖時仍攔截、`純文字` 時不強迫硬湊裝飾圖。

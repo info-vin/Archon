@@ -222,7 +222,7 @@ async def test_draft_daily_market_report_gates_low_score_and_self_heals_on_rewri
 
     gen = BlogGenerator(mock_sb)
     gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
-    gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]
+    gen._get_expert_style_context = AsyncMock(return_value="\n[RAG]: 衛利生技跨系統實測紀錄\n")  # type: ignore[method-assign]
     gen.execute_query = MagicMock(return_value=(True, {"data": [{"id": "post-1"}]}))  # type: ignore[method-assign]
 
     low_json = json.dumps(
@@ -342,7 +342,7 @@ async def test_daily_market_report_candidate_fallback_and_short_circuit() -> Non
     mock_sb.table.return_value.select.return_value.execute.return_value = MagicMock(data=[])
     gen = BlogGenerator(mock_sb)
     gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
-    gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]
+    gen._get_expert_style_context = AsyncMock(return_value="\n[RAG]: 物流跨系統整合實測紀錄\n")  # type: ignore[method-assign]
     gen._evaluate_eeat_judge = AsyncMock(return_value=(90, []))  # type: ignore[method-assign]
     gen.execute_query = MagicMock(return_value=(True, {"data": [{"id": "post-fallback-2"}]}))  # type: ignore[method-assign]
 
@@ -564,3 +564,77 @@ def test_score_b2b_article_separates_technical_and_editorial_modes() -> None:
     assert no_neg_score == 78
     assert no_neg_score < cfg.blog_min_send_score
     assert any("負向邊界" in r for r in no_neg_reasons)
+
+
+def test_has_grounded_evidence_pack_blocks_empty_and_allows_verified_sources() -> None:
+    """Evidence gate stops ungrounded cold-drafting (0 LLM tokens) and allows git-case/RAG/site."""
+    from src.server.services.marketing.blog_research_audit import has_grounded_evidence_pack
+
+    assert has_grounded_evidence_pack({}, "陌生公司簡介") is False
+    assert has_grounded_evidence_pack({"metadata": {}}, "") is False
+    assert has_grounded_evidence_pack({"metadata": {"source_id": "git-case-2e942564"}}, "") is True
+    assert has_grounded_evidence_pack({"metadata": {"evidence_pack": {"sha": "abc"}}}, "") is True
+    assert has_grounded_evidence_pack({}, "公司背景\n[RAG]: 實測紀錄") is True
+    assert has_grounded_evidence_pack({}, "公司背景\n[官網實證摘要]: 官方資訊") is True
+
+
+@pytest.mark.asyncio
+async def test_score_and_rewrite_draft_threads_data_shape_editorial() -> None:
+    """score_and_rewrite_draft must forward data_shape=['editorial'] to GuardrailService."""
+    from src.server.services.marketing.blog_research_audit import score_and_rewrite_draft
+
+    cfg = BlogQualityConfig()
+    plain_filler = "這是一個純主管視角的營運觀察，記錄團隊過去三個月的真實協作與止損過程。" * 25
+    ed_obj = {
+        "title": "月度營運觀察",
+        "content": (
+            "> **重點結論（BLUF）**：過去三個月實測顯示維護量上升 3 倍，實測案例與數據紀錄如下。\n"
+            "*撰稿／數據查核：Archon 團隊｜統計方法：真實變更紀錄。*\n"
+            f"{plain_filler}\n"
+            "### 核心重點摘要（Key Takeaways）\n- 若異常次數為零則不需要重構。"
+        ),
+    }
+    audit_out: dict[str, object] = {}
+
+    async def _gen_json(p: str, s: str, lbl: str) -> tuple[str, dict[str, object]]:
+        return json.dumps(ed_obj, ensure_ascii=False), ed_obj
+
+    async def _judge(t: str, c: str, ctx: str, bcfg: object) -> tuple[int, list[str]] | None:
+        return (91, [])
+
+    _, _, _, fs, _ = await score_and_rewrite_draft(
+        ed_obj,
+        json.dumps(ed_obj, ensure_ascii=False),
+        "3 倍 實測",
+        "sys",
+        "預設標題",
+        cfg,
+        generate_json_fn=_gen_json,
+        evaluate_judge_fn=_judge,
+        audit_out=audit_out,
+        data_shape=["editorial"],
+    )
+    assert audit_out["initial_score"] == 91
+    assert fs == 91
+    assert audit_out["passed"] is True
+    assert audit_out["layer2_used"] is True
+
+
+@pytest.mark.asyncio
+async def test_draft_daily_market_report_skips_llm_when_no_evidence_pack() -> None:
+    """When candidate has zero grounded evidence, BlogGenerator must NOT call LLM or insert draft."""
+    mock_sb = MagicMock()
+    gen = BlogGenerator(mock_sb)
+    gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
+    gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]
+
+    mock_llm = AsyncMock()
+    mock_tg_msg = AsyncMock(return_value=True)
+    with (
+        patch("src.server.services.llm.gemini_client.generate_content_with_fallback", mock_llm),
+        patch("src.server.services.system.telegram_service.telegram_service.send_message", mock_tg_msg),
+    ):
+        msg = await gen.draft_daily_market_report_physical("task-no-ev", {"description": "陌生公司名稱"})
+    assert "held 1 draft(s)" in msg
+    mock_llm.assert_not_awaited()
+    mock_sb.table.return_value.insert.assert_not_called()
