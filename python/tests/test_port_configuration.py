@@ -225,7 +225,7 @@ class TestComposeAndMakefileIsolation:
         return Path(__file__).resolve().parents[2]
 
     @pytest.mark.parametrize("port_val", ["8051", "9051"])
-    def test_compose_config_loopback_mcp_healthcheck_and_background_env(self, port_val):
+    def test_compose_config_loopback_mcp_healthcheck_and_background_env(self, tmp_path, port_val):
         import json
         import shutil
         import subprocess
@@ -233,7 +233,11 @@ class TestComposeAndMakefileIsolation:
         if shutil.which("docker") is None:
             pytest.skip("docker not available")
 
-        env = {k: v for k, v in os.environ.items() if k != "ARCHON_BACKGROUND_ENABLED"}
+        compose_file = tmp_path / "docker-compose.yml"
+        shutil.copy2(self._repo_root() / "docker-compose.yml", compose_file)
+        (tmp_path / ".env").write_text("", encoding="utf-8")
+
+        env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
         env["ARCHON_MCP_PORT"] = port_val
         env["SUPABASE_ANON_KEY"] = "local-test-placeholder"
 
@@ -241,23 +245,24 @@ class TestComposeAndMakefileIsolation:
             [
                 "docker",
                 "compose",
-                "--env-file",
-                "/dev/null",
+                "-f",
+                str(compose_file),
+                "-p",
+                "archon-test",
                 "--profile",
                 "backend",
                 "--profile",
                 "agents",
                 "config",
-                "--no-env-resolution",
                 "--format",
                 "json",
             ],
-            cwd=self._repo_root(),
+            cwd=tmp_path,
             env=env,
             capture_output=True,
             text=True,
-            check=True,
         )
+        assert res.returncode == 0, f"docker compose config failed: {res.stderr}"
         cfg = json.loads(res.stdout)
         services = cfg["services"]
 
