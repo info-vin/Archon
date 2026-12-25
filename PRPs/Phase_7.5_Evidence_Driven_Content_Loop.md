@@ -123,8 +123,8 @@ flowchart LR
 - [x] 靜態與既有回歸門禁：`ruff check`、`mypy src/`、`make phase-audit` 與相關 `pytest` 均為退出碼 `0`。
 
 ### Wave 3：端到端閉環與人工放行（Business Outcome）
-- [ ] 至少完成 **3 篇** 基於真實 `git-case-<sha>` 的完整端到端文章（對照既有失敗範例重製，不含任何未佐證 `%` 或錯誤 ROI 算術），且由人類**親自審核願意按發布（`published`）**。
-- [ ] 該 3 篇發布後，系統將其結構特徵與 `source_id` 寫回既有 `style-lesson-*`；退件時留存結構化退件原因且不觸發無上限重寫。
+- [x] 至少完成 **3 篇** 基於真實 `git-case-<sha>` 的完整端到端文章（對照既有失敗範例重製，不含任何未佐證 `%` 或錯誤 ROI 算術），且由人類**親自審核願意按發布（`published`）**。（`2026-12-25` 實查 3 篇皆已 `status='published'`、`review_notes='Approved via Telegram'`：`f94317ba...`、`70caf16f...`、`f29b810e...`）
+- [ ] 該 3 篇發布後，系統將其結構特徵與 `source_id` 寫回既有 `style-lesson-*`；退件時留存結構化退件原因且不觸發無上限重寫。（實查差異：① `style-lesson-*` 僅在退件時由 `archive_style_critique` 寫入，核准發布走 `archive_verified_case_study` 寫入 `case-*`；② 雲端 `RagConfig.knowledge_auto_archive_min_score=85` 擋下 `ai_score=65`，故 `case-*` 目前為 `0` 筆、`style-lesson-*` 維持舊 2 筆）
 - [x] Telegram 預演通過 `b2b-content-hygiene` 技能（`preflight_telegram.py --dry-run`：`html_chunks=1, swiss_png=261556B, swiss_pdf=391123B, editorial_png=188525B`，退出碼 `0`）。
 - [ ] **正式結案硬指標**：連續 **2 天** 觀察期內，自動排程在「無真實 `Evidence Pack`」時 **0 次起稿（0 生成 Token）**，不再持續把套殼文塞進 `draft`。
 
@@ -146,7 +146,7 @@ flowchart LR
 | Telegram HTML `parse_mode` 與優先送公開 `image_url` PNG | `665814cc`；`telegram_blog_handlers.py` 補傳 `parse_mode` 與 `config`，有 `https://` 公開圖時不套 BMC | 已完成 |
 | Telegraph 結構化 Markdown → DOM 轉換 | `7bacd9bc`；`telegram_formatting.py`（`393L`）支援 `h3`/`h4`/`blockquote`/`figure`/`ul`/`ol`/`hr`/行內連結與粗體 | 已完成 |
 | Swiss & BMC 移除寫死套版文案 + 三層訊號欄位 | `briefing_payloads.py`（`352L`）；移除 `ZERO`/`雙北`/`Alice/Bob/David`/`招募與官網訊號`，缺欄標 `待驗證`；`BMC` 改收 live DB `min_gate_score`；`preflight_telegram.py --dry-run` 退出碼 `0`（`swiss_png=206165B, swiss_pdf=308311B, editorial_png=188525B`） | 已完成 |
-| 3 篇 `review` 文章寫入雲端與 Telegram 審核卡 | `f94317ba-1754-4a15-8e81-3c555e845ee5`（`msg_id=491`）、`70caf16f-79b4-407e-a621-8944f525748e`（`msg_id=492`）、`f29b810e-3ba9-43cf-a640-844a31e55482`（`msg_id=493`）；無本地路徑洩漏、`visual_gaps=[]`、`red_flags=[]`、嚴格 Layer 1 `ai_score=65` | 待人工核准發布 |
-| 發布後 `style-lesson-*` 回寫驗證與 2 天觀察期 | 需待上述 3 篇實際轉為 `published` 後實測 | `PENDING` |
+| 3 篇 `review` 文章寫入雲端與 Telegram 審核卡 | `f94317ba-1754-4a15-8e81-3c555e845ee5`（`msg_id=491`）、`70caf16f-79b4-407e-a621-8944f525748e`（`msg_id=492`）、`f29b810e-3ba9-43cf-a640-844a31e55482`（`msg_id=493`）；`2026-12-25` 實查 3 篇皆為 `status='published'`、`review_notes='Approved via Telegram'` | 已完成 |
+| 發布後 `case-*` / `style-lesson-*` 回寫驗證與 2 天觀察期 | 實查 `case-% = 0`（因 `knowledge_auto_archive_min_score=85` > `ai_score=65`）、`style-lesson-% = 2`（舊紀錄，僅退件觸發）；2 天觀察期 `2026-12-25`–`12-27` | `PENDING` |
 
 > **邊界共識**：`Internal BMC`（內部商務決策畫布）、`Swiss SCQA`（對外 1-on-1 提案：Trigger Event → Industry Benchmark → Proof Point）與 `Warm Editorial Blog`（對外品牌長文）三者用途與內容結構完全分離；僅視覺版型共用樣式系統，禁止靜默塞入萬用套版文案。
