@@ -74,9 +74,14 @@ async def test_blog_generator_draft_daily_market_report_physical(mock_get_prompt
 
     with (
         patch.object(generator, "execute_query", return_value=(True, {"data": []})),
-        patch.object(generator, "_evaluate_eeat_judge", AsyncMock(return_value=None)),
+        patch.object(generator, "_evaluate_eeat_judge", AsyncMock(return_value=(88, []))),
+        patch.object(generator, "_resolve_cover_url", AsyncMock(return_value="https://example.test/cover.png")),
     ):
-        task_data = {"title": "Daily Market Intelligence (Test)", "description": "Raw data goes here"}
+        task_data = {
+            "title": "Daily Market Intelligence (Test)",
+            "description": "Raw data goes here",
+            "metadata": {"evidence_pack": ["verified source"]},
+        }
         result = await generator.draft_daily_market_report_physical("task-123", task_data)
 
         assert "Successfully generated" in result

@@ -105,9 +105,12 @@ async def test_draft_daily_market_report_physical_returns_failed_on_db_error() -
     with (
         patch("src.server.services.llm.gemini_client.generate_content_with_fallback", new=AsyncMock(return_value=fake_response)),
         patch("src.server.services.marketing.blog_generator.prompt_service.get_prompt", return_value="SYS"),
+        patch.object(generator, "_evaluate_eeat_judge", new=AsyncMock(return_value=(88, []))),
         patch.object(generator, "execute_query", side_effect=[(True, {"data": []}), (False, {"error": "DB down"})]),
     ):
-        res = await generator.draft_daily_market_report_physical("task-1", {"description": "Leads"})
+        res = await generator.draft_daily_market_report_physical(
+            "task-1", {"description": "Leads", "metadata": {"evidence_pack": ["verified source"]}}
+        )
 
     assert res.startswith("Failed to insert")
 
@@ -138,21 +141,25 @@ async def test_draft_daily_market_report_physical_sends_telegram_card_on_success
     with (
         patch("src.server.services.llm.gemini_client.generate_content_with_fallback", new=AsyncMock(return_value=fake_response)),
         patch("src.server.services.marketing.blog_generator.prompt_service.get_prompt", return_value="SYS"),
+        patch.object(generator, "_evaluate_eeat_judge", new=AsyncMock(return_value=(88, []))),
         patch.object(generator, "execute_query", side_effect=[(True, {"data": []}), (True, {"data": [{"id": "post-uuid-1"}]})]),
         patch("src.server.services.system.telegram_bot_gateway.telegram_bot_gateway.send_blog_approval_card", mock_send_card),
     ):
-        res = await generator.draft_daily_market_report_physical("task-1", {"description": "Leads"})
+        res = await generator.draft_daily_market_report_physical(
+            "task-1", {"description": "Leads", "metadata": {"evidence_pack": ["verified source"]}}
+        )
 
     assert res.startswith("Successfully")
-    mock_send_card.assert_awaited_once_with(
-        post_id="post-uuid-1",
-        title="Market Daily",
-        excerpt="Summary",
-        content=valid_content,
-        ai_score=88,
-        key_points=["Point 1", "Point 2"],
-        used_references=["Acme"],
-    )
+    mock_send_card.assert_awaited_once()
+    card_kwargs = mock_send_card.await_args.kwargs
+    assert card_kwargs["post_id"] == "post-uuid-1"
+    assert card_kwargs["title"] == "Market Daily"
+    assert card_kwargs["excerpt"] == "Summary"
+    assert card_kwargs["content"] == valid_content
+    assert card_kwargs["ai_score"] == 88
+    assert card_kwargs["key_points"] == ["Point 1", "Point 2"]
+    assert card_kwargs["used_references"] == ["Acme"]
+    assert card_kwargs["image_url"].startswith("https://")
 
 
 @pytest.mark.asyncio
