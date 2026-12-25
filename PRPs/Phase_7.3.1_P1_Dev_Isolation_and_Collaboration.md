@@ -4,7 +4,7 @@
 
 | 待辦 | 實作位置與邊界 | A 必須達成 | B 必須保留或拒絕 |
 |---|---|---|---|
-| [ ] P1.1 開發隔離 | 先配置正式環境，再改 lifespan、Compose、Makefile | dev-core 僅 API、MCP，重載兩次無背景消費 | 隔離環境模擬正式模式啟動一次排程及 Worker；停用時 trigger-downstream 保留既有 503 |
+| [x] P1.1 開發隔離 | 先配置正式環境，再改 lifespan、Compose、Makefile | dev-core 僅 API、MCP，重載兩次無背景消費 | 隔離環境模擬正式模式啟動一次排程及 Worker；停用時 trigger-downstream 保留既有 503 |
 | [x] P1.2 協作效率 | 沿用 Git、專案 Skills、agy 對話及既有測試 | 減少重複讀取與重開對話，Gemini 實作、Codex 獨立驗收 | 保留變更影響面與反例，不能靠少測、漏報或新增協作框架降低用量 |
 
 ## 2026-12-24 實作基準
@@ -76,7 +76,8 @@ curl -fsS http://127.0.0.1:8181/health
 - [首輪 CI](https://github.com/info-vin/Archon/actions/runs/51699855029) 兩個前端通過。Backend 1430 通過、2 失敗、11 跳過、4 xfailed。兩個 Compose 案例均退出 1，舊測試未顯示 stderr，不能確定原始原因。修正 `c1d33c47` 僅改測試，隔離 Compose 專案與環境，保留輸出診斷。Ruff、89 項本機回歸通過。
 
 - [修正後的 CI](https://github.com/info-vin/Archon/actions/runs/51701168886) 三個工作均成功。兩個埠案例均為 PASSED，Backend 共 1,432 passed、11 skipped、4 xfailed、85 warnings。未因修復新增跳過。前端工作有 Node.js 20 棄用警告。
-- **發布前阻塞**　截至 12/25 09:29 台北時間，HF Space 的 Variables 尚無 `ARCHON_BACKGROUND_ENABLED`。本機 HF Token 僅可讀，寫入回 403。[PR #689](https://github.com/info-vin/Archon/pull/689) 保持草稿。須回讀確認值為 true，才可合併，再核對部署 SHA、健康與排程和 Worker 各一份。
+- **正式驗收通過**　12/25 09:29 本機唯讀 HF Token 寫入回 403。使用者設定後已由 API 回讀確認 ARCHON_BACKGROUND_ENABLED=true。[PR #689](https://github.com/info-vin/Archon/pull/689) 合併為 9687d9c0，[部署成功](https://github.com/info-vin/Archon/actions/runs/51707812798)，Restart HTTP 200。待 /health 從 a03aa038 切換至 9687d9c0，確認 ready 與 schema_valid 均為 true。HF 執行日誌中 Scheduler 啟動與 Worker Service started 各一次，略過背景服務訊息零次。本機舊 archon-server 為 exited。
+- **獨立監控缺口**　#687 仍有衝突，且其 ui_health_check 在 HF 跳過，本機預設停用 Scheduler。12/25 10:12 查 GitHub Web UI Health Check 最近七日成功排程 28 次，最長間隔 10 小時 2 分 58 秒。不得為此重啟連正式資料庫的本機 Worker。
 
 ### P1.2　協作驗收
 
