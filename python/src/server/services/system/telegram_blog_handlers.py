@@ -126,17 +126,28 @@ def build_blog_card_payload(
     }
 
 
+_MAX_HERO_IMAGE_BYTES = 5 * 1024 * 1024
+
+
 async def _fetch_public_hero_image(image_url: str | None, post_id: str) -> tuple[bytes, str] | None:
-    """Download a verified https:// hero image for Telegram approval cards; return None on fallback."""
+    """Download a verified https:// hero image (<= 5MB, no redirects) for Telegram cards; None on fallback."""
     url = (image_url or "").strip()
     if not url.startswith("https://"):
         return None
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-            resp = await client.get(url)
-        if resp.status_code != 200 or not resp.content:
-            return None
-        data = resp.content
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+            async with client.stream("GET", url) as resp:
+                if resp.status_code != 200:
+                    return None
+                raw_len = resp.headers.get("content-length")
+                if raw_len and raw_len.isdigit() and int(raw_len) > _MAX_HERO_IMAGE_BYTES:
+                    return None
+                buf = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    buf.extend(chunk)
+                    if len(buf) > _MAX_HERO_IMAGE_BYTES:
+                        return None
+        data = bytes(buf)
         if data[:8] == b"\x89PNG\r\n\x1a\n":
             return data, f"blog_hero_{post_id[:8]}.png"
         if data[:3] == b"\xff\xd8\xff":

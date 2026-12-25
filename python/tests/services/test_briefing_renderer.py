@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -192,9 +193,17 @@ async def test_bob_editorial_approval_sends_png_and_post_approve_pdf() -> None:
 async def test_bob_editorial_approval_prefers_public_hero_png_over_bmc() -> None:
     cfg = NotificationConfig()
     fake_png = b"\x89PNG\r\n\x1a\nfakehero"
-    mock_resp = MagicMock(status_code=200, content=fake_png)
-    mock_client = AsyncMock()
-    mock_client.get = AsyncMock(return_value=mock_resp)
+
+    async def _aiter() -> Any:
+        yield fake_png
+
+    mock_resp = MagicMock(status_code=200, headers={"content-length": str(len(fake_png))})
+    mock_resp.aiter_bytes = _aiter
+    mock_stream_cm = AsyncMock()
+    mock_stream_cm.__aenter__ = AsyncMock(return_value=mock_resp)
+    mock_stream_cm.__aexit__ = AsyncMock(return_value=False)
+    mock_client = MagicMock()
+    mock_client.stream.return_value = mock_stream_cm
     mock_client_cm = AsyncMock()
     mock_client_cm.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client_cm.__aexit__ = AsyncMock(return_value=False)
@@ -222,6 +231,23 @@ async def test_bob_editorial_approval_prefers_public_hero_png_over_bmc() -> None
     assert mock_photo.await_args.args[0] == fake_png
     assert mock_photo.await_args.kwargs["parse_mode"] == "HTML"
     assert mock_photo.await_args.kwargs["filename"] == "blog_hero_12345678.png"
+
+
+@pytest.mark.asyncio
+async def test_fetch_public_hero_image_rejects_oversized_payload() -> None:
+    from src.server.services.system.telegram_blog_handlers import _fetch_public_hero_image
+
+    mock_resp = MagicMock(status_code=200, headers={"content-length": str(6 * 1024 * 1024)})
+    mock_stream_cm = AsyncMock()
+    mock_stream_cm.__aenter__ = AsyncMock(return_value=mock_resp)
+    mock_stream_cm.__aexit__ = AsyncMock(return_value=False)
+    mock_client = MagicMock()
+    mock_client.stream.return_value = mock_stream_cm
+    mock_client_cm = AsyncMock()
+    mock_client_cm.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client_cm.__aexit__ = AsyncMock(return_value=False)
+    with patch("src.server.services.system.telegram_blog_handlers.httpx.AsyncClient", return_value=mock_client_cm):
+        assert await _fetch_public_hero_image("https://example.com/big.png", "12345678") is None
 
 
 def test_markdown_to_telegraph_nodes_renders_structured_blocks() -> None:
