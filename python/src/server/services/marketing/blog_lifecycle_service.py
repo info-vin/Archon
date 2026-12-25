@@ -276,8 +276,9 @@ def schedule_verified_case_archive(
     post_data: dict[str, Any] | None = None,
     *,
     score: int | None = None,
+    human_approved: bool = False,
 ) -> bool:
-    """DRY SSOT helper: schedule RAG verified_case_study archival for published posts meeting RagConfig threshold."""
+    """DRY SSOT helper: schedule RAG verified_case_study archival; human approvals override auto threshold."""
     try:
         import asyncio
 
@@ -286,10 +287,11 @@ def schedule_verified_case_archive(
         from ..settings_service import load_settings_model
 
         data = post_data if isinstance(post_data, dict) else {}
-        rag_cfg = load_settings_model(RagConfig, supabase_client)
-        effective_score = score if score is not None else data.get("ai_score")
-        if effective_score is not None and int(effective_score) < rag_cfg.knowledge_auto_archive_min_score:
-            return False
+        if not human_approved:
+            rag_cfg = load_settings_model(RagConfig, supabase_client)
+            effective_score = score if score is not None else data.get("ai_score")
+            if effective_score is not None and int(effective_score) < rag_cfg.knowledge_auto_archive_min_score:
+                return False
         asyncio.create_task(
             LibrarianService(supabase_client).archive_verified_case_study(
                 post_id=post_id,

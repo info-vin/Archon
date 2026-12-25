@@ -141,3 +141,25 @@ def test_lead_lifecycle_contacted_dormant_and_stale_query() -> None:
     assert web_payload["status"] == LeadStatusEnum.CONTACTED.value
     assert web_payload["last_contacted_at"]
     assert web_payload["next_followup_date"]
+
+
+def test_schedule_verified_case_archive_respects_human_approved_override() -> None:
+    from unittest.mock import AsyncMock
+
+    from src.server.schemas.settings import RagConfig
+    from src.server.services.marketing.blog_lifecycle_service import schedule_verified_case_archive
+
+    sb, _ = _make_fake_supabase()
+    mock_lib = MagicMock()
+    mock_lib.archive_verified_case_study = AsyncMock(return_value="case-post-1")
+    post_data = {"title": "Editorial Post", "content": "Body", "excerpt": "Summary", "ai_score": 65}
+
+    with (
+        patch("src.server.services.settings_service.load_settings_model", return_value=RagConfig(KNOWLEDGE_AUTO_ARCHIVE_MIN_SCORE=85)),
+        patch("src.server.services.librarian_service.LibrarianService", return_value=mock_lib),
+        patch("asyncio.create_task", side_effect=lambda coro: coro.close()) as mock_task,
+    ):
+        assert schedule_verified_case_archive(sb, "post-1", post_data, score=65, human_approved=False) is False
+        mock_task.assert_not_called()
+        assert schedule_verified_case_archive(sb, "post-1", post_data, score=65, human_approved=True) is True
+        mock_task.assert_called_once()
