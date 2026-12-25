@@ -236,3 +236,121 @@ async def test_blocked_api_stops_harvest(tmp_path, config, monkeypatch, status, 
     finally:
         if journal:
             journal.db.close()
+
+
+@pytest.fixture
+def g14_env(tmp_path, config, monkeypatch):
+    from fastapi import FastAPI
+
+    from src.server.api_routes.internal_api import router as internal_router
+
+    monkeypatch.setenv("ARCHON_INTERNAL_TOKEN", "test-only")
+    monkeypatch.setattr("src.server.services.crawling.clients.job104_client.random.uniform", lambda *_: 0)
+    config.dry_run = False
+    config.internal_token = "test-only"
+    config.ingest_timeout_secs = 5
+    config.delay_min = config.delay_max = 0
+
+    c, _ = crawler(monkeypatch)
+    c.check_job_is_open_sync = MagicMock(return_value=True)
+
+    app = FastAPI()
+    app.include_router(internal_router)
+    return SimpleNamespace(
+        config=config,
+        crawler=c,
+        transport=httpx.ASGITransport(app=app),
+        journal_path=tmp_path / "journal",
+    )
+
+
+@pytest.mark.asyncio
+async def test_g14_partial_success_triggers_downstream_once_and_blocks_restart(g14_env):
+    from unittest.mock import AsyncMock, patch
+
+    from src.server.services.job_board_service import LeadTriageError
+
+    g14_env.crawler._fetch_from_104_sync = MagicMock(return_value=[item("a"), item("b")])
+    g14_env.crawler._fetch_job_detail_payload_sync = MagicMock(side_effect=[{"description": "A"}, {"description": "B"}])
+
+    mock_service = MagicMock()
+    mock_service.identify_leads_and_save = AsyncMock(side_effect=[1, LeadTriageError("batch 2 triage failed")])
+    mock_scheduler = MagicMock()
+    mock_scheduler._scheduler = MagicMock(running=True)
+    mock_scheduler.trigger_lead_downstream_events = MagicMock(return_value=["alice_sales_radar"])
+
+    with (
+        patch("src.server.services.job_board_service.JobBoardService", return_value=mock_service),
+        patch("src.server.services.scheduler_service.scheduler_service", mock_scheduler),
+    ):
+        async with httpx.AsyncClient(transport=g14_env.transport, base_url="http://testserver") as client:
+            journal = HarvestJournal(g14_env.journal_path)
+            with pytest.raises(httpx.HTTPStatusError) as exc_info:
+                await h.run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
+            assert exc_info.value.response.status_code == 503
+            assert journal.acknowledged("trigger-downstream") is True
+            assert journal.db.execute("SELECT COUNT(*) FROM batches WHERE response IS NULL").fetchone()[0] == 1
+            journal.db.close()
+
+            journal = HarvestJournal(g14_env.journal_path)
+            with pytest.raises(RuntimeError, match="outcome unknown"):
+                await h.run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
+            journal.db.close()
+
+    assert mock_scheduler.trigger_lead_downstream_events.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_g14_all_zero_saved_does_not_trigger_downstream(g14_env):
+    from unittest.mock import AsyncMock, patch
+
+    g14_env.crawler._fetch_from_104_sync = MagicMock(return_value=[item("a")])
+    g14_env.crawler._fetch_job_detail_payload_sync = MagicMock(return_value={"description": "A"})
+
+    mock_service = MagicMock()
+    mock_service.identify_leads_and_save = AsyncMock(return_value=0)
+    mock_scheduler = MagicMock()
+    mock_scheduler._scheduler = MagicMock(running=True)
+    mock_scheduler.trigger_lead_downstream_events = MagicMock(return_value=["alice_sales_radar"])
+
+    with (
+        patch("src.server.services.job_board_service.JobBoardService", return_value=mock_service),
+        patch("src.server.services.scheduler_service.scheduler_service", mock_scheduler),
+    ):
+        async with httpx.AsyncClient(transport=g14_env.transport, base_url="http://testserver") as client:
+            journal = HarvestJournal(g14_env.journal_path)
+            result = await h.run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
+            assert result["saved"] == 0
+            journal.db.close()
+
+    assert mock_scheduler.trigger_lead_downstream_events.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_g14_downstream_failure_does_not_mask_original_503(g14_env):
+    from unittest.mock import AsyncMock, patch
+
+    from src.server.services.job_board_service import LeadTriageError
+
+    g14_env.crawler._fetch_from_104_sync = MagicMock(return_value=[item("a"), item("b")])
+    g14_env.crawler._fetch_job_detail_payload_sync = MagicMock(side_effect=[{"description": "A"}, {"description": "B"}])
+
+    mock_service = MagicMock()
+    mock_service.identify_leads_and_save = AsyncMock(side_effect=[1, LeadTriageError("batch 2 triage failed")])
+    mock_scheduler = MagicMock()
+    mock_scheduler._scheduler = None  # trigger-downstream returns 503
+
+    with (
+        patch("src.server.services.job_board_service.JobBoardService", return_value=mock_service),
+        patch("src.server.services.scheduler_service.scheduler_service", mock_scheduler),
+    ):
+        async with httpx.AsyncClient(transport=g14_env.transport, base_url="http://testserver") as client:
+            journal = HarvestJournal(g14_env.journal_path)
+            with pytest.raises(httpx.HTTPStatusError) as exc_info:
+                await h.run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
+            assert exc_info.value.response.status_code == 503
+            assert "/internal/leads/ingest" in str(exc_info.value.request.url)
+            assert journal.acknowledged("trigger-downstream") is False
+            assert journal.db.execute("SELECT COUNT(*) FROM batches WHERE action='ingest' AND response IS NULL").fetchone()[0] == 1
+            assert journal.db.execute("SELECT COUNT(*) FROM batches WHERE action='trigger-downstream' AND response IS NULL").fetchone()[0] == 1
+            journal.db.close()

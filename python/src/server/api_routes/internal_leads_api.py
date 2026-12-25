@@ -6,7 +6,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..auth.internal_auth import INTERNAL_HEADER, internal_header_decision
-from ..schemas.api_common import LeadsIngestRequest, LeadsIngestResponse
+from ..schemas.api_common import (
+    LeadReceiptStatusRequest,
+    LeadReceiptStatusResponse,
+    LeadsIngestRequest,
+    LeadsIngestResponse,
+    TriggerDownstreamRequest,
+)
+from ..services.lead_receipts import (
+    DOWNSTREAM_BATCH_ID,
+    build_downstream_receipt_payload,
+    execute_with_receipt,
+    query_receipt_status,
+)
 
 router = APIRouter()
 
@@ -51,10 +63,25 @@ async def ingest_external_leads(
     _: None = Depends(_require_internal_token),
 ) -> LeadsIngestResponse:
     """Receive raw job listings from an edge harvester and run Gemini lead triage."""
-    from ..services.job_board_service import JobBoardService
+    from ..services.job_board_service import JobBoardService, LeadPersistError, LeadTriageError
+    from ..utils import get_supabase_client
 
-    saved_count = await JobBoardService().identify_leads_and_save(payload.jobs)
-    return LeadsIngestResponse(status="success", received=len(payload.jobs), saved=saved_count)
+    async def _run() -> LeadsIngestResponse:
+        try:
+            saved_count = await JobBoardService().identify_leads_and_save(payload.jobs)
+        except (LeadPersistError, LeadTriageError) as exc:
+            raise HTTPException(status_code=503, detail="Lead triage or persistence failed") from exc
+        return LeadsIngestResponse(status="success", received=len(payload.jobs), saved=saved_count)
+
+    return await execute_with_receipt(
+        get_supabase_client,
+        "ingest",
+        payload.run_id,
+        payload.batch_id,
+        [j.model_dump(mode="json") for j in payload.jobs],
+        _run,
+        LeadsIngestResponse,
+    )
 
 
 @router.get("/leads/active-urls", response_model=ActiveLeadUrlsResponse)
@@ -95,19 +122,31 @@ async def mark_closed_leads(
 
 @router.post("/leads/trigger-downstream", response_model=TriggerDownstreamResponse)
 async def trigger_lead_downstream(
+    payload: TriggerDownstreamRequest | None = None,
     _: None = Depends(_require_internal_token),
 ) -> TriggerDownstreamResponse:
     """Trigger daily event-driven Alice sales radar and Bob market report after edge ingest."""
     from ..services.scheduler_service import scheduler_service
+    from ..utils import get_supabase_client
 
     scheduler = scheduler_service._scheduler
     if scheduler is None or not scheduler.running:
         raise HTTPException(status_code=503, detail="Scheduler is not running")
 
-    triggered = scheduler_service.trigger_lead_downstream_events()
-    return TriggerDownstreamResponse(
-        status="triggered",
-        triggered=triggered,
+    run_id = payload.run_id if payload else None
+
+    async def _run() -> TriggerDownstreamResponse:
+        triggered = scheduler_service.trigger_lead_downstream_events()
+        return TriggerDownstreamResponse(status="triggered", triggered=triggered)
+
+    return await execute_with_receipt(
+        get_supabase_client,
+        "trigger-downstream",
+        run_id,
+        DOWNSTREAM_BATCH_ID if run_id else None,
+        {"action": "trigger-downstream", "run_id": run_id},
+        _run,
+        TriggerDownstreamResponse,
     )
 
 
@@ -124,3 +163,31 @@ async def get_existing_lead_urls(
     except LeadLookupError as exc:
         raise HTTPException(status_code=503, detail="Lead URL lookup unavailable") from exc
     return ExistingUrlsResponse(existing_urls=existing)
+
+
+@router.post("/leads/receipt-status", response_model=LeadReceiptStatusResponse)
+async def get_lead_receipt_status(
+    payload: LeadReceiptStatusRequest,
+    _: None = Depends(_require_internal_token),
+) -> LeadReceiptStatusResponse:
+    """Read-only receipt status check for safe edge replay."""
+    from ..utils import get_supabase_client
+
+    if payload.action == "ingest":
+        assert payload.batch_id is not None and payload.jobs is not None
+        result = await query_receipt_status(
+            get_supabase_client,
+            "ingest",
+            payload.run_id,
+            payload.batch_id,
+            [j.model_dump(mode="json") for j in payload.jobs],
+        )
+    else:
+        result = await query_receipt_status(
+            get_supabase_client,
+            "trigger-downstream",
+            payload.run_id,
+            DOWNSTREAM_BATCH_ID,
+            build_downstream_receipt_payload(payload.run_id),
+        )
+    return LeadReceiptStatusResponse(**result)

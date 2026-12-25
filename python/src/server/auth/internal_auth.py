@@ -15,6 +15,8 @@ from ..models.auth_models import UserProfileDTO
 from .permissions import TASK_READ_OWN
 
 INTERNAL_HEADER = "X-Archon-Internal-Token"
+RECEIPT_PROTOCOL_VERSION = "lead-receipts-v1"
+DOWNSTREAM_BATCH_ID = "default"
 INTERNAL_ACTOR_ID = "archon-mcp-internal"
 # Task list/archive routes hard-code manager (or admin). Admin is refused.
 INTERNAL_ACTOR_ROLE = "manager"

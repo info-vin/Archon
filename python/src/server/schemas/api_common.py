@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.server.services.crawling.clients.job104_client import JobData
 
@@ -199,16 +199,53 @@ class GenerateLogoArgs(BaseModel):
     )
 
 
+def _validate_idempotency_token(value: str | None, field_name: str) -> str:
+    if value is None:
+        raise ValueError(f"{field_name} cannot be null when provided")
+    if not value or value.strip() != value or len(value) > 128:
+        raise ValueError(f"{field_name} must be 1..128 chars without leading/trailing whitespace")
+    return value
+
+
 class LeadsIngestRequest(BaseModel):
     """Batch job-listing payload pushed from external edge harvesters (e.g. Grok Cloud VM)."""
 
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str | None = Field(default=None, description="Stable run identifier for idempotency")
+    batch_id: str | None = Field(default=None, description="Stable batch identifier within a run")
     jobs: list[JobData] = Field(..., min_length=1, max_length=100, description="Raw job listings to evaluate and save.")
+
+    @model_validator(mode="after")
+    def _validate_idempotency_pair(self) -> "LeadsIngestRequest":
+        has_run = "run_id" in self.model_fields_set
+        has_batch = "batch_id" in self.model_fields_set
+        if has_run != has_batch:
+            raise ValueError("run_id and batch_id must both be provided or both omitted")
+        if has_run:
+            _validate_idempotency_token(self.run_id, "run_id")
+            _validate_idempotency_token(self.batch_id, "batch_id")
+        return self
 
 
 class LeadsIngestResponse(BaseModel):
     status: str = Field(default="success", description="Ingestion status")
     received: int = Field(..., description="Number of jobs received")
     saved: int = Field(..., description="Number of qualified/archived leads persisted")
+
+
+class TriggerDownstreamRequest(BaseModel):
+    """Optional idempotency payload for triggering downstream lead events."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str | None = Field(default=None, description="Stable run identifier for downstream deduplication")
+
+    @model_validator(mode="after")
+    def _validate_run_id(self) -> "TriggerDownstreamRequest":
+        if "run_id" in self.model_fields_set:
+            _validate_idempotency_token(self.run_id, "run_id")
+        return self
 
 
 class CredentialCreate(BaseModel):
@@ -278,3 +315,33 @@ class SingleCredentialResponse(BaseModel):
     value: Any
     is_encrypted: bool | None = False
     category: str | None = None
+
+
+class LeadReceiptStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["ingest", "trigger-downstream"]
+    run_id: str
+    batch_id: str | None = None
+    jobs: list[JobData] | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def _validate_fields(self) -> "LeadReceiptStatusRequest":
+        _validate_idempotency_token(self.run_id, "run_id")
+        if self.action == "ingest":
+            if self.batch_id is None:
+                raise ValueError("batch_id is required when action is ingest")
+            _validate_idempotency_token(self.batch_id, "batch_id")
+            if self.jobs is None:
+                raise ValueError("jobs is required when action is ingest")
+        elif self.batch_id is not None or self.jobs is not None:
+            raise ValueError("batch_id and jobs must be omitted when action is trigger-downstream")
+        return self
+
+
+class LeadReceiptStatusResponse(BaseModel):
+    protocol_version: str
+    status: Literal["not_found", "pending", "completed"]
+    action: Literal["ingest", "trigger-downstream"]
+    run_id: str
+    batch_id: str
+    response: dict[str, Any] | None = None
