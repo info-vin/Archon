@@ -179,8 +179,12 @@ async def send_editorial_approval_photo(
             png_bytes, filename = hero
         else:
             roi_summary = ""
+            min_gate_score: int | None = None
             try:
+                from src.server.schemas.blog_quality_settings import BlogQualityConfig
+
                 sb = get_supabase_client()
+                min_gate_score = load_settings_model(BlogQualityConfig, sb).blog_min_send_score
                 lookback_hours = load_settings_model(SchedulerConfig, sb).market_report_fallback_hours
                 since_iso = (datetime.now(UTC) - timedelta(hours=lookback_hours)).isoformat()
                 roi_summary = build_daily_roi_summary(sb, since_iso, max(1, len(used_references or []))).strip()
@@ -192,6 +196,7 @@ async def send_editorial_approval_photo(
                 references=used_references,
                 key_points=key_points,
                 roi_summary=roi_summary,
+                min_gate_score=min_gate_score,
                 config=config,
             )
             png_bytes, _ = await render_briefing_assets(deck, BriefingTheme.BMC, config=config)

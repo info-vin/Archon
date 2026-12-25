@@ -104,17 +104,27 @@ def test_payload_builders_do_not_fabricate_default_metrics() -> None:
     assert ed["metrics"][1]["metric_value"] == f"{NotificationConfig().b2b_meeting_minutes} 分鐘"
 
     cfg = NotificationConfig()
-    sw = build_swiss_deck_payload(company="測試_公司", job_title="工程師", config=cfg)
-    assert [c["metric_value"] for c in sw["columns"]] == [
-        "ZERO",
-        "分階段",
-        f"{cfg.b2b_meeting_minutes} MIN",
-    ]
-    assert "_" not in sw["headline"]
-    assert sw["scqa_complication"] != sw["columns"][0]["body"]
-    assert "14 天" not in sw["headline"] and "30 天" not in sw["headline"]
-    assert "14 天" not in ed["sidebar_callouts"][1]["body"] and "30 天" not in ed["sidebar_callouts"][1]["body"]
-    assert sw.get("scqa_situation") and sw.get("scqa_complication")
+    sw_empty = build_swiss_deck_payload(company="測試_公司", job_title="工程師", config=cfg)
+    assert [c["metric_value"] for c in sw_empty["columns"]] == ["待驗證", "待驗證", "待驗證"]
+    sw_empty_str = str(sw_empty)
+    for banned in ("ZERO", "雙北", "B2B 企業營運", "不汰換既有系統", "保留既有 ERP"):
+        assert banned not in sw_empty_str
+    assert "_" not in sw_empty["headline"]
+    assert sw_empty["scqa_complication"] != sw_empty["columns"][0]["body"]
+    assert sw_empty.get("scqa_situation") and sw_empty.get("scqa_complication")
+
+    sw_real = build_swiss_deck_payload(
+        company="台萬工業",
+        job_title="AI 工程師",
+        trigger_event="新增 3 個自動化職缺",
+        benchmark_metric="停機平均 US$300K/hr",
+        proof_point="git-case-2e942564 隔離修復",
+        config=cfg,
+    )
+    assert [c["metric_value"] for c in sw_real["columns"]] == ["觸發訊號", "已附基準", "實戰佐證"]
+    assert "新增 3 個自動化職缺" in sw_real["headline"]
+    assert "停機平均 US$300K/hr" in sw_real["scqa_complication"]
+    assert "git-case-2e942564 隔離修復" in sw_real["subtitle"]
 
     from src.server.services.system.briefing_payloads import build_bmc_deck_payload
 
@@ -122,8 +132,9 @@ def test_payload_builders_do_not_fabricate_default_metrics() -> None:
     assert set((bmc.get("bmc_blocks") or {}).keys()) == {"kp", "ka", "kr", "vp", "cr", "ch", "cs", "cost", "rev"}
     bmc_html = render_briefing_html(bmc, BriefingTheme.BMC, config=cfg)
     assert "衛利生物科技" in bmc_html and "INTERNAL BMC" in bmc_html
-    assert "14 天" not in bmc_html and "30 天" not in bmc_html
-    assert "醫療/製造合規" not in bmc_html
+    for banned in ("Alice（探勘）", "LinkedIn X-Ray", "招募與官網訊號", "醫療/製造合規", "14 天", "30 天"):
+        assert banned not in bmc_html
+    assert "待驗證" in bmc_html
 
 
 @pytest.mark.asyncio
@@ -362,7 +373,7 @@ def test_briefing_payloads_strips_markdown_emoji_and_filters_red_flag_blog_ref()
     scqa_deck = build_swiss_deck_payload(company="衛利生物科技", job_title="全端工程師", pitch_content=scqa_pitch)
     assert "試錯成本持續擴大" in scqa_deck["columns"][0]["body"]
     assert "單一場景 PoC" in scqa_deck["columns"][1]["body"]
-    assert scqa_deck["columns"][1]["metric_value"] == "分階段"
+    assert scqa_deck["columns"][1]["metric_value"] == "待驗證"
     assert scqa_deck["scqa_complication"] == "試錯成本持續擴大"
     assert "1. 目前幻覺檢核點為何" in scqa_deck["columns"][2]["body"]
 

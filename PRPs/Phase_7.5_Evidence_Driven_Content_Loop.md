@@ -135,3 +135,18 @@ flowchart LR
 - **不做**固定模板套圖器。
 - **不改動**低成本的 `a2a_handoff.py` / `supervisor_router.py`（近 30 天僅 \$0.041 / 49 筆）。
 - **不宣稱**任何未實際執行的驗證已通過；實作前須先核准本 PRP，從 Wave 1 離線 Dry-Run 開始。
+
+---
+
+## 9. 2026-12-25 實機修復與對帳紀錄（Wave 3 進行中）
+
+| 項目 | 對應 Commit / 實測證據 | 狀態 |
+|---|---|---|
+| 公開封面 bucket SSOT (`blog_assets`) | `665814cc`；3 張暖色編輯風 PNG 已匿名 `GET` 驗證 `HTTP 200 image/png`（`447,531` / `390,639` / `450,917` B）；私有 `archon_documents` 未變動 | 已完成 |
+| Telegram HTML `parse_mode` 與優先送公開 `image_url` PNG | `665814cc`；`telegram_blog_handlers.py` 補傳 `parse_mode` 與 `config`，有 `https://` 公開圖時不套 BMC | 已完成 |
+| Telegraph 結構化 Markdown → DOM 轉換 | `7bacd9bc`；`telegram_formatting.py`（`393L`）支援 `h3`/`h4`/`blockquote`/`figure`/`ul`/`ol`/`hr`/行內連結與粗體 | 已完成 |
+| Swiss & BMC 移除寫死套版文案 + 三層訊號欄位 | `briefing_payloads.py`（`352L`）；移除 `ZERO`/`雙北`/`Alice/Bob/David`/`招募與官網訊號`，缺欄標 `待驗證`；`BMC` 改收 live DB `min_gate_score`；`preflight_telegram.py --dry-run` 退出碼 `0`（`swiss_png=206165B, swiss_pdf=308311B, editorial_png=188525B`） | 已完成 |
+| 3 篇 `review` 文章寫入雲端與 Telegram 審核卡 | `f94317ba-1754-4a15-8e81-3c555e845ee5`（`msg_id=491`）、`70caf16f-79b4-407e-a621-8944f525748e`（`msg_id=492`）、`f29b810e-3ba9-43cf-a640-844a31e55482`（`msg_id=493`）；無本地路徑洩漏、`visual_gaps=[]`、`red_flags=[]`、嚴格 Layer 1 `ai_score=65` | 待人工核准發布 |
+| 發布後 `style-lesson-*` 回寫驗證與 2 天觀察期 | 需待上述 3 篇實際轉為 `published` 後實測 | `PENDING` |
+
+> **邊界共識**：`Internal BMC`（內部商務決策畫布）、`Swiss SCQA`（對外 1-on-1 提案：Trigger Event → Industry Benchmark → Proof Point）與 `Warm Editorial Blog`（對外品牌長文）三者用途與內容結構完全分離；僅視覺版型共用樣式系統，禁止靜默塞入萬用套版文案。

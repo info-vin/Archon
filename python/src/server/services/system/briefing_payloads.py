@@ -121,18 +121,9 @@ def _split_pitch_sections(pitch_content: str) -> tuple[str, str, str]:
         buckets["solution"] = fallback_lines[1:2]
         buckets["discovery"] = fallback_lines[2:4]
 
-    first = _format_section_text(
-        buckets["pain"],
-        "針對貴司核心營運流程與跨系統人工彙整痛點，提供低風險診斷切入。",
-    )
-    second = _format_section_text(
-        buckets["solution"],
-        "保留既有 ERP 與資料庫架構，於外圍建立可稽核、可追溯的 AI 自動化決策流。",
-    )
-    third = _format_section_text(
-        buckets["discovery"],
-        "1. 目前跨系統整合與人工對帳的瓶頸為何？\n2. 預計何時啟動首個 PoC 驗證？",
-    )
+    first = _format_section_text(buckets["pain"], "待補實證資料：尚未提供本案痛點與現況分析。")
+    second = _format_section_text(buckets["solution"], "待補實證資料：尚未提供本案架構或解法。")
+    third = _format_section_text(buckets["discovery"], "待確認：尚未提供本案對焦提問。")
     return first, second, third
 
 
@@ -145,58 +136,71 @@ def build_swiss_deck_payload(
     pitch_content: str = "",
     market_ref: str | None = None,
     track: str | None = None,
+    headline: str | None = None,
+    subtitle: str | None = None,
+    trigger_event: str | None = None,
+    benchmark_metric: str | None = None,
+    proof_point: str | None = None,
     config: NotificationConfig | None = None,
 ) -> BriefingDeckPayload:
-    """Build a Minimalist Swiss (Alice/David) 1-on-1 SCQA executive briefing payload."""
+    """Build a Minimalist Swiss (Alice/David) 1-on-1 SCQA brief strictly from grounded account inputs."""
     cfg = config or NotificationConfig()
     today = datetime.now(CST).strftime("%Y.%m.%d")
     clean_company = _clean_briefing_text(company) or company
     p1, p2, p3 = _split_pitch_sections(pitch_content)
-    sector = (industry or "").strip() or "B2B 企業營運"
-    area = (location or "").strip() or "雙北"
+    sector = _clean_briefing_text(industry or "")
+    area = _clean_briefing_text(location or "")
     meeting_mins = cfg.b2b_meeting_minutes
     is_david = (track or "").lower() == "david"
     p1_sentences = [s.strip() for s in re.split(r"[。\n]+", p1) if s.strip()]
+    trigger_text = _clean_briefing_text(trigger_event or "")
+    benchmark_text = _clean_briefing_text(benchmark_metric or "")
+    proof_text = _clean_briefing_text(proof_point or "")
     complication_text = (
-        p1_sentences[1][:110]
-        if len(p1_sentences) > 1
-        else f"{sector}跨系統人工彙整與稽核缺口持續累積，直接拖慢交付時效與決策追蹤。"
+        benchmark_text
+        or (p1_sentences[1][:110] if len(p1_sentences) > 1 else "")
+        or "待補實證資料：尚未取得同業基準或現況影響數據。"
     )
     columns: list[BriefingColumn] = [
         {
-            "index_label": "COST OF INACTION",
-            "title": "現況痛點拆解" if is_david else "不作為的營運代價",
+            "index_label": "TRIGGER & PAIN",
+            "title": "現況痛點拆解" if is_david else "事件觸發與現況",
             "body": p1,
-            "metric_value": "ZERO",
-            "metric_unit": "無需汰換既有核心系統",
+            "metric_value": "觸發訊號" if trigger_text else "待驗證",
+            "metric_unit": trigger_text[:48] if trigger_text else "尚未提供即時外部事件",
         },
         {
-            "index_label": "EXECUTION ROADMAP",
-            "title": "分階段導入藍圖" if is_david else "外圍架構與導入時程",
+            "index_label": "BENCHMARK & PLAN",
+            "title": "分階段導入藍圖" if is_david else "同業基準與架構",
             "body": p2,
-            "metric_value": "分階段",
-            "metric_unit": "單一場景 PoC → 生產級整合",
+            "metric_value": "已附基準" if benchmark_text else "待驗證",
+            "metric_unit": benchmark_text[:48] if benchmark_text else "尚未提供同業數據基準",
         },
         {
-            "index_label": f"{meeting_mins}-MIN DISCOVERY",
+            "index_label": "PROOF & DISCOVERY",
             "title": "面試對焦提問" if is_david else f"{meeting_mins} 分鐘對焦提問",
             "body": p3,
-            "metric_value": f"{meeting_mins} MIN",
-            "metric_unit": "現場架構診斷與 ROI 釐清",
+            "metric_value": "實戰佐證" if proof_text else "待驗證",
+            "metric_unit": proof_text[:48] if proof_text else "尚未綁定歷史實證案例",
         },
     ]
     sources: list[BriefingSourceItem] = (
         [{"label": "MARKET REF", "text": f"引用市場研報：{market_ref}"}]
         if market_ref
-        else [{"label": "ADVISORY", "text": f"依 {clean_company} 公開招募需求與 {sector} 實務整理"}]
+        else [{"label": "INPUT", "text": f"依 {clean_company} 提供之職缺與提案內容彙整"}]
     )
+    kicker_parts = [p for p in (sector, area, "1-ON-1 架構提案") if p]
+    resolved_headline = _clean_briefing_text(headline or "") or (
+        f"{clean_company}：{trigger_text}" if trigger_text else f"{clean_company}｜{job_title} 議題簡報"
+    )
+    resolved_subtitle = _clean_briefing_text(subtitle or "") or (proof_text if proof_text else "")
     return {
         "masthead_left": "ARCHON ADVISORY · SWISS EXECUTIVE BRIEF",
         "masthead_right": f"PREPARED FOR {clean_company} ｜ {today}",
-        "kicker": f"{sector}顧問提案｜{area} · 1-ON-1 架構提案",
-        "headline": f"不汰換既有系統，打通 {clean_company} AI 與核心業務整合斷層",
-        "subtitle": "保留既有 ERP / 核心資料庫，於外圍建置可稽核 AI 中介層以驗證投資回報。",
-        "scqa_situation": f"正招募「{job_title}」推動 {sector} 數位與 AI 應用落地。",
+        "kicker": " · ".join(kicker_parts),
+        "headline": resolved_headline[:68],
+        "subtitle": resolved_subtitle[:150],
+        "scqa_situation": trigger_text or f"公開招募「{job_title}」。",
         "scqa_complication": complication_text,
         "columns": columns,
         "sources": sources,
@@ -288,39 +292,61 @@ def build_bmc_deck_payload(
     key_points: list[str] | None = None,
     roi_summary: str = "",
     industry: str = "",
+    source_label: str = "",
+    min_gate_score: int | None = None,
+    bmc_overrides: dict[str, list[str]] | None = None,
     config: NotificationConfig | None = None,
 ) -> BriefingDeckPayload:
-    """Build an Internal 9-block Strategyzer Deal Qualification BMC payload for approval review."""
+    """Build an Internal 9-block Strategyzer BMC payload with explicit unverified markers (no boilerplate)."""
     cfg = config or NotificationConfig()
     today = datetime.now(CST).strftime("%Y.%m.%d")
     refs = [_clean_briefing_text(r) for r in (references or []) if _clean_briefing_text(r)]
     pts = [_clean_briefing_text(p) for p in (key_points or []) if _clean_briefing_text(p)]
-    lead_company = refs[0][:28] if refs else "本期鎖定企業"
-    sector_label = industry.strip() or "目標產業"
-    vp_primary = pts[0][:85] if pts else f"針對 {lead_company} 保留既有核心系統，於外圍建置可稽核 AI 中介層"
-    vp_secondary = pts[1][:85] if len(pts) > 1 else "先以單一高頻人工流程驗證 ROI，降低跨部門導入風險"
-    from src.server.schemas.blog_quality_settings import BlogQualityConfig
+    overrides = bmc_overrides or {}
+    unverified = ["待驗證：尚未提供本案實證資料"]
 
-    min_gate_score = BlogQualityConfig().blog_min_send_score
+    def _pick(key: str, default_items: list[str]) -> list[str]:
+        custom = [_clean_briefing_text(x) for x in overrides.get(key, []) if _clean_briefing_text(x)]
+        if custom:
+            return custom[:3]
+        return [x for x in default_items if x][:3] or unverified
+
+    lead_label = refs[0][:28] if refs else ""
+    sector_label = _clean_briefing_text(industry)
+    cs_items: list[str] = []
+    if lead_label:
+        cs_items.append(f"鎖定對象：{lead_label}" + (f"（{sector_label}）" if sector_label else ""))
+    elif sector_label:
+        cs_items.append(f"目標產業：{sector_label}")
+    if refs:
+        src_desc = _clean_briefing_text(source_label) or "實證來源"
+        cs_items.append(f"{src_desc}：共引用 {len(refs)} 筆")
+    kr_items: list[str] = []
+    if min_gate_score is not None:
+        kr_items.append(f"現行審核門檻（SSOT）：>= {min_gate_score} 分")
+    kr_items.append("待驗證假設：需確認對方系統邊界與決策權限")
+    cost_items = [_clean_briefing_text(roi_summary)[:85]] if _clean_briefing_text(roi_summary) else []
+    if cost_items:
+        cost_items.append(f"顧問投入：{cfg.b2b_meeting_minutes} 分鐘對焦（其餘工時待盤點）")
     bmc_blocks: dict[str, BmcBlock] = {
-        "kp": {"tag": "KP · 關鍵合作夥伴", "title": "情報與技術支撐", "items": ["公開招募訊號、官網技術線索、LinkedIn X-Ray", "Alice（探勘）／Bob（研報）／David（架構）"]},
-        "ka": {"tag": "KA · 關鍵活動", "title": "本案專屬交付動作", "items": [f"對 {lead_company} 既有系統邊界進行 {cfg.b2b_meeting_minutes} 分鐘架構盤點", "階段一：單一高頻流程 PoC 驗證與資料權限隔離"]},
-        "kr": {"tag": "KR · 關鍵資源與待驗證假設", "title": "護城河與紅燈假設", "items": [f"RAG 案例庫與產業護欄規則（>= {min_gate_score} 分門檻）", "待驗證假設：對方既有系統 API 開放程度與資安規範"]},
-        "vp": {"tag": "VP · 價值主張", "title": "為何此客戶願意買單？", "items": [vp_primary, vp_secondary, f"不汰換核心架構，貼合 {sector_label} 稽核與人工覆核要求"]},
-        "cr": {"tag": "CR · 顧客關係", "title": "買方委員會互動", "items": [f"{cfg.b2b_meeting_minutes} 分鐘技術架構診斷（IT/營運雙窗口）", "SCQA One-Pager 助窗口對內爭取預算核准"]},
-        "ch": {"tag": "CH · 通路", "title": "觸達決策者路徑", "items": ["Telegram 雷達互動卡一鍵啟動提案", "LinkedIn X-Ray 鎖定研發/資訊/營運主管"]},
-        "cs": {"tag": "CS · 目標客群", "title": "本案鎖定對象", "items": [f"鎖定企業：{lead_company}（{sector_label}）", f"實證依據：共引用 {max(1, len(refs))} 筆招募與官網訊號"]},
-        "cost": {"tag": "COST · 成本結構", "title": "獲客與交付成本", "items": [_clean_briefing_text(roi_summary)[:85] or "依 token_usage 實測分層計算單家獲客成本", f"顧問投入：{cfg.b2b_meeting_minutes} 分鐘對焦 + 依系統盤點評估整合工時"]},
-        "rev": {"tag": "REVENUE · 收入來源", "title": "分期定價與擴張", "items": ["階段一：單一高頻流程 PoC 驗證專案費", "階段二：生產級系統整合導入費 ＋ 護欄維運月費"]},
+        "kp": {"tag": "KP · 關鍵合作夥伴", "title": "情報與技術支撐", "items": _pick("kp", refs[:2])},
+        "ka": {"tag": "KA · 關鍵活動", "title": "本案專屬交付動作", "items": _pick("ka", [])},
+        "kr": {"tag": "KR · 關鍵資源與待驗證假設", "title": "護城河與紅燈假設", "items": _pick("kr", kr_items)},
+        "vp": {"tag": "VP · 價值主張", "title": "為何此客戶願意買單？", "items": _pick("vp", pts[:3])},
+        "cr": {"tag": "CR · 顧客關係", "title": "買方委員會互動", "items": _pick("cr", [])},
+        "ch": {"tag": "CH · 通路", "title": "觸達決策者路徑", "items": _pick("ch", [])},
+        "cs": {"tag": "CS · 目標客群", "title": "本案鎖定對象", "items": _pick("cs", cs_items)},
+        "cost": {"tag": "COST · 成本結構", "title": "獲客與交付成本", "items": _pick("cost", cost_items)},
+        "rev": {"tag": "REVENUE · 收入來源", "title": "定價與商業模式假設", "items": _pick("rev", [])},
     }
     return {
         "masthead_left": "INTERNAL BMC · 內部商業模式圖",
         "masthead_right": f"{today} ｜ 內部審批與打單策略對齊用",
         "kicker": "INTERNAL DECISION CANVAS",
-        "headline": _clean_briefing_text(target_title)[:44] or lead_company,
+        "headline": _clean_briefing_text(target_title)[:44] or lead_label or "未命名評估案",
         "subtitle": "",
         "columns": [],
         "bmc_blocks": bmc_blocks,
-        "footer_left": "Archon 內部商業模式圖（Internal Use Only — 用於審批是否投入顧問資源）",
-        "footer_right": "核准後對外請改用 SCQA One-Pager / 產業快報 →",
+        "footer_left": "Archon 內部商業模式圖（Internal Use Only）",
+        "footer_right": "對外內容請改用 SCQA One-Pager / Warm Editorial →",
     }
