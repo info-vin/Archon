@@ -151,6 +151,31 @@ async def test_bob_editorial_approval_sends_png_and_post_approve_pdf() -> None:
     assert mock_photo.await_args.kwargs["parse_mode"] == "HTML"
     mock_msg.assert_awaited_once_with(long_text, parse_mode="HTML")
 
+    mock_sb = MagicMock()
+    mock_sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
+        data=[{"title": "社論測試", "content": "正文", "ai_score": 90}]
+    )
+    post_api_fn = AsyncMock(return_value={"ok": True})
+    with (
+        patch("src.server.services.system.telegram_blog_handlers.get_supabase_client", return_value=mock_sb),
+        patch("src.server.services.marketing.content_handler.ApprovalManager") as mock_mgr_cls,
+        patch("src.server.services.system.briefing_renderer.render_briefing_assets", new_callable=AsyncMock, return_value=(b"PNG", b"PDF")),
+        patch.object(telegram_service, "send_document", new_callable=AsyncMock, return_value=True) as mock_doc,
+    ):
+        mock_mgr_cls.return_value.process_approval = AsyncMock(return_value=True)
+        res = await handle_blog_callback_query(
+            action_raw="bg_ok",
+            post_id="12345678-aaaa-bbbb-cccc-1234567890ab",
+            chat_id="100",
+            callback_id="cb1",
+            config=cfg,
+            post_api_fn=post_api_fn,
+        )
+    assert res["status"] == "processed"
+    mock_doc.assert_awaited_once()
+    assert mock_doc.await_args.kwargs["filename"] == "bob_editorial_12345678.pdf"
+    assert mock_doc.await_args.kwargs["reply_markup"] is None
+
 
 @pytest.mark.asyncio
 async def test_bob_editorial_approval_prefers_public_hero_png_over_bmc() -> None:
@@ -187,30 +212,30 @@ async def test_bob_editorial_approval_prefers_public_hero_png_over_bmc() -> None
     assert mock_photo.await_args.kwargs["parse_mode"] == "HTML"
     assert mock_photo.await_args.kwargs["filename"] == "blog_hero_12345678.png"
 
-    mock_sb = MagicMock()
-    mock_sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
-        data=[{"title": "社論測試", "content": "正文", "ai_score": 90}]
+
+def test_markdown_to_telegraph_nodes_renders_structured_blocks() -> None:
+    from src.server.services.system.telegram_formatting import markdown_to_telegraph_nodes
+
+    md = (
+        "# 標題\n\n"
+        "> **重點**：單起平均 **US\\$4.99M**\n"
+        "> 第二行\n\n"
+        "![說明](https://example.com/a.png)\n\n"
+        "## 章節\n\n"
+        "- 項目 [來源](https://example.com)\n"
+        "- 項目二\n\n"
+        "1. 步驟一\n\n"
+        "---\n"
+        "段落與 *斜體*"
     )
-    post_api_fn = AsyncMock(return_value={"ok": True})
-    with (
-        patch("src.server.services.system.telegram_blog_handlers.get_supabase_client", return_value=mock_sb),
-        patch("src.server.services.marketing.content_handler.ApprovalManager") as mock_mgr_cls,
-        patch("src.server.services.system.briefing_renderer.render_briefing_assets", new_callable=AsyncMock, return_value=(b"PNG", b"PDF")),
-        patch.object(telegram_service, "send_document", new_callable=AsyncMock, return_value=True) as mock_doc,
-    ):
-        mock_mgr_cls.return_value.process_approval = AsyncMock(return_value=True)
-        res = await handle_blog_callback_query(
-            action_raw="bg_ok",
-            post_id="12345678-aaaa-bbbb-cccc-1234567890ab",
-            chat_id="100",
-            callback_id="cb1",
-            config=cfg,
-            post_api_fn=post_api_fn,
-        )
-    assert res["status"] == "processed"
-    mock_doc.assert_awaited_once()
-    assert mock_doc.await_args.kwargs["filename"] == "bob_editorial_12345678.pdf"
-    assert mock_doc.await_args.kwargs["reply_markup"] is None
+    nodes = markdown_to_telegraph_nodes(md, skip_title="標題")
+    tags = [n["tag"] for n in nodes]
+    assert tags == ["blockquote", "figure", "h3", "ul", "ol", "hr", "p"]
+    assert nodes[1]["children"][0]["tag"] == "img"
+    assert nodes[1]["children"][0]["attrs"]["src"] == "https://example.com/a.png"
+    assert "US$4.99M" in str(nodes[0])
+    assert "\\$" not in str(nodes[0])
+    assert nodes[3]["children"][0]["children"][1]["tag"] == "a"
 
 
 @pytest.mark.asyncio

@@ -16,7 +16,7 @@ from src.server.repositories.base_repository import BaseRepository
 from src.server.schemas.settings import NotificationConfig
 from src.server.utils import get_supabase_client
 
-from .telegram_formatting import reply_callback_and_message, send_photo_with_overflow_text
+from .telegram_formatting import markdown_to_telegraph_nodes, reply_callback_and_message, send_photo_with_overflow_text
 
 logger = get_logger(__name__)
 
@@ -46,7 +46,7 @@ async def create_telegraph_preview(title: str, content: str, config: Notificatio
     if not token or not api_url or not content.strip():
         return None
 
-    nodes = [{"tag": "p", "children": [line.strip()]} for line in content.splitlines() if line.strip()]
+    nodes = markdown_to_telegraph_nodes(content, skip_title=title)
     if not nodes:
         return None
     try:

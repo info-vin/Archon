@@ -311,3 +311,83 @@ async def post_with_parse_fallback(
         resp = await _send()
         resp.raise_for_status()
         return resp, True, err_txt
+
+
+_INLINE_MD_RE = re.compile(
+    r"\[([^\]]+)\]\((https?://[^\s)]+)\)|\*\*(.+?)\*\*|`([^`]+)`|\*([^*\n]+)\*"
+)
+
+
+def _parse_telegraph_inline(text: str) -> list[Any]:
+    """Convert inline markdown (**bold**, *italic*, `code`, [text](url)) to Telegraph DOM children."""
+    cleaned = text.replace(r"\$", "$")
+    children: list[Any] = []
+    pos = 0
+    for m in _INLINE_MD_RE.finditer(cleaned):
+        if m.start() > pos:
+            children.append(cleaned[pos : m.start()])
+        label, url, bold, code, italic = m.groups()
+        if label is not None and url is not None:
+            children.append({"tag": "a", "attrs": {"href": url}, "children": [label]})
+        elif bold is not None:
+            children.append({"tag": "strong", "children": [bold]})
+        elif code is not None:
+            children.append({"tag": "code", "children": [code]})
+        elif italic is not None:
+            children.append({"tag": "em", "children": [italic]})
+        pos = m.end()
+    if pos < len(cleaned):
+        children.append(cleaned[pos:])
+    return children or [cleaned]
+
+
+def markdown_to_telegraph_nodes(content: str, *, skip_title: str = "") -> list[dict[str, Any]]:
+    """Convert Markdown article content into valid Telegraph DOM nodes (figures, headings, lists, blockquotes)."""
+    nodes: list[dict[str, Any]] = []
+    lines, title_norm, i = content.splitlines(), skip_title.strip(), 0
+    while i < len(lines):
+        raw = lines[i].strip()
+        if not raw or (i == 0 and raw.startswith("# ") and title_norm and raw[2:].strip() == title_norm):
+            i += 1
+            continue
+        if re.fullmatch(r"(-{3,}|\*{3,})", raw):
+            nodes.append({"tag": "hr"})
+            i += 1
+            continue
+        if img_m := re.fullmatch(r"!\[([^\]]*)\]\((https?://[^\s)]+)\)", raw):
+            alt, img_url = img_m.groups()
+            fig: list[dict[str, Any]] = [{"tag": "img", "attrs": {"src": img_url}}]
+            if alt.strip():
+                fig.append({"tag": "figcaption", "children": [alt.strip()]})
+            nodes.append({"tag": "figure", "children": fig})
+            i += 1
+            continue
+        if heading_m := re.match(r"^(#{1,4})\s+(.+)$", raw):
+            tag = "h3" if len(heading_m.group(1)) <= 2 else "h4"
+            nodes.append({"tag": tag, "children": _parse_telegraph_inline(heading_m.group(2))})
+            i += 1
+            continue
+        if raw.startswith(">"):
+            q_children: list[Any] = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                q_line = re.sub(r"^#{1,4}\s+", "", re.sub(r"^>\s*", "", lines[i].strip()))
+                if q_children and q_line:
+                    q_children.append({"tag": "br"})
+                if q_line:
+                    q_children.extend(_parse_telegraph_inline(q_line))
+                i += 1
+            if q_children:
+                nodes.append({"tag": "blockquote", "children": q_children})
+            continue
+        list_pat = r"^[-*]\s+" if re.match(r"^[-*]\s+", raw) else (r"^\d+\.\s+" if re.match(r"^\d+\.\s+", raw) else "")
+        if list_pat:
+            list_tag = "ul" if list_pat.startswith("^[-") else "ol"
+            items: list[dict[str, Any]] = []
+            while i < len(lines) and re.match(list_pat, lines[i].strip()):
+                items.append({"tag": "li", "children": _parse_telegraph_inline(re.sub(list_pat, "", lines[i].strip()))})
+                i += 1
+            nodes.append({"tag": list_tag, "children": items})
+            continue
+        nodes.append({"tag": "p", "children": _parse_telegraph_inline(raw)})
+        i += 1
+    return nodes
