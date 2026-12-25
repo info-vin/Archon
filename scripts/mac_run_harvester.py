@@ -73,6 +73,7 @@ for line in config.read_text().splitlines():
         "GROK_HARVESTER_KEYWORDS",
         "CRAWLER_104_AREA_CODES",
         "HARVESTER_MAX_TOTAL_JOBS",
+        "HARVESTER_AUTO_REPLAY",
     }:
         raise SystemExit("Expected an allowed KEY=value entry in the harvester config")
     os.environ[key] = value.strip()

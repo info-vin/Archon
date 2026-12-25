@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import uuid
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -13,16 +14,27 @@ class HarvestJournal:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.executescript("""
             PRAGMA synchronous=FULL;
-            CREATE TABLE IF NOT EXISTS runs(day TEXT PRIMARY KEY, config TEXT NOT NULL, finished INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS runs(day TEXT PRIMARY KEY, config TEXT NOT NULL, finished INTEGER DEFAULT 0, run_id TEXT);
             CREATE TABLE IF NOT EXISTS pages(day TEXT, keyword TEXT, page INTEGER, listing TEXT,
                 done INTEGER DEFAULT 0, error TEXT, PRIMARY KEY(day, keyword, page));
             CREATE TABLE IF NOT EXISTS items(day TEXT, url TEXT, detail TEXT NOT NULL, batch INTEGER,
                 PRIMARY KEY(day,url));
             CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY, day TEXT, action TEXT NOT NULL, payload TEXT NOT NULL,
-                response TEXT);
+                response TEXT, run_id TEXT, batch_id TEXT, retry_count INTEGER DEFAULT 0, replay_blocked INTEGER DEFAULT 0);
         """)
+        for table, col_def in (
+            ("runs", "run_id TEXT"),
+            ("batches", "run_id TEXT"),
+            ("batches", "batch_id TEXT"),
+            ("batches", "retry_count INTEGER DEFAULT 0"),
+            ("batches", "replay_blocked INTEGER DEFAULT 0"),
+        ):
+            col_name = col_def.split()[0]
+            cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            if col_name not in cols:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col_def}")
 
-    def begin(self, config) -> bool:
+    def validate_config(self, config) -> tuple[str, str, str]:
         today = datetime.now(ZoneInfo("Asia/Taipei")).date().isoformat()
         key = json.dumps(
             [
@@ -35,12 +47,21 @@ class HarvestJournal:
                 config.batch_size,
             ]
         )
-        row = self.db.execute("SELECT day, config FROM runs WHERE finished=0").fetchone()
+        row = self.db.execute("SELECT day, config, run_id FROM runs WHERE finished=0").fetchone()
         if row and row[1] != key:
             raise RuntimeError("Pending harvest has a different source or destination configuration")
-        self.day = row[0] if row else today
+        day = row[0] if row else today
+        run_id = (row[2] if row and row[2] else None) or f"run-{day}-{uuid.uuid4()}"
+        return day, key, run_id
+
+    def begin(self, config) -> bool:
+        self.day, key, self.run_id = self.validate_config(config)
         with self.db:
-            self.db.execute("INSERT OR IGNORE INTO runs(day,config) VALUES(?,?)", (self.day, key))
+            self.db.execute(
+                "INSERT OR IGNORE INTO runs(day,config,run_id) VALUES(?,?,?)",
+                (self.day, key, self.run_id),
+            )
+            self.db.execute("UPDATE runs SET run_id=COALESCE(run_id, ?) WHERE day=?", (self.run_id, self.day))
         if self.db.execute("SELECT 1 FROM batches WHERE response IS NULL").fetchone():
             raise RuntimeError("POST outcome unknown; reconcile pending batch before resuming")
         return not self.db.execute("SELECT finished FROM runs WHERE day=?", (self.day,)).fetchone()[0]
@@ -105,7 +126,14 @@ class HarvestJournal:
     def sending(self, payload, action="ingest"):
         with self.db:
             batch = self.db.execute(
-                "INSERT INTO batches(day,action,payload) VALUES(?,?,?)", (self.day, action, json.dumps(payload))
+                "INSERT INTO batches(day,action,payload,run_id,batch_id) VALUES(?,?,?,?,?)",
+                (
+                    self.day,
+                    action,
+                    json.dumps(payload),
+                    payload.get("run_id") if isinstance(payload, dict) else None,
+                    payload.get("batch_id") if isinstance(payload, dict) else None,
+                ),
             ).lastrowid
             for job in payload.get("jobs", []):
                 row = self.db.execute(
@@ -118,6 +146,34 @@ class HarvestJournal:
     def received(self, batch, body):
         with self.db:
             self.db.execute("UPDATE batches SET response=? WHERE id=?", (json.dumps(body), batch))
+
+    def unresolved_batches(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT id, day, action, payload, run_id, batch_id, COALESCE(retry_count, 0), COALESCE(replay_blocked, 0) "
+            "FROM batches WHERE response IS NULL ORDER BY id"
+        ).fetchall()
+        return [
+            {
+                "id": r[0],
+                "day": r[1],
+                "action": r[2],
+                "payload": json.loads(r[3]),
+                "run_id": r[4],
+                "batch_id": r[5],
+                "retry_count": r[6],
+                "replay_blocked": bool(r[7]),
+            }
+            for r in rows
+        ]
+
+    def mark_replay_blocked(self, batch_pk: int) -> None:
+        with self.db:
+            self.db.execute("UPDATE batches SET replay_blocked=1 WHERE id=?", (batch_pk,))
+
+    def increment_retry(self, batch_pk: int) -> int:
+        with self.db:
+            self.db.execute("UPDATE batches SET retry_count=COALESCE(retry_count, 0) + 1 WHERE id=?", (batch_pk,))
+        return self.db.execute("SELECT retry_count FROM batches WHERE id=?", (batch_pk,)).fetchone()[0]
 
     def totals(self):
         rows = self.db.execute(

@@ -33,7 +33,12 @@ class TestPhase514QuotaAndG1G3G4:
     async def test_g1_bulk_logs_rejected_leads_and_applies_ab_60_40_quota(self):
         mock_supabase = MagicMock()
         mock_supabase.table.return_value.select.return_value.in_.return_value.execute.return_value = MagicMock(data=[])
-        mock_supabase.table.return_value.insert.return_value.execute.return_value = MagicMock(data=[{"id": "x"}])
+        def _insert_side_effect(rows):
+            chain = MagicMock()
+            chain.execute.return_value = MagicMock(data=[dict(row) for row in rows])
+            return chain
+
+        mock_supabase.table.return_value.insert.side_effect = _insert_side_effect
 
         service = JobBoardService(supabase_client=mock_supabase)
         service.evaluator.get_hyde_baseline_embedding = AsyncMock(return_value=[1.0, 0.0])
@@ -60,7 +65,7 @@ class TestPhase514QuotaAndG1G3G4:
         service.evaluator.evaluate_lead_structured = AsyncMock(side_effect=_fake_judge)
 
         with patch("src.server.services.embeddings.embedding_service.create_embedding", new_callable=AsyncMock, return_value=[1.0, 0.0]):
-            await service.identify_leads_and_save(jobs)
+            saved_count = await service.identify_leads_and_save(jobs)
 
         # Inspect table calls: should have archon_logs bulk insert (G1) and leads insert (quota applied)
         table_calls = [c.args[0] for c in mock_supabase.table.call_args_list]
@@ -84,6 +89,7 @@ class TestPhase514QuotaAndG1G3G4:
         assert len(qual_a) == 3
         assert len(qual_b) == 2
         assert len(arch_b) == 2
+        assert saved_count == len(leads_payload)
 
     @pytest.mark.asyncio
     async def test_g3_leads_patrol_logs_start_and_error(self):

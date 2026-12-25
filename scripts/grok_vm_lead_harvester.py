@@ -31,7 +31,11 @@ if str(_REPO_ROOT) not in sys.path:
 
 if TYPE_CHECKING:
     from scripts.harvest_journal import HarvestJournal
-from src.server.auth.internal_auth import INTERNAL_HEADER  # noqa: E402
+from src.server.auth.internal_auth import (
+    DOWNSTREAM_BATCH_ID,
+    INTERNAL_HEADER,
+    RECEIPT_PROTOCOL_VERSION,
+)  # noqa: E402
 from src.server.schemas.settings import CrawlerJobConfig  # noqa: E402
 from src.server.services.crawling.clients.job104_client import (  # noqa: E402
     CrawlerBlockedException,
@@ -108,11 +112,23 @@ class HarvesterConfig:
     delay_max: float
     dry_run: bool
     log_file: str | None = None
+    auto_replay: bool = False
 
 
 def _env_float(name: str, default: float) -> float:
     raw = (os.getenv(name) or "").strip()
     return float(raw) if raw else default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = (os.getenv(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes"):
+        return True
+    if raw in ("0", "false", "no"):
+        return False
+    raise ValueError(f"{name} must be a boolean (true/false/1/0), got {raw!r}")
 
 
 def _env_int(name: str, default: int) -> int:
@@ -202,6 +218,7 @@ def load_harvester_config(
         delay_max=eff_delay_max,
         dry_run=dry_run,
         log_file=log_file,
+        auto_replay=_env_bool("HARVESTER_AUTO_REPLAY", False),
     )
 
 
@@ -321,6 +338,7 @@ async def push_leads_to_archon(
     retry_delays: tuple[float, ...] = DEFAULT_INGEST_RETRY_DELAYS,
     progress: dict[str, int] | None = None,
     journal: HarvestJournal | None = None,
+    auto_replay: bool = False,
 ) -> dict[str, int]:
     """Push harvested JobData batches to Archon POST /internal/leads/ingest."""
     if not jobs:
@@ -339,6 +357,11 @@ async def push_leads_to_archon(
             payload: dict[str, Any] = {
                 "jobs": [job.model_dump(mode="json") for job in batch]
             }
+            if journal and auto_replay:
+                import uuid
+
+                payload["run_id"] = journal.run_id
+                payload["batch_id"] = str(uuid.uuid4())
             batch_id = journal.sending(payload) if journal else None
             try:
                 response = await _post_with_transient_retry(
@@ -350,6 +373,14 @@ async def push_leads_to_archon(
                     label=f"ingest batch {batch_num}/{total_batches}",
                 )
             except httpx.HTTPError as exc:
+                if (
+                    journal
+                    and auto_replay
+                    and batch_id is not None
+                    and isinstance(exc, httpx.HTTPStatusError)
+                    and (exc.response.status_code == 409 or 500 <= exc.response.status_code < 600)
+                ):
+                    journal.mark_replay_blocked(batch_id)
                 logger.error(
                     "Ingest batch %d/%d failed (%d jobs, timeout=%.1fs): %s",
                     batch_num,
@@ -361,10 +392,7 @@ async def push_leads_to_archon(
                 raise
             body = response.json()
             if journal:
-                if (not isinstance(body, dict) or body.get("status") != "success" or type(body.get("received")) is not int
-                    or body["received"] != len(batch) or type(body.get("saved")) is not int
-                    or not 0 <= body["saved"] <= len(batch)):
-                    raise ValueError("Ambiguous ingest response; reconcile batch")
+                body = _validate_receipt_response("ingest", body, expected_received=len(batch))
                 journal.received(batch_id, body)
             received = int(body.get("received", len(batch)))
             saved = int(body.get("saved", 0))
@@ -461,29 +489,38 @@ async def trigger_lead_downstream(
     http_client: httpx.AsyncClient | None = None,
     retry_delays: tuple[float, ...] = DEFAULT_INGEST_RETRY_DELAYS,
     journal: HarvestJournal | None = None,
+    auto_replay: bool = False,
 ) -> bool:
     """Trigger Archon event-driven Alice sales radar and Bob market report once after ingest."""
     endpoint = f"{api_url.rstrip('/')}/internal/leads/trigger-downstream"
     headers = {INTERNAL_HEADER: internal_token}
 
     async def _trigger(client: httpx.AsyncClient) -> bool:
-        batch = journal.sending({}, "trigger-downstream") if journal else None
+        ds_payload: dict[str, Any] = {"run_id": journal.run_id} if (journal and auto_replay) else {}
+        batch = journal.sending(ds_payload, "trigger-downstream") if journal else None
         try:
             response = await _post_with_transient_retry(
                 client,
                 endpoint,
                 headers=headers,
+                json_payload=ds_payload if ds_payload else None,
                 retry_delays=() if journal else retry_delays,
                 label="trigger-downstream",
             )
             if journal:
-                body = response.json()
-                if body.get("status") != "triggered" or not isinstance(body.get("triggered"),list):
-                    raise ValueError("Ambiguous downstream response")
-                journal.received(batch,body)
+                body = _validate_receipt_response("trigger-downstream", response.json())
+                journal.received(batch, body)
             logger.info("Triggered downstream sales radar & market report.")
             return True
         except httpx.HTTPError as exc:
+            if (
+                journal
+                and auto_replay
+                and batch is not None
+                and isinstance(exc, httpx.HTTPStatusError)
+                and (exc.response.status_code == 409 or 500 <= exc.response.status_code < 600)
+            ):
+                journal.mark_replay_blocked(batch)
             if journal:
                 raise
             logger.warning("Failed to trigger downstream jobs: %s", exc)
@@ -553,6 +590,175 @@ async def wait_for_api_ready(
         return await _poll(client)
 
 
+async def verify_receipt_protocol(
+    api_url: str,
+    internal_token: str,
+    *,
+    http_client: httpx.AsyncClient | None = None,
+) -> None:
+    """Verify that the backend supports lead-receipts-v1 before the first formal send."""
+    endpoint = f"{api_url.rstrip('/')}/internal/leads/receipt-status"
+    headers = {INTERNAL_HEADER: internal_token}
+    probe = {"action": "trigger-downstream", "run_id": "protocol-probe"}
+
+    async def _probe(client: httpx.AsyncClient) -> None:
+        resp = await client.post(endpoint, json=probe, headers=headers)
+        if resp.status_code != 200:
+            raise RuntimeError(f"Backend does not support {RECEIPT_PROTOCOL_VERSION} protocol (HTTP {resp.status_code})")
+        body = resp.json()
+        if (
+            not isinstance(body, dict)
+            or body.get("protocol_version") != RECEIPT_PROTOCOL_VERSION
+            or body.get("action") != "trigger-downstream"
+            or body.get("run_id") != "protocol-probe"
+            or body.get("batch_id") != DOWNSTREAM_BATCH_ID
+            or body.get("status") != "not_found"
+            or body.get("response") is not None
+        ):
+            raise RuntimeError(f"Backend does not support {RECEIPT_PROTOCOL_VERSION} protocol")
+
+    if http_client is not None:
+        await _probe(http_client)
+    else:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await _probe(client)
+
+
+def _validate_receipt_response(
+    action: str,
+    body: Any,
+    *,
+    expected_received: int | None = None,
+) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        raise ValueError(f"Invalid {action} response: expected JSON object")
+    if action == "ingest":
+        received = body.get("received")
+        saved = body.get("saved")
+        if (
+            body.get("status") != "success"
+            or not isinstance(received, int)
+            or isinstance(received, bool)
+            or not isinstance(saved, int)
+            or isinstance(saved, bool)
+            or saved < 0
+            or saved > received
+            or (expected_received is not None and received != expected_received)
+        ):
+            raise ValueError("Invalid ingest response schema or counts")
+    elif action == "trigger-downstream":
+        if body.get("status") != "triggered" or not isinstance(body.get("triggered"), list):
+            raise ValueError("Invalid trigger-downstream response schema")
+    else:
+        raise ValueError(f"Unsupported action {action}")
+    return body
+
+
+async def reconcile_unresolved_posts(
+    journal: HarvestJournal,
+    api_url: str,
+    internal_token: str,
+    *,
+    expected_run_id: str | None = None,
+    timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
+    http_client: httpx.AsyncClient | None = None,
+    max_replay_retries: int = 1,
+) -> None:
+    """Reconcile unresolved SQLite batches against /internal/leads/receipt-status before resuming."""
+    unresolved = journal.unresolved_batches()
+    if not unresolved:
+        return
+    for batch in unresolved:
+        action = batch["action"]
+        if action not in ("ingest", "trigger-downstream"):
+            raise RuntimeError(f"POST outcome unknown; unsupported replay action {action}")
+        if not batch.get("run_id") or (action == "ingest" and not batch.get("batch_id")):
+            raise RuntimeError("POST outcome unknown; legacy batch without run_id/batch_id")
+        if expected_run_id and batch["run_id"] != expected_run_id:
+            raise RuntimeError("POST outcome unknown; unresolved batch run_id mismatch")
+        payload = batch["payload"]
+        if not isinstance(payload, dict) or payload.get("run_id") != batch["run_id"]:
+            raise RuntimeError("POST outcome unknown; payload run_id mismatch")
+        if action == "ingest" and payload.get("batch_id") != batch["batch_id"]:
+            raise RuntimeError("POST outcome unknown; payload batch_id mismatch")
+
+    base_url = api_url.rstrip("/")
+    headers = {INTERNAL_HEADER: internal_token}
+
+    async def _reconcile(client: httpx.AsyncClient) -> None:
+        for batch in unresolved:
+            action = batch["action"]
+            expected_batch_id = batch["batch_id"] if action == "ingest" else DOWNSTREAM_BATCH_ID
+            query_payload: dict[str, Any] = {"action": action, "run_id": batch["run_id"]}
+            if action == "ingest":
+                query_payload["batch_id"] = batch["batch_id"]
+                query_payload["jobs"] = batch["payload"].get("jobs", [])
+
+            resp = await client.post(
+                f"{base_url}/internal/leads/receipt-status",
+                json=query_payload,
+                headers=headers,
+                timeout=timeout_secs,
+            )
+            if resp.status_code == 409:
+                raise RuntimeError("Receipt payload_hash mismatch; manual reconciliation required")
+            if resp.status_code != 200:
+                raise RuntimeError(f"POST outcome unknown; receipt-status returned HTTP {resp.status_code}")
+            body = resp.json()
+            if (
+                not isinstance(body, dict)
+                or body.get("protocol_version") != RECEIPT_PROTOCOL_VERSION
+                or body.get("action") != action
+                or body.get("run_id") != batch["run_id"]
+                or body.get("batch_id") != expected_batch_id
+            ):
+                raise RuntimeError("POST outcome unknown; invalid receipt-status protocol or key")
+
+            status = body.get("status")
+            if status == "completed":
+                expected_received = len(batch["payload"].get("jobs", [])) if action == "ingest" else None
+                validated = _validate_receipt_response(
+                    action, body.get("response"), expected_received=expected_received
+                )
+                journal.received(batch["id"], validated)
+            elif status == "pending":
+                journal.mark_replay_blocked(batch["id"])
+                raise RuntimeError("POST still pending on server; reconcile later")
+            elif status == "not_found":
+                if body.get("response") is not None:
+                    raise RuntimeError("Contradictory not_found with non-null response")
+                if batch.get("replay_blocked"):
+                    raise RuntimeError("Replay blocked due to prior ambiguous or in-flight state")
+                if batch["retry_count"] >= max_replay_retries:
+                    raise RuntimeError("Replay retry limit exhausted")
+                journal.increment_retry(batch["id"])
+                target = f"{base_url}/internal/leads/{action}"
+                expected_received = len(batch["payload"].get("jobs", [])) if action == "ingest" else None
+                try:
+                    replay_resp = await client.post(
+                        target,
+                        json=batch["payload"],
+                        headers=headers,
+                        timeout=timeout_secs,
+                    )
+                    replay_resp.raise_for_status()
+                    validated = _validate_receipt_response(
+                        action, replay_resp.json(), expected_received=expected_received
+                    )
+                except Exception:
+                    journal.mark_replay_blocked(batch["id"])
+                    raise
+                journal.received(batch["id"], validated)
+            else:
+                raise RuntimeError(f"POST outcome unknown; unrecognized status {status}")
+
+    if http_client is not None:
+        await _reconcile(http_client)
+    else:
+        async with httpx.AsyncClient(timeout=timeout_secs) as client:
+            await _reconcile(client)
+
+
 async def run_harvester(
     config: HarvesterConfig,
     *,
@@ -565,8 +771,10 @@ async def run_harvester(
     if journal:
         if config.dry_run:
             raise ValueError("Dry runs cannot use persistent state")
-        if not journal.begin(config):
-            return {"status": "already_completed", "harvested": 0, "received": 0, "saved": 0}
+        _, _, expected_run_id = journal.validate_config(config)
+    else:
+        expected_run_id = None
+
     should_wait = (http_client is None and not config.dry_run) if wait_for_ready is None else wait_for_ready
     if should_wait:
         await wait_for_api_ready(
@@ -574,6 +782,27 @@ async def run_harvester(
             timeout_secs=_env_float("HARVESTER_HEALTH_WAIT_TIMEOUT_SECS", DEFAULT_HEALTH_WAIT_TIMEOUT_SECS),
             http_client=http_client,
         )
+
+    if journal:
+        if getattr(config, "auto_replay", False):
+            if journal.unresolved_batches():
+                await reconcile_unresolved_posts(
+                    journal,
+                    config.api_url,
+                    config.internal_token,
+                    expected_run_id=expected_run_id,
+                    timeout_secs=config.ingest_timeout_secs,
+                    http_client=http_client,
+                    max_replay_retries=getattr(config, "max_replay_retries", 1),
+                )
+            else:
+                await verify_receipt_protocol(
+                    config.api_url,
+                    config.internal_token,
+                    http_client=http_client,
+                )
+        if not journal.begin(config):
+            return {"status": "already_completed", "harvested": 0, "received": 0, "saved": 0}
 
     skip_urls_fn = (
         make_remote_skip_urls_fn(config.api_url, config.internal_token, strict=journal is not None)
@@ -615,18 +844,26 @@ async def run_harvester(
             timeout_secs=config.ingest_timeout_secs,
             http_client=http_client,
             progress=ingest_progress,
+            auto_replay=getattr(config, "auto_replay", False),
         )
         ingest_complete = True
     finally:
         saved = journal.totals()["saved"] if journal else ingest_progress["saved"]
-        if saved > 0 and (not journal or (ingest_complete and not journal.acknowledged("trigger-downstream"))):
-            downstream_triggered = await trigger_lead_downstream(
-                journal=journal,
-                api_url=config.api_url,
-                internal_token=config.internal_token,
-                timeout_secs=config.ingest_timeout_secs,
-                http_client=http_client,
-            )
+        if saved > 0 and (not journal or not journal.acknowledged("trigger-downstream")):
+            try:
+                downstream_triggered = await trigger_lead_downstream(
+                    journal=journal,
+                    api_url=config.api_url,
+                    internal_token=config.internal_token,
+                    timeout_secs=config.ingest_timeout_secs,
+                    http_client=http_client,
+                    auto_replay=getattr(config, "auto_replay", False),
+                )
+            except Exception as exc:
+                if not ingest_complete:
+                    logger.warning(f"Downstream trigger failed after partial ingest error: {exc}")
+                else:
+                    raise
 
     liveness_result = None if journal and journal.acknowledged("mark-closed") else await sync_closed_qualified_leads(
         journal=journal,

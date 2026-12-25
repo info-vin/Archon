@@ -1,4 +1,5 @@
 import os
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -250,8 +251,16 @@ async def test_hybrid_funnel_missing_agents_md(monkeypatch):
     Test Fault Tolerance: If AGENTS.md is missing, _get_core_text returns None,
     and the funnel fails fast without crashing.
     """
+    from src.server.services.job_board_service import LeadTriageError
+
     service = JobBoardService()
-    job = JobData(title="System Admin", company="Traditional Corp", url="http://t", description="Need automation")
+    job = JobData(
+        title="System Admin",
+        company="Traditional Corp",
+        url="http://t",
+        location="台北市大安區",
+        description="Need automation",
+    )
 
     # Undo the fixture's patch to simulate missing file
     original_exists = os.path.exists
@@ -266,12 +275,12 @@ async def test_hybrid_funnel_missing_agents_md(monkeypatch):
     service.supabase = mock_supabase
 
     with patch.object(service.evaluator, 'generate_llm_response') as mock_llm, \
-         patch('src.server.services.embeddings.embedding_service.create_embedding') as mock_embed:
+         patch('src.server.services.embeddings.embedding_service.create_embedding') as mock_embed, \
+         pytest.raises(LeadTriageError, match="HyDE baseline embedding unavailable"):
 
-        count = await service.identify_leads_and_save([job])
+        await service.identify_leads_and_save([job])
 
-    # Should fail safely
-    assert count == 0
+    mock_supabase.table().insert.assert_not_called()
     # Embeddings shouldn't even be called because core_text is missing
     mock_embed.assert_not_called()
     mock_llm.assert_not_called()
@@ -630,9 +639,13 @@ async def test_identify_leads_and_save_defers_infer_need_to_qualified_only():
 
     service = JobBoardService()
     mock_sb = MagicMock()
-    insert_chain = MagicMock()
-    insert_chain.execute.return_value = MagicMock(data=[])
-    mock_sb.table.return_value.insert.return_value = insert_chain
+
+    def _insert_side_effect(rows: list[dict[str, Any]]) -> MagicMock:
+        chain = MagicMock()
+        chain.execute.return_value = MagicMock(data=[dict(row) for row in rows])
+        return chain
+
+    mock_sb.table.return_value.insert.side_effect = _insert_side_effect
     service.supabase = mock_sb
     service.supabase_client = mock_sb
 
@@ -730,6 +743,46 @@ def test_commute_mathematical_model_ssot():
     dto = build_lead_dto(job=far_job, identified_need="ERP", confidence=0.70, similarity=0.8, track="both", config=cfg)
     assert dto["enrichment_score"] == far_score
     assert dto["status"] == "archived"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("returned_rows", [[], [{"company": "QualCo"}]])
+async def test_identify_leads_and_save_raises_lead_persist_error_on_empty_or_partial_insert(
+    returned_rows: list[dict[str, Any]],
+) -> None:
+    from src.server.schemas.settings import CrawlerJobConfig
+    from src.server.services.crawling.lead_evaluator import LeadJudgeResult
+    from src.server.services.job_board_service import LeadPersistError
+
+    service = JobBoardService()
+    mock_sb = MagicMock()
+    insert_chain = MagicMock()
+    insert_chain.execute.return_value = MagicMock(data=returned_rows)
+    mock_sb.table.return_value.insert.return_value = insert_chain
+    service.supabase = mock_sb
+    service.supabase_client = mock_sb
+
+    jobs = [
+        JobData(title="AI Lead", company="QualCo", url="https://www.104.com.tw/job/q1", location="台北市信義區", description="AI"),
+        JobData(title="Python Dev", company="ArchCo", url="https://www.104.com.tw/job/a1", location="台北市信義區", description="Python"),
+    ]
+
+    with (
+        patch.object(service, "_fetch_existing_urls", return_value=set()),
+        patch.object(service, "_fetch_excluded_companies", return_value=set()),
+        patch.object(service, "_get_crawler_config", return_value=CrawlerJobConfig()),
+        patch.object(service.evaluator, "get_hyde_baseline_embedding", AsyncMock(return_value=[1.0, 0.0])),
+        patch("src.server.services.embeddings.embedding_service.create_embedding", AsyncMock(return_value=[1.0, 0.0])),
+        patch.object(service.evaluator, "cosine_similarity", return_value=0.90),
+        patch.object(
+            service.evaluator,
+            "evaluate_lead_structured",
+            AsyncMock(return_value=LeadJudgeResult(category="A", confidence=0.85, reason="Strong AI B2B fit")),
+        ),
+        patch.object(service.evaluator, "infer_need", AsyncMock(return_value="Need custom RAG")),
+    ):
+        with pytest.raises(LeadPersistError):
+            await service.identify_leads_and_save(jobs)
 
 
 

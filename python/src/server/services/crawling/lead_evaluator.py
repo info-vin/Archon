@@ -41,6 +41,7 @@ class LeadJudgeResult(BaseModel):
     role_level: LeadRoleLevel = LeadRoleLevel.UNKNOWN
     tech_depth: LeadTechDepth = LeadTechDepth.UNKNOWN
     veto_reason: str | None = None
+    is_technical_failure: bool = False
 
     @property
     def effective_veto_reason(self) -> str | None:
@@ -60,22 +61,34 @@ class LeadJudgeResult(BaseModel):
 def parse_judge_response(raw: str | None) -> LeadJudgeResult:
     """Parse structured JSON output from ALICE_LEAD_JUDGE. Fail-safe to category='X' on invalid output."""
     if not raw or not raw.strip():
-        return LeadJudgeResult(category="X", confidence=0.0, reason="Empty judge response")
+        return LeadJudgeResult(
+            category="X", confidence=0.0, reason="Empty judge response", is_technical_failure=True
+        )
 
     text = raw.strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    fence_match = re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
     candidate = fence_match.group(1) if fence_match else text
     if not candidate.startswith("{"):
-        brace_match = re.search(r"\{.*\}", candidate, re.DOTALL)
-        if brace_match:
-            candidate = brace_match.group(0)
+        return LeadJudgeResult(
+            category="X",
+            confidence=0.0,
+            reason=f"Unparseable judge output: {text[:120]}",
+            is_technical_failure=True,
+        )
 
     try:
         data = json.loads(candidate)
         if not isinstance(data, dict):
-            return LeadJudgeResult(category="X", confidence=0.0, reason=f"Non-object JSON: {text[:120]}")
-        cat = str(data.get("category", "X")).strip().upper()
-        if cat not in ("A", "B", "C", "X"):
+            return LeadJudgeResult(
+                category="X",
+                confidence=0.0,
+                reason=f"Non-object JSON: {text[:120]}",
+                is_technical_failure=True,
+            )
+        raw_cat = data.get("category")
+        cat = str(raw_cat).strip().upper() if raw_cat is not None else ""
+        is_tech_fail = cat not in ("A", "B", "C", "X")
+        if is_tech_fail:
             cat = "X"
         role_raw = str(data.get("role_level", LeadRoleLevel.UNKNOWN.value)).strip().lower()
         try:
@@ -87,8 +100,23 @@ def parse_judge_response(raw: str | None) -> LeadJudgeResult:
             tech_depth = LeadTechDepth(depth_raw)
         except ValueError:
             tech_depth = LeadTechDepth.UNKNOWN
-        raw_conf = float(data.get("confidence", 0.0))
-        conf = max(0.0, min(1.0, raw_conf))
+        raw_conf_val = data.get("confidence", 0.0)
+        if isinstance(raw_conf_val, bool):
+            return LeadJudgeResult(
+                category="X",
+                confidence=0.0,
+                reason=f"Invalid bool confidence: {text[:120]}",
+                is_technical_failure=True,
+            )
+        raw_conf = float(raw_conf_val)
+        if not math.isfinite(raw_conf) or not (0.0 <= raw_conf <= 1.0):
+            return LeadJudgeResult(
+                category="X",
+                confidence=0.0,
+                reason=f"Out-of-range or non-finite confidence: {text[:120]}",
+                is_technical_failure=True,
+            )
+        conf = raw_conf
         reason = str(data.get("reason") or "").strip() or "No reason provided"
         veto_reason: str | None = None
         if role_level == LeadRoleLevel.IC_EXECUTOR:
@@ -102,9 +130,15 @@ def parse_judge_response(raw: str | None) -> LeadJudgeResult:
             role_level=role_level,
             tech_depth=tech_depth,
             veto_reason=veto_reason,
+            is_technical_failure=is_tech_fail,
         )
     except Exception:
-        return LeadJudgeResult(category="X", confidence=0.0, reason=f"Unparseable judge output: {text[:120]}")
+        return LeadJudgeResult(
+            category="X",
+            confidence=0.0,
+            reason=f"Unparseable judge output: {text[:120]}",
+            is_technical_failure=True,
+        )
 
 
 
@@ -248,7 +282,12 @@ class LeadEvaluator:
         """Layer 2: Structured classification (A/B/C/X) via Decisions API with fallback to generative LLM."""
         core_text = await self.get_core_text()
         if not core_text:
-            return LeadJudgeResult(category="X", confidence=0.0, reason="Missing AGENTS.md core text")
+            return LeadJudgeResult(
+                category="X",
+                confidence=0.0,
+                reason="Missing AGENTS.md core text",
+                is_technical_failure=True,
+            )
 
         from ...prompts import ALICE_LEAD_ICP_CRITERIA, ALICE_LEAD_JUDGE_DEFAULT
         from ..llm.decisions_client import DecisionsUnavailableError, decisions_client

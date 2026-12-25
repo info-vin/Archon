@@ -27,6 +27,14 @@ class LeadLookupError(RuntimeError):
     """Existing lead URLs could not be verified."""
 
 
+class LeadPersistError(RuntimeError):
+    """Bulk insert leads failed or returned mismatched count."""
+
+
+class LeadTriageError(RuntimeError):
+    """Technical failure during lead embedding or LLM triage (must not be treated as business rejection)."""
+
+
 class JobBoardService(BaseRepository):
     """
     Service to interact with external job boards.
@@ -182,41 +190,37 @@ class JobBoardService(BaseRepository):
             crawler_cfg.david_negative_archive_reasons,
         )
 
-        baseline_embedding = await self.evaluator.get_hyde_baseline_embedding()
+        new_jobs = [job for job in jobs if job.url not in existing_urls]
+        pre_filtered_jobs: list[JobData] = []
+        for job in new_jobs:
+            pre_ok, pre_reason = check_pre_llm_hard_filters(
+                job,
+                config=crawler_cfg,
+                excluded_companies=excluded_companies,
+            )
+            if not pre_ok:
+                rejected_logs.append(
+                    build_triage_rejection_log(
+                        stage="layer1_5_hard_filter",
+                        message_tag=f"layer1_5_hard_filter:{pre_reason}",
+                        job=job,
+                        location=job.location,
+                        salary=job.salary,
+                        reason=pre_reason,
+                    )
+                )
+            else:
+                pre_filtered_jobs.append(job)
+
+        baseline_embedding = await self.evaluator.get_hyde_baseline_embedding() if pre_filtered_jobs else None
+        if pre_filtered_jobs and not baseline_embedding:
+            raise LeadTriageError("HyDE baseline embedding unavailable")
+
+        tech_errors: list[Exception] = []
 
         async def _process_single_job(job: JobData) -> tuple[LeadDataDTO, str] | None:
             try:
-                if job.url and job.url in existing_urls:
-                    return None
-                config = self._get_crawler_config()
-                # Layer 1.5 (Pre-Embedding): Zero-false-negative hard filters before embedding/LLM
-                pre_ok, pre_reason = check_pre_llm_hard_filters(
-                    job,
-                    config=config,
-                    excluded_companies=excluded_companies,
-                )
-                if not pre_ok:
-                    rejected_logs.append(
-                        build_triage_rejection_log(
-                            stage="layer1_5_hard_filter",
-                            message_tag=f"layer1_5_hard_filter:{pre_reason}",
-                            job=job,
-                            location=job.location,
-                            salary=job.salary,
-                            reason=pre_reason,
-                        )
-                    )
-                    return None
-
-                # RAG Vector Matching against HyDE Baseline
-                if not baseline_embedding:
-                    logger.error(f"Lead discarded. HyDE Baseline missing, failing fast. Company: {job.company}")
-                    rejected_logs.append(
-                        build_triage_rejection_log(
-                            stage="layer1_baseline_missing", job=job, reason="HyDE Baseline missing"
-                        )
-                    )
-                    return None
+                config = crawler_cfg
 
                 from ..services.embeddings.embedding_service import create_embedding
                 desc = job.description_full or job.description or ""
@@ -224,8 +228,9 @@ class JobBoardService(BaseRepository):
                 job_embedding = await create_embedding(job_text)
 
                 if not job_embedding:
-                    return None
+                    raise LeadTriageError(f"Empty embedding returned for {job.company}")
 
+                assert baseline_embedding is not None
                 sim = self.evaluator.cosine_similarity(baseline_embedding, job_embedding)
                 threshold = config.lead_gen_similarity_threshold
 
@@ -246,6 +251,8 @@ class JobBoardService(BaseRepository):
 
                 # Layer 2: Structured LLM Classification A/B/C/X + non-compensatory veto
                 judge_result = await self.evaluator.evaluate_lead_structured(job)
+                if judge_result.is_technical_failure:
+                    raise LeadTriageError(f"LLM judge technical failure for {job.company}")
                 veto_reason = judge_result.effective_veto_reason
                 if judge_result.category == "X" or veto_reason is not None:
                     tag_suffix = veto_reason or judge_result.category
@@ -296,15 +303,15 @@ class JobBoardService(BaseRepository):
                 return lead_dto, judge_result.category
             except Exception as e:
                 logger.error(f"Failed to process lead data: {e}")
+                tech_errors.append(e)
                 return None
 
         # PERFORMANCE: Replaced sequential await self._infer_need(job) with asyncio.gather
         import asyncio
-        new_jobs = [job for job in jobs if job.url not in existing_urls]
         candidates: list[tuple[JobData, LeadDataDTO, str]] = []
-        if new_jobs:
-            results = await asyncio.gather(*[_process_single_job(job) for job in new_jobs])
-            for job, res_item in zip(new_jobs, results, strict=False):
+        if pre_filtered_jobs:
+            results = await asyncio.gather(*[_process_single_job(job) for job in pre_filtered_jobs])
+            for job, res_item in zip(pre_filtered_jobs, results, strict=False):
                 if res_item:
                     lead_data, category = res_item
                     candidates.append((job, lead_data, category))
@@ -341,29 +348,44 @@ class JobBoardService(BaseRepository):
         if leads_to_insert:
             query = self.supabase.table("leads").insert(leads_to_insert) # 合法
             success, result = self.execute_query(query, "Bulk insert leads")
+            raw_data = result.get("data") if isinstance(result, dict) else None
+            if (
+                not success
+                or not isinstance(raw_data, list)
+                or not all(isinstance(row, dict) for row in raw_data)
+                or len(raw_data) != len(leads_to_insert)
+            ):
+                got_len = len(raw_data) if isinstance(raw_data, list) else type(raw_data).__name__
+                raise LeadPersistError(
+                    f"Bulk insert leads failed or count mismatch: expected {len(leads_to_insert)}, got {got_len}"
+                )
 
-            if success and result.get("data"):
-                res_data = result.get("data", [])
-                new_leads_count += len(res_data)
+            res_data = raw_data
+            new_leads_count += len(res_data)
 
-                from ..services.agent_registry import get_agent_config
-                market_bot_config = cast(dict[str, Any], get_agent_config("market-bot") or {})
-                agent_name = market_bot_config.get("name", "Archon MarketBot")
+            from ..services.agent_registry import get_agent_config
+            market_bot_config = cast(dict[str, Any], get_agent_config("market-bot") or {})
+            agent_name = market_bot_config.get("name", "Archon MarketBot")
 
-                async def _log_action(job: JobData, content: str) -> None:
-                    await stats_service.add_agent_action_log(
-                        agent_name=agent_name,
-                        xp_change=10,
-                        message=f"Identified new lead: {job.company}",
-                        details={"company": job.company},
-                        content=content,
-                    )
+            async def _log_action(job: JobData, content: str) -> None:
+                await stats_service.add_agent_action_log(
+                    agent_name=agent_name,
+                    xp_change=10,
+                    message=f"Identified new lead: {job.company}",
+                    details={"company": job.company},
+                    content=content,
+                )
 
-                tasks = [
-                    _log_action(jobs_to_insert[idx], inserted_lead.get("identified_need", jobs_to_insert[idx].identified_need))
-                    for idx, inserted_lead in enumerate(res_data)
-                ]
-                if tasks:
-                    await asyncio.gather(*tasks)
+            tasks = [
+                _log_action(jobs_to_insert[idx], inserted_lead.get("identified_need", jobs_to_insert[idx].identified_need))
+                for idx, inserted_lead in enumerate(res_data)
+            ]
+            if tasks:
+                await asyncio.gather(*tasks)
+
+        if tech_errors:
+            raise LeadTriageError(
+                f"{len(tech_errors)} job(s) failed technical triage: {type(tech_errors[0]).__name__}"
+            )
 
         return new_leads_count
