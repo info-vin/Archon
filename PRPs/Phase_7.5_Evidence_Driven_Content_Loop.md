@@ -117,10 +117,10 @@ flowchart LR
 
 ### Wave 2：入庫既有 RAG + 門禁對齊 `Phase 7.4`
 - [ ] 重複執行寫入腳本，`archon_sources` 中 `source_id LIKE 'git-case-%'` 筆數不重複膨脹。
-- [ ] 單元測試實證：`initial_score=73, final_score=50` 時 **保留初稿**（`kept_rewrite=False`）。
-- [ ] 單元測試實證：`layer2_used=False` 時狀態必為 `draft` 且標記 `unscored`，**嚴禁**冒充過審。
-- [ ] 單元測試實證：`find_visual_structure_gaps` 認列合法 `![...](https://...)` 圖片連結；且無圖但 `data_shape` 需圖時仍攔截、`純文字` 時不強迫硬湊裝飾圖。
-- [ ] 靜態與既有回歸門禁：`ruff check`、`mypy src/`、`make phase-audit` 與相關 `pytest` 均為退出碼 `0`。
+- [x] 單元測試實證：`initial_score=73, final_score=50` 時 **保留初稿**（`kept_rewrite=False`）。
+- [x] 單元測試實證：`layer2_used=False` 時狀態必為 `draft` 且標記 `unscored`，**嚴禁**冒充過審。
+- [x] 單元測試實證：`find_visual_structure_gaps` 認列合法 `![...](https://...)` 圖片連結；且無圖但 `data_shape` 需圖時仍攔截、`純文字` 時不強迫硬湊裝飾圖。
+- [x] 靜態與既有回歸門禁：`ruff check`、`mypy src/`、`make phase-audit` 與相關 `pytest` 均為退出碼 `0`。
 
 ### Wave 3：端到端閉環與人工放行（Business Outcome）
 - [ ] 至少完成 **1 篇** 基於真實 `git-case-<sha>` 的完整端到端文章（不含任何未佐證 `%` 或錯誤 ROI 算術），且由人類**親自審核願意按發布（`published`）**。

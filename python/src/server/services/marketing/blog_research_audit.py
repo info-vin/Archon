@@ -94,6 +94,7 @@ async def score_and_rewrite_draft(
 
     did_rewrite = False
     kept_rewrite = False
+    best_result, ft, fc, fs, freasons = result, t0, c0, s0, list(reasons0)
     if feedback and blog_config.blog_max_rewrite_attempts > 0:
         did_rewrite = True
         rewrite_prompt = (
@@ -105,26 +106,34 @@ async def score_and_rewrite_draft(
             rewrite_prompt, sys_prompt, "BlogGenerator.draft_daily_market_report.rewrite"
         )
         if rewritten:
-            result = rewritten
-            kept_rewrite = True
-    ft, fc = str(result.get("title", default_title)), str(result.get("content", ""))
-    fs, freasons = GuardrailService.score_b2b_article(ft, fc, context_text=full_context, config=blog_config)
-    if fs >= blog_config.blog_min_send_score and feedback:
-        l2_final = await evaluate_judge_fn(ft, fc, full_context, blog_config)
-        if l2_final is not None:
-            layer2_used = True
-            fs, freasons = l2_final
+            rw_t, rw_c = str(rewritten.get("title", default_title)), str(rewritten.get("content", ""))
+            rw_s, rw_reasons = GuardrailService.score_b2b_article(
+                rw_t, rw_c, context_text=full_context, config=blog_config
+            )
+            if rw_s >= blog_config.blog_min_send_score:
+                l2_final = await evaluate_judge_fn(rw_t, rw_c, full_context, blog_config)
+                if l2_final is not None:
+                    layer2_used = True
+                    rw_s, rw_reasons = l2_final
+            if rw_s > s0:
+                best_result, ft, fc, fs, freasons = rewritten, rw_t, rw_c, rw_s, rw_reasons
+                kept_rewrite = True
+    require_l2 = bool(getattr(blog_config, "blog_enable_eeat_judge", True))
+    unscored = require_l2 and not layer2_used
+    passed = (fs >= blog_config.blog_min_send_score) and not unscored
     if audit_out is not None:
         from ..report_guardrail import build_quality_audit_payload
 
         audit_out.update(
             build_quality_audit_payload(
                 initial_score=s0, final_score=fs, min_score=blog_config.blog_min_send_score,
-                passed=fs >= blog_config.blog_min_send_score, rewritten=did_rewrite,
+                passed=passed, rewritten=did_rewrite,
                 kept_rewrite=kept_rewrite, layer2_used=layer2_used, reasons=freasons,
             )
         )
-    return result, ft, fc, fs, freasons
+        if unscored:
+            audit_out["unscored"] = True
+    return best_result, ft, fc, fs, freasons
 
 
 def resolve_daily_candidates(task_data: dict[str, Any], default_title: str) -> list[tuple[str, str]]:

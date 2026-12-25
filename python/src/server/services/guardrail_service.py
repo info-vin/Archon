@@ -249,18 +249,26 @@ class GuardrailService:
         return max(0, min(100, score)), reasons
 
     @staticmethod
-    def find_visual_structure_gaps(content: str) -> list[str]:
-        """Advisory check for visual B2B marketing blog structure (non-breaking to 4-tier score)."""
+    def find_visual_structure_gaps(
+        content: str,
+        *,
+        data_shape: list[str] | None = None,
+    ) -> list[str]:
+        """Advisory check for visual B2B marketing blog structure (supports Mermaid and HTTP(S) image links)."""
         text = content or ""
         lower = text.lower()
+        shapes = {s.lower() for s in (data_shape or [])}
+        text_only = shapes == {"text_only"}
+        has_mermaid = "```mermaid" in lower
+        has_image_link = bool(re.search(r"!\[[^\]]*\]\(https?://[^)\s]+\)", text))
         gaps: list[str] = []
-        if "```mermaid" not in lower:
-            gaps.append("缺少 Mermaid 視覺流程／架構圖")
+        if not text_only and not (has_mermaid or has_image_link):
+            gaps.append("缺少 Mermaid 或已驗證圖片連結之視覺流程／架構圖")
         if not ("|" in text and ("---" in text or ":---" in text)):
             gaps.append("缺少 Markdown 可掃讀對照表格")
         if not (("as-is" in lower and "to-be" in lower) or "導入前後" in text):
             gaps.append("缺少 As-Is → To-Be 導入前後對照")
-        if "roi" not in lower and "回本" not in text and "投資報酬" not in text:
+        if not text_only and "roi" not in lower and "回本" not in text and "投資報酬" not in text:
             gaps.append("缺少 ROI 試算公式／效益判斷標準")
         return gaps
 

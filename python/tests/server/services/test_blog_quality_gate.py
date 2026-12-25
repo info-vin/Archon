@@ -264,9 +264,10 @@ async def test_draft_daily_market_report_gates_low_score_and_self_heals_on_rewri
         eeat_inserted = mock_sb.table.return_value.insert.call_args.args[0]
         eeat_audit = eeat_inserted["generation_metadata"]["quality_audit"]
         assert eeat_audit["layer2_used"] is False
+        assert eeat_audit["unscored"] is True
         assert eeat_audit["rewritten"] is True
         assert eeat_audit["kept_rewrite"] is True
-        assert eeat_audit["passed"] is True
+        assert eeat_audit["passed"] is False
         assert eeat_audit["initial_score"] < 85
         assert eeat_audit["final_score"] >= 85
 
@@ -289,8 +290,9 @@ async def test_draft_daily_market_report_gates_low_score_and_self_heals_on_rewri
         assert audit["initial_score"] < 85
         assert audit["passed"] is False
         assert audit["rewritten"] is True
-        assert audit["kept_rewrite"] is True
+        assert audit["kept_rewrite"] is False
         assert audit["layer2_used"] is False
+        assert audit["unscored"] is True
         assert audit["min_score"] == 85
         assert isinstance(audit["reasons"], list) and audit["reasons"]
         assert isinstance(audit["git_sha"], str) and audit["git_sha"]
@@ -427,3 +429,66 @@ async def test_daily_market_report_all_candidates_fail_sends_telegram_summary() 
     sent_html = mock_tg_msg.await_args.args[0]
     assert "窩客商務中心" in sent_html and "士盟集團" in sent_html
     assert mock_tg_msg.await_args.kwargs["parse_mode"] == "HTML"
+
+
+@pytest.mark.asyncio
+async def test_keep_better_preserves_initial_draft_when_rewrite_regresses() -> None:
+    """When rewrite scores lower than initial draft (e.g. 73 -> 50), keep initial draft with kept_rewrite=False."""
+    from src.server.services.marketing.blog_research_audit import score_and_rewrite_draft
+
+    cfg = BlogQualityConfig()
+    initial_obj = {
+        "title": "測試公司系統隔離",
+        "content": _pad_body("測試公司採用 API 閘道與權限隔離，保留舊系統不汰換。"),
+    }
+    worse_rewrite = {
+        "title": "一般觀察",
+        "content": "過短的退步草稿。",
+    }
+    audit_out: dict[str, object] = {}
+
+    async def _gen_json(prompt: str, sys_prompt: str, label: str) -> tuple[str, dict[str, object]]:
+        return json.dumps(worse_rewrite, ensure_ascii=False), worse_rewrite
+
+    async def _judge(title: str, content: str, ctx: str, bcfg: object) -> tuple[int, list[str]] | None:
+        return None
+
+    best_obj, best_t, _, best_s, _ = await score_and_rewrite_draft(
+        initial_obj,
+        json.dumps(initial_obj, ensure_ascii=False),
+        "測試公司",
+        "sys",
+        "預設標題",
+        cfg,
+        generate_json_fn=_gen_json,
+        evaluate_judge_fn=_judge,
+        audit_out=audit_out,
+    )
+    assert best_obj is initial_obj
+    assert best_t == "測試公司系統隔離"
+    assert best_s == audit_out["initial_score"]
+    assert audit_out["rewritten"] is True
+    assert audit_out["kept_rewrite"] is False
+    assert audit_out["layer2_used"] is False
+    assert audit_out["unscored"] is True
+    assert audit_out["passed"] is False
+
+
+def test_find_visual_structure_gaps_accepts_https_image_and_respects_text_only() -> None:
+    """Valid HTTP(S) image links satisfy visual check; text_only skips forced charts/ROI."""
+    with_png = (
+        "![架構對比](https://example.com/arch.png)\n\n"
+        "| 維度 | As-Is | To-Be |\n| --- | --- | --- |\n| 狀態 | 舊 | 新 |\n\n"
+        "ROI 試算公式如下。"
+    )
+    assert GuardrailService.find_visual_structure_gaps(with_png) == []
+
+    no_visual = (
+        "| 維度 | As-Is | To-Be |\n| --- | --- | --- |\n| 狀態 | 舊 | 新 |\n"
+    )
+    gaps_default = GuardrailService.find_visual_structure_gaps(no_visual)
+    assert any("圖片連結" in g for g in gaps_default)
+    assert any("ROI" in g for g in gaps_default)
+
+    gaps_text_only = GuardrailService.find_visual_structure_gaps(no_visual, data_shape=["text_only"])
+    assert gaps_text_only == []
