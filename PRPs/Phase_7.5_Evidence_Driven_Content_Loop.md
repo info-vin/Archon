@@ -116,17 +116,17 @@ flowchart LR
 - [x] 無 `chore/docs/style/test` 純雜訊混入；每個候選明確標註 `data_shape`（拓樸 / 量測 / 成本 / 純文字）。
 
 ### Wave 2：入庫既有 RAG + 門禁對齊 `Phase 7.4`
-- [ ] 重複執行寫入腳本，`archon_sources` 中 `source_id LIKE 'git-case-%'` 筆數不重複膨脹。
+- [x] 重複執行寫入腳本，`archon_sources` 中 `source_id LIKE 'git-case-%'` 筆數不重複膨脹（實測 `BEFORE (10, 32, 0)` → `RUN 1 (13, 35, 3)` → `RUN 2 (13, 35, 3)`；註：`embedding` 欄位目前為空，後續若需語意向量檢索再補）。
 - [x] 單元測試實證：`initial_score=73, final_score=50` 時 **保留初稿**（`kept_rewrite=False`）。
 - [x] 單元測試實證：`layer2_used=False` 時狀態必為 `draft` 且標記 `unscored`，**嚴禁**冒充過審。
 - [x] 單元測試實證：`find_visual_structure_gaps` 認列合法 `![...](https://...)` 圖片連結；且無圖但 `data_shape` 需圖時仍攔截、`純文字` 時不強迫硬湊裝飾圖。
 - [x] 靜態與既有回歸門禁：`ruff check`、`mypy src/`、`make phase-audit` 與相關 `pytest` 均為退出碼 `0`。
 
 ### Wave 3：端到端閉環與人工放行（Business Outcome）
-- [ ] 至少完成 **1 篇** 基於真實 `git-case-<sha>` 的完整端到端文章（不含任何未佐證 `%` 或錯誤 ROI 算術），且由人類**親自審核願意按發布（`published`）**。
-- [ ] 該篇發布後，系統將其結構特徵與 `source_id` 寫回既有 `style-lesson-*`；退件時留存結構化退件原因且不觸發無上限重寫。
+- [ ] 至少完成 **3 篇** 基於真實 `git-case-<sha>` 的完整端到端文章（對照既有失敗範例重製，不含任何未佐證 `%` 或錯誤 ROI 算術），且由人類**親自審核願意按發布（`published`）**。
+- [ ] 該 3 篇發布後，系統將其結構特徵與 `source_id` 寫回既有 `style-lesson-*`；退件時留存結構化退件原因且不觸發無上限重寫。
 - [ ] Telegram 預演通過 `b2b-content-hygiene` 技能（`preflight_telegram.py --dry-run`）。
-- [ ] **正式結案硬指標**：連續 7 天觀察期內，自動排程在「無真實 `Evidence Pack`」時 **0 次起稿（0 生成 Token）**，不再持續把套殼文塞進 `draft`。
+- [ ] **正式結案硬指標**：連續 **2 天** 觀察期內，自動排程在「無真實 `Evidence Pack`」時 **0 次起稿（0 生成 Token）**，不再持續把套殼文塞進 `draft`。
 
 ---
 

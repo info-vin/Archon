@@ -252,7 +252,7 @@ class BlogGenerator(BaseRepository):
                     generate_json_fn=_gen_grounded, evaluate_judge_fn=self._evaluate_eeat_judge,
                     audit_out=audit_payload,
                 )
-                passes_gate = final_score >= blog_config.blog_min_send_score
+                passes_gate = bool(audit_payload.get("passed", final_score >= blog_config.blog_min_send_score))
                 cover_url = await self._resolve_cover_url(final_title, str(result.get("excerpt", "")))
                 new_post = {
                     "title": final_title, "content": final_content, "excerpt": str(result.get("excerpt", "")),

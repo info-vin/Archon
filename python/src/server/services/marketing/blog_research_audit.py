@@ -94,6 +94,8 @@ async def score_and_rewrite_draft(
 
     did_rewrite = False
     kept_rewrite = False
+    initial_layer2_used = layer2_used
+    require_l2 = bool(getattr(blog_config, "blog_enable_eeat_judge", True))
     best_result, ft, fc, fs, freasons = result, t0, c0, s0, list(reasons0)
     if feedback and blog_config.blog_max_rewrite_attempts > 0:
         did_rewrite = True
@@ -110,15 +112,17 @@ async def score_and_rewrite_draft(
             rw_s, rw_reasons = GuardrailService.score_b2b_article(
                 rw_t, rw_c, context_text=full_context, config=blog_config
             )
+            rw_l2_used = False
             if rw_s >= blog_config.blog_min_send_score:
                 l2_final = await evaluate_judge_fn(rw_t, rw_c, full_context, blog_config)
                 if l2_final is not None:
+                    rw_l2_used = True
                     layer2_used = True
                     rw_s, rw_reasons = l2_final
-            if rw_s > s0:
+            comparable = not (initial_layer2_used and not rw_l2_used)
+            if comparable and rw_s > s0:
                 best_result, ft, fc, fs, freasons = rewritten, rw_t, rw_c, rw_s, rw_reasons
                 kept_rewrite = True
-    require_l2 = bool(getattr(blog_config, "blog_enable_eeat_judge", True))
     unscored = require_l2 and not layer2_used
     passed = (fs >= blog_config.blog_min_send_score) and not unscored
     if audit_out is not None:
@@ -241,7 +245,7 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
         evaluate_judge_fn=gen._evaluate_eeat_judge,
         audit_out=audit_payload,
     )
-    passes = final_score >= blog_cfg.blog_min_send_score
+    passes = bool(audit_payload.get("passed", final_score >= blog_cfg.blog_min_send_score))
     from ..shared_constants import BlogStatusEnum
     from .blog_lifecycle_service import BlogLifecycleService
     excerpt_str = str(result.get("excerpt") or orig.get("excerpt") or "")

@@ -258,10 +258,10 @@ async def test_draft_daily_market_report_gates_low_score_and_self_heals_on_rewri
         patch("src.server.services.system.telegram_bot_gateway.telegram_bot_gateway.send_blog_approval_card", mock_tg),
     ):
         msg = await gen.draft_daily_market_report_physical("task-1", {"description": "衛利生技"})
-        assert "Successfully" in msg
-        mock_tg.assert_awaited_once()
-        assert mock_tg.await_args.kwargs["ai_score"] >= 85
+        assert "held 1 draft(s)" in msg
+        mock_tg.assert_not_awaited()
         eeat_inserted = mock_sb.table.return_value.insert.call_args.args[0]
+        assert eeat_inserted["status"] == "draft"
         eeat_audit = eeat_inserted["generation_metadata"]["quality_audit"]
         assert eeat_audit["layer2_used"] is False
         assert eeat_audit["unscored"] is True
@@ -343,7 +343,7 @@ async def test_daily_market_report_candidate_fallback_and_short_circuit() -> Non
     gen = BlogGenerator(mock_sb)
     gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
     gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]
-    gen._evaluate_eeat_judge = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    gen._evaluate_eeat_judge = AsyncMock(return_value=(90, []))  # type: ignore[method-assign]
     gen.execute_query = MagicMock(return_value=(True, {"data": [{"id": "post-fallback-2"}]}))  # type: ignore[method-assign]
 
     low_json = json.dumps(
@@ -395,7 +395,7 @@ async def test_daily_market_report_all_candidates_fail_sends_telegram_summary() 
     gen = BlogGenerator(mock_sb)
     gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
     gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]
-    gen._evaluate_eeat_judge = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    gen._evaluate_eeat_judge = AsyncMock(return_value=(90, []))  # type: ignore[method-assign]
     gen.execute_query = MagicMock(return_value=(True, {"data": [{"id": "post-draft"}]}))  # type: ignore[method-assign]
 
     low_json = json.dumps(
