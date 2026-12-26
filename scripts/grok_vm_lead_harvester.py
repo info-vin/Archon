@@ -31,6 +31,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 if TYPE_CHECKING:
     from scripts.harvest_journal import HarvestJournal
+from scripts.harvest_journal import ISOLATED_PENDING_STATUS  # noqa: E402
 from src.server.auth.internal_auth import DOWNSTREAM_BATCH_ID, INTERNAL_HEADER, RECEIPT_PROTOCOL_VERSION, TERMINAL_RECEIPT_ITEM_STATUSES  # noqa: E402
 from src.server.schemas.settings import CrawlerJobConfig  # noqa: E402
 from src.server.services.crawling.clients.job104_client import CrawlerBlockedException, Job104Crawler, JobData  # noqa: E402
@@ -46,6 +47,26 @@ DEFAULT_HEALTH_MAX_DELAY_SECS = 60.0
 TRANSIENT_HTTP_STATUSES = frozenset({502, 503, 504})
 DEFAULT_INGEST_RETRY_DELAYS = (15.0, 30.0, 45.0)
 EXIT_COMPLETED_WITH_FAILURES = 4
+EXIT_COMPLETED_WITH_PENDING_AUDIT = 5
+EXIT_COMPLETED_WITH_FAILURES_AND_PENDING_AUDIT = 6
+EXIT_UNFINISHED_PAGES_WITH_PENDING_AUDIT = 7
+
+
+def _load_api_credentials() -> tuple[str, str]:
+    api_url = (os.getenv("ARCHON_API_URL") or "").strip()
+    internal_token = (os.getenv("ARCHON_INTERNAL_TOKEN") or "").strip()
+    if not api_url or not internal_token:
+        raise RuntimeError("ARCHON_API_URL and ARCHON_INTERNAL_TOKEN must be set.")
+    return api_url, internal_token
+
+
+def _resolve_journal_path(journal_arg: str | None) -> Path:
+    if journal_arg and journal_arg.strip():
+        return Path(journal_arg.strip())
+    state_dir = (os.getenv("HARVESTER_STATE_DIR") or "").strip()
+    if not state_dir:
+        raise RuntimeError("Provide --journal or set HARVESTER_STATE_DIR.")
+    return Path(state_dir) / "harvest.sqlite3"
 
 
 def _is_retryable_http_error(exc: Exception) -> bool:
@@ -265,7 +286,7 @@ async def harvest_jobs(
     """Crawl 104 jobs round-robin by page with dedup, per-page error isolation, and WAF block stop."""
     client_crawler = crawler or Job104Crawler(area_codes=area_codes, skip_urls_fn=skip_urls_fn)
     collected = journal.jobs() if journal else []
-    seen_keys = {job.url for job in collected}
+    seen_keys = {job.url for job in collected} | (journal.isolated_urls() if journal else set())
     first_request = True
 
     session_ctx = (
@@ -490,6 +511,8 @@ async def trigger_lead_downstream(
     auto_replay: bool = False,
 ) -> bool:
     """Trigger Archon event-driven Alice sales radar and Bob market report once after ingest."""
+    if journal and journal.has_any_batch("trigger-downstream"):
+        raise RuntimeError("trigger-downstream batch already exists in journal; refusing duplicate trigger")
     endpoint = f"{api_url.rstrip('/')}/internal/leads/trigger-downstream"
     headers = {INTERNAL_HEADER: internal_token}
 
@@ -768,6 +791,8 @@ async def reconcile_unresolved_posts(
     timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
     http_client: httpx.AsyncClient | None = None,
     max_replay_retries: int = 1,
+    allow_not_found_replay: bool = True,
+    allow_failed_closure: bool = True,
 ) -> None:
     """Reconcile unresolved SQLite batches against /internal/leads/receipt-status before resuming."""
     unresolved = journal.unresolved_batches()
@@ -845,6 +870,9 @@ async def reconcile_unresolved_posts(
                         raise RuntimeError("Batch completed with unknown item side effects; manual reconciliation required")
                 journal.received(batch["id"], validated)
             elif status == "failed":
+                if not allow_failed_closure:
+                    journal.mark_replay_blocked(batch["id"])
+                    raise RuntimeError("Unresolved failed batch requires explicit inspection before resume-unsent")
                 if action != "ingest":
                     journal.mark_replay_blocked(batch["id"])
                     raise RuntimeError(f"Action {action} failed; manual reconciliation required")
@@ -891,6 +919,9 @@ async def reconcile_unresolved_posts(
             elif status == "not_found":
                 if body.get("response") is not None:
                     raise RuntimeError("Contradictory not_found with non-null response")
+                if not allow_not_found_replay:
+                    journal.mark_replay_blocked(batch["id"])
+                    raise RuntimeError("POST outcome unknown (not_found); automatic replay disabled in resume-unsent")
                 if batch.get("replay_blocked"):
                     raise RuntimeError("Replay blocked due to prior ambiguous or in-flight state")
                 if batch["retry_count"] >= max_replay_retries:
@@ -923,6 +954,293 @@ async def reconcile_unresolved_posts(
             await _reconcile(client)
 
 
+def _build_journal_completion_result(
+    journal: HarvestJournal,
+    *,
+    harvested: int,
+    liveness_result: dict[str, int] | None,
+    already_completed: bool = False,
+    mark_closed_skipped: bool = False,
+    unfinished_pages: bool = False,
+) -> dict[str, Any]:
+    ingest_result = journal.totals()
+    downstream_triggered = journal.acknowledged("trigger-downstream")
+    failure = journal.failure_summary()
+    isolated = journal.isolated_summary()
+    iso_batches = isolated["isolated_pending_batches"]
+    iso_items = isolated["isolated_pending_items"]
+
+    if iso_batches > 0:
+        logger.warning(
+            "Pending manual audit remains: isolated_pending_batches=%d isolated_pending_items=%d "
+            "(business totals: received=%d saved=%d failed=%d)",
+            iso_batches,
+            iso_items,
+            ingest_result["received"],
+            ingest_result["saved"],
+            failure["failed"],
+        )
+
+    if unfinished_pages:
+        status = "paused_unfinished_pages_with_pending_audit"
+    elif failure["failed"] > 0 and iso_batches > 0:
+        status = "completed_with_failures_and_pending_audit"
+    elif failure["failed"] > 0:
+        status = "completed_with_failures"
+    elif iso_batches > 0:
+        status = "already_completed_with_pending_audit" if already_completed else "completed_with_pending_audit"
+    elif already_completed:
+        status = "already_completed"
+    else:
+        status = "success"
+
+    result: dict[str, Any] = {
+        "status": status,
+        "harvested": harvested,
+        "received": ingest_result["received"],
+        "saved": ingest_result["saved"],
+        "downstream_triggered": downstream_triggered,
+        "liveness": liveness_result,
+    }
+    if mark_closed_skipped:
+        result["mark_closed_skipped"] = True
+    if unfinished_pages:
+        result["unfinished_pages"] = True
+    if failure["failed"] > 0:
+        result["failed"] = failure["failed"]
+        result["failed_items"] = failure["failed_items"]
+    if iso_batches > 0:
+        result["isolated_pending_batches"] = iso_batches
+        result["isolated_pending_items"] = iso_items
+        result["pending_audit"] = isolated
+    return result
+
+
+def _exit_code_for_result(result: Any) -> int:
+    if not isinstance(result, dict):
+        return 0
+    status = result.get("status")
+    if status == "paused_unfinished_pages_with_pending_audit":
+        return EXIT_UNFINISHED_PAGES_WITH_PENDING_AUDIT
+    if status == "completed_with_failures_and_pending_audit":
+        return EXIT_COMPLETED_WITH_FAILURES_AND_PENDING_AUDIT
+    if status == "completed_with_failures":
+        return EXIT_COMPLETED_WITH_FAILURES
+    if status in ("completed_with_pending_audit", "already_completed_with_pending_audit"):
+        return EXIT_COMPLETED_WITH_PENDING_AUDIT
+    return 0
+
+
+async def verify_batch_pending_on_server(
+    api_url: str,
+    internal_token: str,
+    *,
+    run_id: str,
+    batch_id: str,
+    jobs: list[dict[str, Any]],
+    timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Confirm via /internal/leads/receipt-status that the target ingest batch is still pending with NULL response."""
+    endpoint = f"{api_url.rstrip('/')}/internal/leads/receipt-status"
+    headers = {INTERNAL_HEADER: internal_token}
+    payload = {"action": "ingest", "run_id": run_id, "batch_id": batch_id, "jobs": jobs}
+
+    async def _check(client: httpx.AsyncClient) -> dict[str, Any]:
+        resp = await client.post(endpoint, json=payload, headers=headers, timeout=timeout_secs)
+        if resp.status_code == 409:
+            raise RuntimeError("Receipt payload_hash mismatch on server; cannot isolate pending batch")
+        if resp.status_code != 200:
+            raise RuntimeError(f"Failed to verify pending receipt-status (HTTP {resp.status_code})")
+        body = resp.json()
+        if (
+            not isinstance(body, dict)
+            or body.get("protocol_version") != RECEIPT_PROTOCOL_VERSION
+            or body.get("action") != "ingest"
+            or body.get("run_id") != run_id
+            or body.get("batch_id") != batch_id
+        ):
+            raise RuntimeError("Invalid receipt-status protocol or key while verifying pending batch")
+        if body.get("status") != "pending" or body.get("response") is not None:
+            raise RuntimeError(
+                f"Expected server status='pending' with response=None before isolation, "
+                f"got status={body.get('status')!r} response_present={body.get('response') is not None}"
+            )
+        return body
+
+    if http_client is not None:
+        return await _check(http_client)
+    async with httpx.AsyncClient(timeout=timeout_secs) as client:
+        return await _check(client)
+
+
+async def isolate_pending_batch(
+    journal: HarvestJournal,
+    api_url: str,
+    internal_token: str,
+    *,
+    run_id: str,
+    batch_id: str,
+    audit_reason: str,
+    timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Manually audit and atomically isolate a verified server-pending ingest batch in SQLite only."""
+    candidate = journal.validate_isolation_candidate(
+        run_id=run_id,
+        batch_id=batch_id,
+        audit_reason=audit_reason,
+    )
+    journal.validate_run_contract(
+        run_id=run_id,
+        api_url=api_url,
+        expected_day=candidate["day"],
+    )
+    await verify_batch_pending_on_server(
+        api_url,
+        internal_token,
+        run_id=run_id,
+        batch_id=batch_id,
+        jobs=candidate["jobs"],
+        timeout_secs=timeout_secs,
+        http_client=http_client,
+    )
+    committed = journal.commit_isolation(
+        batch_pk=candidate["batch_pk"],
+        day=candidate["day"],
+        run_id=run_id,
+        batch_id=batch_id,
+        audit_reason=candidate["audit_reason"],
+        expected_urls=candidate["item_urls"],
+    )
+    logger.warning(
+        "Isolated pending batch in SQLite (cloud response kept NULL, usage unconfirmed): "
+        "run_id=%s batch_id=%s items=%d reason=%s",
+        run_id,
+        batch_id,
+        committed["isolated_items"],
+        committed["isolation_reason"],
+    )
+    return {
+        "status": ISOLATED_PENDING_STATUS,
+        "response": None,
+        "usage_confirmed": False,
+        **committed,
+    }
+
+
+async def resume_unsent_for_run(
+    journal: HarvestJournal,
+    api_url: str,
+    internal_token: str,
+    *,
+    run_id: str,
+    batch_size: int | None = None,
+    ingest_timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
+    http_client: httpx.AsyncClient | None = None,
+    wait_for_ready: bool | None = None,
+) -> dict[str, Any]:
+    """Safely send remaining unsent SQLite items for an isolated run without crawling, replay, or mark-closed."""
+    if batch_size is not None and (batch_size < 1 or batch_size > MAX_INGEST_BATCH_SIZE):
+        raise ValueError(f"batch_size must be between 1 and {MAX_INGEST_BATCH_SIZE}")
+    if ingest_timeout_secs <= 0:
+        raise ValueError("ingest_timeout_secs must be > 0")
+
+    contract = journal.validate_run_contract(run_id=run_id, api_url=api_url, batch_size=batch_size)
+    eff_batch_size = contract["batch_size"]
+    journal.attach_run(run_id)
+
+    iso_batches = journal.verify_isolated_batches(run_id=run_id, day=journal.day)
+    if not iso_batches:
+        raise RuntimeError(f"Run {run_id!r} has no explicitly isolated pending batch; refusing resume-unsent")
+
+    should_wait = (http_client is None) if wait_for_ready is None else wait_for_ready
+    if should_wait:
+        await wait_for_api_ready(
+            api_url,
+            timeout_secs=_env_float("HARVESTER_HEALTH_WAIT_TIMEOUT_SECS", DEFAULT_HEALTH_WAIT_TIMEOUT_SECS),
+            http_client=http_client,
+        )
+
+    if journal.unresolved_batches():
+        await reconcile_unresolved_posts(
+            journal,
+            api_url,
+            internal_token,
+            expected_run_id=run_id,
+            timeout_secs=ingest_timeout_secs,
+            http_client=http_client,
+            allow_not_found_replay=False,
+            allow_failed_closure=False,
+        )
+    else:
+        await verify_receipt_protocol(api_url, internal_token, http_client=http_client)
+
+    unsent_jobs = journal.validate_unsent_items(day=journal.day, run_id=run_id)
+    ingest_complete = False
+    try:
+        if unsent_jobs:
+            await push_leads_to_archon(
+                jobs=unsent_jobs,
+                api_url=api_url,
+                internal_token=internal_token,
+                batch_size=eff_batch_size,
+                timeout_secs=ingest_timeout_secs,
+                http_client=http_client,
+                journal=journal,
+                auto_replay=True,
+            )
+        ingest_complete = True
+    finally:
+        saved = journal.totals()["saved"]
+        if saved > 0 and not journal.has_any_batch("trigger-downstream"):
+            try:
+                await trigger_lead_downstream(
+                    journal=journal,
+                    api_url=api_url,
+                    internal_token=internal_token,
+                    timeout_secs=ingest_timeout_secs,
+                    http_client=http_client,
+                    auto_replay=True,
+                )
+            except Exception as exc:
+                if not ingest_complete:
+                    logger.warning("Downstream trigger failed after partial resume error: %s", exc)
+                else:
+                    raise
+
+    failure = journal.failure_summary()
+    isolated = journal.isolated_summary()
+    has_unfinished_pages = journal.has_unfinished_pages(day=journal.day)
+    remaining_unsent = len(journal.jobs(unsent=True))
+    already_done = len(unsent_jobs) == 0 and contract["finished"]
+
+    if has_unfinished_pages or remaining_unsent > 0:
+        logger.warning(
+            "Keeping run unfinished (runs.finished=0): has_unfinished_pages=%s remaining_unsent=%d run_id=%s",
+            has_unfinished_pages,
+            remaining_unsent,
+            run_id,
+        )
+        return _build_journal_completion_result(
+            journal,
+            harvested=len(unsent_jobs),
+            liveness_result=None,
+            already_completed=False,
+            mark_closed_skipped=True,
+            unfinished_pages=has_unfinished_pages,
+        )
+
+    journal.finish(failed_count=failure["failed"], isolated_count=isolated["isolated_pending_items"])
+    return _build_journal_completion_result(
+        journal,
+        harvested=len(unsent_jobs),
+        liveness_result=None,
+        already_completed=already_done,
+        mark_closed_skipped=True,
+    )
+
+
 async def run_harvester(
     config: HarvesterConfig,
     *,
@@ -935,8 +1253,9 @@ async def run_harvester(
     if journal:
         if config.dry_run:
             raise ValueError("Dry runs cannot use persistent state")
-        _, _, expected_run_id = journal.validate_config(config)
+        expected_day, _, expected_run_id = journal.validate_config(config)
     else:
+        expected_day = ""
         expected_run_id = None
 
     should_wait = (http_client is None and not config.dry_run) if wait_for_ready is None else wait_for_ready
@@ -948,6 +1267,20 @@ async def run_harvester(
         )
 
     if journal:
+        # Must check isolated unfinished run BEFORE general reconcile_unresolved_posts so not_found never auto-replays!
+        if journal.has_isolated_pending(run_id=expected_run_id or "", day=expected_day):
+            if not getattr(config, "auto_replay", False) and journal.unresolved_batches():
+                raise RuntimeError("POST outcome unknown; reconcile pending batch before resuming")
+            return await resume_unsent_for_run(
+                journal,
+                config.api_url,
+                config.internal_token,
+                run_id=expected_run_id or "",
+                batch_size=config.batch_size,
+                ingest_timeout_secs=config.ingest_timeout_secs,
+                http_client=http_client,
+                wait_for_ready=False,
+            )
         if getattr(config, "auto_replay", False):
             if journal.unresolved_batches():
                 await reconcile_unresolved_posts(
@@ -966,7 +1299,12 @@ async def run_harvester(
                     http_client=http_client,
                 )
         if not journal.begin(config):
-            return {"status": "already_completed", "harvested": 0, "received": 0, "saved": 0}
+            return _build_journal_completion_result(
+                journal,
+                harvested=0,
+                liveness_result=None,
+                already_completed=True,
+            )
 
     skip_urls_fn = (
         make_remote_skip_urls_fn(config.api_url, config.internal_token, strict=journal is not None)
@@ -1013,7 +1351,7 @@ async def run_harvester(
         ingest_complete = True
     finally:
         saved = journal.totals()["saved"] if journal else ingest_progress["saved"]
-        if saved > 0 and (not journal or not journal.acknowledged("trigger-downstream")):
+        if saved > 0 and (not journal or not journal.has_any_batch("trigger-downstream")):
             try:
                 downstream_triggered = await trigger_lead_downstream(
                     journal=journal,
@@ -1038,21 +1376,14 @@ async def run_harvester(
         http_client=http_client,
     )
     if journal:
-        ingest_result = journal.totals()
-        downstream_triggered = journal.acknowledged("trigger-downstream")
         failure = journal.failure_summary()
-        journal.finish(failed_count=failure["failed"])
-        if failure["failed"] > 0:
-            return {
-                "status": "completed_with_failures",
-                "harvested": len(jobs),
-                "received": ingest_result["received"],
-                "saved": ingest_result["saved"],
-                "failed": failure["failed"],
-                "failed_items": failure["failed_items"],
-                "downstream_triggered": downstream_triggered,
-                "liveness": liveness_result,
-            }
+        isolated = journal.isolated_summary()
+        journal.finish(failed_count=failure["failed"], isolated_count=isolated["isolated_pending_items"])
+        return _build_journal_completion_result(
+            journal,
+            harvested=len(jobs),
+            liveness_result=liveness_result,
+        )
     return {
         "status": "success",
         "harvested": len(jobs),
@@ -1105,11 +1436,28 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Crawl and print summary without calling /internal/leads/ingest.",
     )
+    parser.add_argument(
+        "--isolate-pending",
+        action="store_true",
+        help="Explicitly quarantine one server-verified pending ingest batch in SQLite journal (no ingest/downstream sent).",
+    )
+    parser.add_argument(
+        "--resume-unsent",
+        action="store_true",
+        help="Safely send remaining unsent SQLite items for --run-id without crawling or calling mark-closed.",
+    )
+    parser.add_argument("--run-id", type=str, default=None, help="Target run_id for --isolate-pending or --resume-unsent.")
+    parser.add_argument("--batch-id", type=str, default=None, help="Target batch_id for --isolate-pending.")
+    parser.add_argument("--audit-reason", type=str, default=None, help="Explicit manual audit reason for --isolate-pending.")
+    parser.add_argument("--journal", type=str, default=None, help="Path to harvest.sqlite3 (defaults to HARVESTER_STATE_DIR/harvest.sqlite3).")
     return parser
 
 
 def main() -> int:
     args = _build_arg_parser().parse_args()
+    if sum(bool(x) for x in (args.dry_run, args.isolate_pending, args.resume_unsent)) > 1:
+        raise ValueError("--dry-run, --isolate-pending, and --resume-unsent are mutually exclusive")
+
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     if args.log_file:
         log_path = Path(args.log_file)
@@ -1120,6 +1468,78 @@ def main() -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         handlers=handlers,
     )
+
+    from contextlib import nullcontext
+    from scripts.harvest_journal import HarvestJournal, harvester_lock
+
+    if args.isolate_pending:
+        if not args.run_id or not args.batch_id or not args.audit_reason:
+            raise ValueError("--isolate-pending requires explicit --run-id, --batch-id, and --audit-reason")
+        api_url, internal_token = _load_api_credentials()
+        j_path = _resolve_journal_path(args.journal)
+        timeout_secs = (
+            args.ingest_timeout
+            if args.ingest_timeout is not None
+            else _env_float("HARVESTER_INGEST_TIMEOUT_SECS", DEFAULT_INGEST_TIMEOUT_SECS)
+        )
+        os.umask(0o077)
+        with harvester_lock(j_path.parent):
+            journal = HarvestJournal(j_path)
+            try:
+                result = asyncio.run(
+                    isolate_pending_batch(
+                        journal,
+                        api_url,
+                        internal_token,
+                        run_id=args.run_id,
+                        batch_id=args.batch_id,
+                        audit_reason=args.audit_reason,
+                        timeout_secs=timeout_secs,
+                    )
+                )
+            finally:
+                journal.db.close()
+        logger.info("Isolated pending batch: %s", result)
+        return 0
+
+    if args.resume_unsent:
+        if not args.run_id:
+            raise ValueError("--resume-unsent requires explicit --run-id")
+        api_url, internal_token = _load_api_credentials()
+        j_path = _resolve_journal_path(args.journal)
+        if args.batch_size is not None:
+            eff_batch_size: int | None = args.batch_size
+        elif (os.getenv("HARVESTER_BATCH_SIZE") or "").strip():
+            eff_batch_size = _env_int("HARVESTER_BATCH_SIZE", DEFAULT_INGEST_BATCH_SIZE)
+        else:
+            eff_batch_size = None
+        eff_timeout = (
+            args.ingest_timeout
+            if args.ingest_timeout is not None
+            else _env_float("HARVESTER_INGEST_TIMEOUT_SECS", DEFAULT_INGEST_TIMEOUT_SECS)
+        )
+        os.umask(0o077)
+        with harvester_lock(j_path.parent):
+            journal = HarvestJournal(j_path)
+            try:
+                result = asyncio.run(
+                    resume_unsent_for_run(
+                        journal,
+                        api_url,
+                        internal_token,
+                        run_id=args.run_id,
+                        batch_size=eff_batch_size,
+                        ingest_timeout_secs=eff_timeout,
+                    )
+                )
+            except TimeoutError as exc:
+                logger.error("Stopped because backend did not become ready in time: %s", exc)
+                return 3
+            finally:
+                journal.db.close()
+        logger.info("Resumed unsent items for run: %s", result)
+        return _exit_code_for_result(result)
+
     config = load_harvester_config(
         dry_run=args.dry_run,
         keywords_arg=args.keywords,
@@ -1133,28 +1553,26 @@ def main() -> int:
         delay_max=args.delay_max,
         log_file=args.log_file,
     )
-    journal_dir = os.getenv("HARVESTER_STATE_DIR")
-    journal = None
-    if journal_dir and not config.dry_run:
-        from scripts.harvest_journal import HarvestJournal
-
-        os.umask(0o077)
-        journal = HarvestJournal(Path(journal_dir) / "harvest.sqlite3")
-    try:
-        result = asyncio.run(run_harvester(config, journal=journal))
-    except CrawlerBlockedException as exc:
-        logger.error("Stopped immediately due to 104 WAF/Rate-Limit block: %s", exc)
-        return 2
-    except TimeoutError as exc:
-        logger.error("Stopped because backend did not become ready in time: %s", exc)
-        return 3
-    finally:
-        if journal:
-            journal.db.close()
+    journal_dir = (os.getenv("HARVESTER_STATE_DIR") or "").strip() if not config.dry_run else ""
+    lock_ctx = harvester_lock(Path(journal_dir)) if journal_dir else nullcontext()
+    with lock_ctx:
+        journal = None
+        if journal_dir:
+            os.umask(0o077)
+            journal = HarvestJournal(Path(journal_dir) / "harvest.sqlite3")
+        try:
+            result = asyncio.run(run_harvester(config, journal=journal))
+        except CrawlerBlockedException as exc:
+            logger.error("Stopped immediately due to 104 WAF/Rate-Limit block: %s", exc)
+            return 2
+        except TimeoutError as exc:
+            logger.error("Stopped because backend did not become ready in time: %s", exc)
+            return 3
+        finally:
+            if journal:
+                journal.db.close()
     logger.info("Harvester finished: %s", result)
-    if isinstance(result, dict) and result.get("status") == "completed_with_failures":
-        return EXIT_COMPLETED_WITH_FAILURES
-    return 0
+    return _exit_code_for_result(result)
 
 
 if __name__ == "__main__":

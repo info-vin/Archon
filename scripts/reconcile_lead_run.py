@@ -22,7 +22,7 @@ if str(_PYTHON_DIR) not in sys.path:
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.harvest_journal import inspect_journal  # noqa: E402
+from scripts.harvest_journal import ISOLATED_PENDING_STATUS, inspect_journal  # noqa: E402
 from src.server.services.lead_receipt_audit import compute_verifiable_roi  # noqa: E402
 from src.server.services.lead_receipts import compute_payload_hash  # noqa: E402
 
@@ -40,17 +40,34 @@ def _taipei_day_utc_window(day_str: str) -> tuple[str, str]:
 
 
 def extract_unresolved_batch_details(journal_path: Path) -> list[dict[str, Any]]:
-    """Read unresolved POST batches, payload hashes, and item URLs from SQLite in read-only mode."""
+    """Read unresolved and isolated-pending POST batches, payload hashes, and item URLs from SQLite in read-only mode."""
     summary = inspect_journal(journal_path)
     db = sqlite3.connect(journal_path.resolve(strict=True).as_uri() + "?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     try:
         db.execute("BEGIN")
+        batch_cols = {r[1] for r in db.execute("PRAGMA table_info(batches)")}
+        extra_cols = []
+        for col in ("terminal_status", "isolation_reason", "isolated_at"):
+            extra_cols.append(col if col in batch_cols else f"NULL AS {col}")
+        select_cols = (
+            "id, day, action, payload, run_id, batch_id, replay_blocked, "
+            + ", ".join(extra_cols)
+        )
+        candidate_ids = sorted(
+            {
+                post["id"]
+                for post in (
+                    list(summary.get("unresolved_posts", []))
+                    + list(summary.get("isolated_pending_batches", []))
+                )
+            }
+        )
         details: list[dict[str, Any]] = []
-        for post in summary["unresolved_posts"]:
+        for bid_pk in candidate_ids:
             row = db.execute(
-                "SELECT id, day, action, payload, run_id, batch_id, replay_blocked FROM batches WHERE id=?",
-                (post["id"],),
+                f"SELECT {select_cols} FROM batches WHERE id=?",
+                (bid_pk,),
             ).fetchone()
             if not row:
                 continue
@@ -67,6 +84,10 @@ def extract_unresolved_batch_details(journal_path: Path) -> list[dict[str, Any]]
                     "batch_id": row["batch_id"],
                     "payload_hash": payload_hash,
                     "replay_blocked": bool(row["replay_blocked"]),
+                    "terminal_status": row["terminal_status"],
+                    "isolated_pending": row["terminal_status"] == ISOLATED_PENDING_STATUS,
+                    "isolation_reason": row["isolation_reason"],
+                    "isolated_at": row["isolated_at"],
                     "item_count": len(jobs),
                     "urls": urls,
                 }
