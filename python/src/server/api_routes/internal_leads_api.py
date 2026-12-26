@@ -13,8 +13,13 @@ from ..schemas.api_common import (
     LeadsIngestResponse,
     TriggerDownstreamRequest,
 )
+from ..services.lead_receipt_audit import (
+    build_failure_receipt,
+    build_run_reconciliation_report,
+)
 from ..services.lead_receipts import (
     DOWNSTREAM_BATCH_ID,
+    LeadBatchFailureHTTPException,
     build_downstream_receipt_payload,
     execute_with_receipt,
     query_receipt_status,
@@ -68,9 +73,25 @@ async def ingest_external_leads(
 
     async def _run() -> LeadsIngestResponse:
         try:
-            saved_count = await JobBoardService().identify_leads_and_save(payload.jobs)
+            saved_count = await JobBoardService().identify_leads_and_save(
+                payload.jobs,
+                run_id=payload.run_id,
+                batch_id=payload.batch_id,
+            )
         except (LeadPersistError, LeadTriageError) as exc:
-            raise HTTPException(status_code=503, detail="Lead triage or persistence failed") from exc
+            failure_receipt = getattr(exc, "failure_receipt", None) or build_failure_receipt(
+                received=len(payload.jobs),
+                item_records=[],
+                default_error_code=type(exc).__name__,
+            )
+            if not getattr(exc, "failure_receipt", None):
+                failure_receipt["failed"] = len(payload.jobs)
+                failure_receipt["has_unknown_side_effect"] = True
+            raise LeadBatchFailureHTTPException(
+                status_code=503,
+                detail="Lead triage or persistence failed",
+                failure_receipt=failure_receipt,
+            ) from exc
         return LeadsIngestResponse(status="success", received=len(payload.jobs), saved=saved_count)
 
     return await execute_with_receipt(
@@ -191,3 +212,14 @@ async def get_lead_receipt_status(
             build_downstream_receipt_payload(payload.run_id),
         )
     return LeadReceiptStatusResponse(**result)
+
+
+@router.get("/leads/run-audit/{run_id}")
+async def get_lead_run_audit(
+    run_id: str,
+    _: None = Depends(_require_internal_token),
+) -> dict[str, object]:
+    """Read-only reconciliation audit for run/batch/item outcomes, token usage, and verifiable ROI."""
+    from ..utils import get_supabase_client
+
+    return await build_run_reconciliation_report(get_supabase_client, run_id)

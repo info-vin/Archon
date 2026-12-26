@@ -120,7 +120,10 @@ class DecisionsClient:
                     confidence = float(ans.get("confidence", 0.0))
                     probs_raw = ans.get("probabilities") or {}
                     probabilities = {str(k): float(v) for k, v in probs_raw.items()}
-                    input_tokens = int((body.get("usage") or {}).get("total_input_tokens", 0))
+                    usage = body.get("usage")
+                    raw_in = usage.get("total_input_tokens") if isinstance(usage, dict) else None
+                    has_valid_usage = isinstance(raw_in, int) and not isinstance(raw_in, bool)
+                    input_tokens = raw_in if isinstance(raw_in, int) and not isinstance(raw_in, bool) else 0
                 except Exception as exc:
                     last_err = f"Malformed Decisions API response: {exc}"
                     continue
@@ -129,7 +132,12 @@ class DecisionsClient:
                     last_err = f"Choice '{choice}' not in criteria keys {list(criteria.keys())}"
                     continue
 
-                await self._log_usage(model_path=model_path, input_tokens=input_tokens, context_type=context_type)
+                if not has_valid_usage:
+                    from ..token_usage_service import mark_active_usage_unconfirmed
+
+                    mark_active_usage_unconfirmed("missing_decisions_usage_metadata")
+                else:
+                    await self._log_usage(model_path=model_path, input_tokens=input_tokens, context_type=context_type)
                 return DecisionChoiceResult(
                     choice=choice,
                     confidence=max(0.0, min(1.0, confidence)),
@@ -153,6 +161,9 @@ class DecisionsClient:
                 context_type=context_type,
             )
         except Exception as exc:
+            from ..token_usage_service import mark_active_usage_unconfirmed
+
+            mark_active_usage_unconfirmed(f"decisions_usage_log_error:{type(exc).__name__}")
             logger.warning(f"Failed to log Decisions API token usage: {exc}")
 
 

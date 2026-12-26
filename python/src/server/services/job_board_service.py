@@ -16,9 +16,25 @@ from ..utils import get_supabase_client
 
 # Import crawler client & evaluator
 from .crawling.clients.job104_client import CrawlerBlockedException, Job104Crawler, JobData
-from .crawling.helpers.lead_triage import LeadDataDTO, apply_ab_quota, build_lead_dto, build_triage_rejection_log
-from .crawling.lead_evaluator import check_pre_llm_hard_filters, classify_dual_track
-from .shared_constants import LeadStatusEnum, LeadTrackEnum
+from .crawling.helpers.lead_batch_triage import (
+    persist_items_or_raise,
+    populate_qualified_needs,
+    pre_filter_batch,
+    triage_single_job,
+)
+from .crawling.helpers.lead_triage import (  # noqa: F401
+    LeadDataDTO,
+    apply_ab_quota,
+    build_lead_dto,
+    build_triage_rejection_log,
+)
+from .crawling.lead_evaluator import check_pre_llm_hard_filters, classify_dual_track  # noqa: F401
+from .lead_receipt_audit import (
+    build_failure_receipt,
+    init_receipt_item_record,
+    set_receipt_item_state,
+)
+from .token_usage_service import ReceiptUsageTracker, receipt_usage_scope
 
 logger = get_logger(__name__)
 
@@ -30,9 +46,17 @@ class LeadLookupError(RuntimeError):
 class LeadPersistError(RuntimeError):
     """Bulk insert leads failed or returned mismatched count."""
 
+    def __init__(self, message: str, *, failure_receipt: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.failure_receipt = failure_receipt
+
 
 class LeadTriageError(RuntimeError):
     """Technical failure during lead embedding or LLM triage (must not be treated as business rejection)."""
+
+    def __init__(self, message: str, *, failure_receipt: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.failure_receipt = failure_receipt
 
 
 class JobBoardService(BaseRepository):
@@ -171,221 +195,179 @@ class JobBoardService(BaseRepository):
     def _apply_ab_quota(candidates: list[tuple[JobData, LeadDataDTO, str]]) -> list[tuple[JobData, LeadDataDTO, str]]:
         return apply_ab_quota(candidates)
 
-    async def identify_leads_and_save(self, jobs: list[JobData]) -> int:
-        new_leads_count = 0
+    async def identify_leads_and_save(
+        self,
+        jobs: list[JobData],
+        *,
+        run_id: str | None = None,
+        batch_id: str | None = None,
+    ) -> int:
         from .stats import StatsService
 
         stats_service = StatsService()
+        usage_tracker = ReceiptUsageTracker()
+        item_records = [
+            init_receipt_item_record(run_id=run_id, batch_id=batch_id, item_index=idx, job=job)
+            for idx, job in enumerate(jobs)
+        ]
 
-        leads_to_insert: list[LeadDataDTO] = []
-        jobs_to_insert: list[JobData] = []
-        rejected_logs: list[dict[str, Any]] = []
-
-        # FIX N+1 SELECT: Bulk query existing URLs & negative-memory archived companies
-        job_urls = [job.url for job in jobs if job.url]
-        existing_urls = self._fetch_existing_urls(job_urls)
+        existing_urls = self._fetch_existing_urls([job.url for job in jobs if job.url])
         crawler_cfg = self._get_crawler_config()
         excluded_companies = self._fetch_excluded_companies(
             [job.company for job in jobs if job.company],
             crawler_cfg.david_negative_archive_reasons,
         )
+        pre_filtered_jobs, rejected_logs = pre_filter_batch(
+            jobs, existing_urls, crawler_cfg, excluded_companies, item_records
+        )
 
-        new_jobs = [job for job in jobs if job.url not in existing_urls]
-        pre_filtered_jobs: list[JobData] = []
-        for job in new_jobs:
-            pre_ok, pre_reason = check_pre_llm_hard_filters(
-                job,
-                config=crawler_cfg,
-                excluded_companies=excluded_companies,
-            )
-            if not pre_ok:
-                rejected_logs.append(
-                    build_triage_rejection_log(
-                        stage="layer1_5_hard_filter",
-                        message_tag=f"layer1_5_hard_filter:{pre_reason}",
-                        job=job,
-                        location=job.location,
-                        salary=job.salary,
-                        reason=pre_reason,
-                    )
-                )
-            else:
-                pre_filtered_jobs.append(job)
-
-        baseline_embedding = await self.evaluator.get_hyde_baseline_embedding() if pre_filtered_jobs else None
+        with receipt_usage_scope(run_id=run_id, batch_id=batch_id, item_index=None, tracker=usage_tracker):
+            baseline_embedding = await self.evaluator.get_hyde_baseline_embedding() if pre_filtered_jobs else None
         if pre_filtered_jobs and not baseline_embedding:
-            raise LeadTriageError("HyDE baseline embedding unavailable")
+            if rejected_logs:
+                self.execute_query(self.supabase.table("archon_logs").insert(rejected_logs), "Bulk insert rejected lead triage logs")  # 合法
+            for idx, _ in pre_filtered_jobs:
+                set_receipt_item_state(
+                    item_records[idx],
+                    item_status="failed",
+                    decision="technical_failure",
+                    stage="layer1_baseline_embedding",
+                    error_code="baseline_embedding_unavailable",
+                    has_unknown_side_effect=True,
+                )
+            items_ok = self._persist_items_or_raise(run_id, batch_id, item_records, usage_tracker, best_effort_on_error=True)
+            raise LeadTriageError(
+                "HyDE baseline embedding unavailable",
+                failure_receipt=build_failure_receipt(
+                    received=len(jobs),
+                    item_records=item_records,
+                    usage_tracker=usage_tracker,
+                    default_error_code="baseline_embedding_unavailable",
+                    force_unknown_side_effect=not items_ok,
+                ),
+            )
 
         tech_errors: list[Exception] = []
-
-        async def _process_single_job(job: JobData) -> tuple[LeadDataDTO, str] | None:
-            try:
-                config = crawler_cfg
-
-                from ..services.embeddings.embedding_service import create_embedding
-                desc = job.description_full or job.description or ""
-                job_text = f"{job.title} {desc[:1500]}"
-                job_embedding = await create_embedding(job_text)
-
-                if not job_embedding:
-                    raise LeadTriageError(f"Empty embedding returned for {job.company}")
-
-                assert baseline_embedding is not None
-                sim = self.evaluator.cosine_similarity(baseline_embedding, job_embedding)
-                threshold = config.lead_gen_similarity_threshold
-
-                # Layer 1: Fast Fail on Vector Similarity (G1 structured rejection log)
-                if sim < threshold:
-                    rejected_logs.append(
-                        build_triage_rejection_log(
-                            stage="layer1_similarity",
-                            job=job,
-                            similarity=round(sim, 4),
-                            threshold=threshold,
-                            category="X",
-                            confidence=0.0,
-                            reason=f"Similarity {sim:.3f} < {threshold}",
-                        )
-                    )
-                    return None
-
-                # Layer 2: Structured LLM Classification A/B/C/X + non-compensatory veto
-                judge_result = await self.evaluator.evaluate_lead_structured(job)
-                if judge_result.is_technical_failure:
-                    raise LeadTriageError(f"LLM judge technical failure for {job.company}")
-                veto_reason = judge_result.effective_veto_reason
-                if judge_result.category == "X" or veto_reason is not None:
-                    tag_suffix = veto_reason or judge_result.category
-                    rejected_logs.append(
-                        build_triage_rejection_log(
-                            stage="layer2_llm_judge",
-                            message_tag=f"layer2_llm_judge:{tag_suffix}",
-                            job=job,
-                            similarity=round(sim, 4),
-                            category=judge_result.category,
-                            confidence=judge_result.confidence,
-                            reason=f"{veto_reason} | {judge_result.reason}" if veto_reason else judge_result.reason,
-                        )
-                    )
-                    return None
-
-                # Dual-track classification (David job search vs Alice B2B consulting)
-                track = classify_dual_track(
-                    job,
-                    judge_result.category,
-                    config=config,
-                    judge_reason=judge_result.reason,
-                    excluded_companies=excluded_companies,
-                )
-                if track == LeadTrackEnum.REJECTED.value:
-                    rejected_logs.append(
-                        build_triage_rejection_log(
-                            stage="layer2_dual_track_filter",
-                            job=job,
-                            location=job.location,
-                            salary=job.salary,
-                            category=judge_result.category,
-                            reason=judge_result.reason or "Excluded by dual-track filter (intern/hourly or ineligible)",
-                        )
-                    )
-                    return None
-
-                # Defer expensive infer_need LLM call until after score & A:B quota select qualified leads
-                fallback_need = (job.identified_need or judge_result.reason or f"{job.company} - {job.title}").strip()
-                lead_dto = build_lead_dto(
-                    job=job,
-                    identified_need=fallback_need,
-                    confidence=judge_result.confidence,
-                    similarity=sim,
-                    track=track,
-                    config=config,
-                )
-                return lead_dto, judge_result.category
-            except Exception as e:
-                logger.error(f"Failed to process lead data: {e}")
-                tech_errors.append(e)
-                return None
-
-        # PERFORMANCE: Replaced sequential await self._infer_need(job) with asyncio.gather
-        import asyncio
-        candidates: list[tuple[JobData, LeadDataDTO, str]] = []
+        candidates_with_idx: list[tuple[int, JobData, LeadDataDTO, str]] = []
         if pre_filtered_jobs:
-            results = await asyncio.gather(*[_process_single_job(job) for job in pre_filtered_jobs])
-            for job, res_item in zip(pre_filtered_jobs, results, strict=False):
+            assert baseline_embedding is not None
+
+            async def _run_item(idx: int, job: JobData) -> tuple[int, LeadDataDTO, str] | None:
+                with receipt_usage_scope(run_id=run_id, batch_id=batch_id, item_index=idx, tracker=usage_tracker):
+                    return await triage_single_job(
+                        idx,
+                        job,
+                        evaluator=self.evaluator,
+                        baseline_embedding=baseline_embedding,
+                        crawler_cfg=crawler_cfg,
+                        excluded_companies=excluded_companies,
+                        item_record=item_records[idx],
+                        rejected_logs=rejected_logs,
+                        tech_errors=tech_errors,
+                        triage_error_cls=LeadTriageError,
+                    )
+
+            results = await asyncio.gather(*[_run_item(idx, job) for idx, job in pre_filtered_jobs])
+            for (_, job), res_item in zip(pre_filtered_jobs, results, strict=False):
                 if res_item:
-                    lead_data, category = res_item
-                    candidates.append((job, lead_data, category))
+                    candidates_with_idx.append((res_item[0], job, res_item[1], res_item[2]))
 
-        # G1: Bulk insert structured rejection logs (no per-item insert in loop)
         if rejected_logs:
-            self.execute_query(
-                self.supabase.table("archon_logs").insert(rejected_logs),  # 合法
-                "Bulk insert rejected lead triage logs",
-            )
+            self.execute_query(self.supabase.table("archon_logs").insert(rejected_logs), "Bulk insert rejected lead triage logs")  # 合法
 
-        # Apply A:B = 60:40 quota before persisting, then infer_need ONLY for final qualified leads
-        final_candidates = self._apply_ab_quota(candidates)
-        qualified_need_targets = [
-            (job, lead_data)
-            for job, lead_data, _ in final_candidates
-            if lead_data["status"] == LeadStatusEnum.QUALIFIED.value and not (job.identified_need or "").strip()
-        ]
-        if qualified_need_targets:
-            inferred_needs = await asyncio.gather(
-                *[self.evaluator.infer_need(job) for job, _ in qualified_need_targets],
-                return_exceptions=True,
-            )
-            for (job, lead_data), need_res in zip(qualified_need_targets, inferred_needs, strict=False):
-                if isinstance(need_res, BaseException):
-                    logger.warning(f"infer_need failed for {job.company}, keeping fallback reason: {need_res}")
-                elif need_res and need_res.strip():
-                    lead_data["identified_need"] = need_res.strip()
+        idx_by_dto = {id(lead_data): idx for idx, _, lead_data, _ in candidates_with_idx}
+        final_candidates = self._apply_ab_quota([(j, d, c) for _, j, d, c in candidates_with_idx])
+        await populate_qualified_needs(self.evaluator, final_candidates, idx_by_dto, run_id, batch_id, usage_tracker)
 
-        for job, lead_data, _ in final_candidates:
-            leads_to_insert.append(lead_data)
-            jobs_to_insert.append(job)
+        leads_to_insert = [lead_data for _, lead_data, _ in final_candidates]
+        jobs_to_insert = [job for job, _, _ in final_candidates]
+        indices_to_insert = [idx_by_dto[id(lead_data)] for _, lead_data, _ in final_candidates]
 
+        new_leads_count = 0
         if leads_to_insert:
-            query = self.supabase.table("leads").insert(leads_to_insert) # 合法
-            success, result = self.execute_query(query, "Bulk insert leads")
-            raw_data = result.get("data") if isinstance(result, dict) else None
-            if (
-                not success
-                or not isinstance(raw_data, list)
-                or not all(isinstance(row, dict) for row in raw_data)
-                or len(raw_data) != len(leads_to_insert)
-            ):
-                got_len = len(raw_data) if isinstance(raw_data, list) else type(raw_data).__name__
-                raise LeadPersistError(
-                    f"Bulk insert leads failed or count mismatch: expected {len(leads_to_insert)}, got {got_len}"
-                )
+            new_leads_count = await self._persist_leads_batch(
+                leads_to_insert,
+                jobs_to_insert,
+                indices_to_insert,
+                item_records,
+                len(jobs),
+                run_id,
+                batch_id,
+                usage_tracker,
+                stats_service,
+            )
 
-            res_data = raw_data
-            new_leads_count += len(res_data)
-
-            from ..services.agent_registry import get_agent_config
-            market_bot_config = cast(dict[str, Any], get_agent_config("market-bot") or {})
-            agent_name = market_bot_config.get("name", "Archon MarketBot")
-
-            async def _log_action(job: JobData, content: str) -> None:
-                await stats_service.add_agent_action_log(
-                    agent_name=agent_name,
-                    xp_change=10,
-                    message=f"Identified new lead: {job.company}",
-                    details={"company": job.company},
-                    content=content,
-                )
-
-            tasks = [
-                _log_action(jobs_to_insert[idx], inserted_lead.get("identified_need", jobs_to_insert[idx].identified_need))
-                for idx, inserted_lead in enumerate(res_data)
-            ]
-            if tasks:
-                await asyncio.gather(*tasks)
-
+        items_ok = self._persist_items_or_raise(
+            run_id, batch_id, item_records, usage_tracker, best_effort_on_error=bool(tech_errors)
+        )
         if tech_errors:
             raise LeadTriageError(
-                f"{len(tech_errors)} job(s) failed technical triage: {type(tech_errors[0]).__name__}"
+                f"{len(tech_errors)} job(s) failed technical triage: {type(tech_errors[0]).__name__}",
+                failure_receipt=build_failure_receipt(
+                    received=len(jobs),
+                    item_records=item_records,
+                    usage_tracker=usage_tracker,
+                    force_unknown_side_effect=not items_ok,
+                ),
+            )
+        return new_leads_count
+
+    def _persist_items_or_raise(
+        self, run_id: str | None, batch_id: str | None, item_records: list[dict[str, Any]], usage_tracker: ReceiptUsageTracker, *, best_effort_on_error: bool
+    ) -> bool:
+        return persist_items_or_raise(
+            self.supabase, run_id, batch_id, item_records, usage_tracker,
+            persist_error_cls=LeadPersistError, best_effort_on_error=best_effort_on_error,
+        )
+
+    async def _persist_leads_batch(
+        self,
+        leads_to_insert: list[LeadDataDTO],
+        jobs_to_insert: list[JobData],
+        indices_to_insert: list[int],
+        item_records: list[dict[str, Any]],
+        received_count: int,
+        run_id: str | None,
+        batch_id: str | None,
+        usage_tracker: ReceiptUsageTracker,
+        stats_service: Any,
+    ) -> int:
+        success, result = self.execute_query(self.supabase.table("leads").insert(leads_to_insert), "Bulk insert leads")  # 合法
+        raw_data = result.get("data") if isinstance(result, dict) else None
+        if not success or not isinstance(raw_data, list) or not all(isinstance(row, dict) for row in raw_data) or len(raw_data) != len(leads_to_insert):
+            got_len = len(raw_data) if isinstance(raw_data, list) else type(raw_data).__name__
+            for idx in indices_to_insert:
+                set_receipt_item_state(
+                    item_records[idx], item_status="failed", decision="persist_error",
+                    stage="persist_leads", error_code="lead_persist_error", has_unknown_side_effect=True,
+                )
+            self._persist_items_or_raise(run_id, batch_id, item_records, usage_tracker, best_effort_on_error=True)
+            raise LeadPersistError(
+                f"Bulk insert leads failed or count mismatch: expected {len(leads_to_insert)}, got {got_len}",
+                failure_receipt=build_failure_receipt(
+                    received=received_count, item_records=item_records,
+                    usage_tracker=usage_tracker, default_error_code="lead_persist_error",
+                ),
             )
 
-        return new_leads_count
+        for pos, idx in enumerate(indices_to_insert):
+            raw_lead_id = raw_data[pos].get("id")
+            set_receipt_item_state(
+                item_records[idx], item_status="saved", decision=leads_to_insert[pos]["status"],
+                stage="persist_leads", lead_id=str(raw_lead_id) if raw_lead_id else None,
+            )
+
+        from ..services.agent_registry import get_agent_config
+
+        agent_name = cast(dict[str, Any], get_agent_config("market-bot") or {}).get("name", "Archon MarketBot")
+        tasks = [
+            stats_service.add_agent_action_log(
+                agent_name=agent_name, xp_change=10, message=f"Identified new lead: {jobs_to_insert[pos].company}",
+                details={"company": jobs_to_insert[pos].company},
+                content=inserted_lead.get("identified_need", jobs_to_insert[pos].identified_need),
+            )
+            for pos, inserted_lead in enumerate(raw_data)
+        ]
+        if tasks:
+            await asyncio.gather(*tasks)
+        return len(raw_data)

@@ -17,13 +17,26 @@ from ..auth.internal_auth import (
 from ..auth.internal_auth import (
     RECEIPT_PROTOCOL_VERSION,
 )
+from ..config.logfire_config import get_logger
 from ..repositories.lead_receipt_repository import (
     LeadReceiptConflictError,
     LeadReceiptUnavailableError,
     claim_receipt,
     complete_receipt,
+    fail_receipt,
     get_receipt,
+    list_receipt_items,
 )
+
+logger = get_logger(__name__)
+
+
+class LeadBatchFailureHTTPException(HTTPException):
+    """HTTP 503 exception carrying structured failure-closure receipt metadata."""
+
+    def __init__(self, *, status_code: int = 503, detail: str, failure_receipt: dict[str, Any]) -> None:
+        super().__init__(status_code=status_code, detail=detail)
+        self.failure_receipt = failure_receipt
 
 
 def build_downstream_receipt_payload(run_id: str | None) -> dict[str, Any]:
@@ -64,7 +77,15 @@ async def execute_with_receipt[TResponse: BaseModel](
     if cached is not None:
         return response_cls(**cached)
 
-    response = await work_fn()
+    try:
+        response = await work_fn()
+    except LeadBatchFailureHTTPException as exc:
+        try:
+            await asyncio.to_thread(fail_receipt, supabase, action, run_id, batch_id, exc.failure_receipt)
+        except LeadReceiptUnavailableError as close_err:
+            logger.warning("Failed to close failed lead receipt (%s/%s): %s", run_id, batch_id, close_err)
+        raise
+
     try:
         await asyncio.to_thread(complete_receipt, supabase, action, run_id, batch_id, response.model_dump())
     except LeadReceiptUnavailableError as exc:
@@ -97,16 +118,26 @@ async def query_receipt_status(
             "run_id": run_id,
             "batch_id": batch_id,
             "response": None,
+            "items": None,
         }
     if row.get("payload_hash") != payload_hash:
         raise HTTPException(status_code=409, detail="Receipt payload_hash mismatch")
 
     status = str(row.get("status") or "pending")
+    items: list[dict[str, Any]] | None = None
+    if action == "ingest" and status in ("completed", "failed", "pending"):
+        try:
+            loaded_items = await asyncio.to_thread(list_receipt_items, supabase, action, run_id, batch_id)
+        except LeadReceiptUnavailableError as exc:
+            raise HTTPException(status_code=503, detail="Lead receipt item store unavailable") from exc
+        items = loaded_items or None
+
     return {
         "protocol_version": RECEIPT_PROTOCOL_VERSION,
         "status": status,
         "action": action,
         "run_id": run_id,
         "batch_id": batch_id,
-        "response": row.get("response") if status == "completed" else None,
+        "response": row.get("response") if status in ("completed", "failed") else None,
+        "items": items,
     }
