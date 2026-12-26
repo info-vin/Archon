@@ -78,7 +78,31 @@ def build_child_args(argv: list[str]) -> list[str]:
             "--ingest-timeout",
             FIXED_INGEST_TIMEOUT,
         ]
-    raise SystemExit("Specify --plist, --run, --isolate-pending, or --resume-unsent")
+    if argv[:1] == ["--close-isolated-batch"]:
+        p = argparse.ArgumentParser(prog="mac_run_harvester.py --close-isolated-batch", add_help=False)
+        p.add_argument("--close-isolated-batch", action="store_true")
+        p.add_argument("--run-id", required=True)
+        p.add_argument("--batch-id", required=True)
+        p.add_argument("--audit-reason", required=True)
+        try:
+            ns, extra = p.parse_known_args(argv)
+        except SystemExit as exc:
+            raise SystemExit("Invalid --close-isolated-batch arguments") from exc
+        if extra or not ns.run_id.strip() or not ns.batch_id.strip() or not ns.audit_reason.strip():
+            raise SystemExit("Disallowed or missing arguments for --close-isolated-batch")
+        return [
+            "scripts/grok_vm_lead_harvester.py",
+            "--close-isolated-batch",
+            "--run-id",
+            ns.run_id,
+            "--batch-id",
+            ns.batch_id,
+            "--audit-reason",
+            ns.audit_reason,
+            "--ingest-timeout",
+            FIXED_INGEST_TIMEOUT,
+        ]
+    raise SystemExit("Specify --plist, --run, --isolate-pending, --resume-unsent, or --close-isolated-batch")
 
 
 base = Path.home() / "archon-harvester"

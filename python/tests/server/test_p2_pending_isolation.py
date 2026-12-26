@@ -150,12 +150,12 @@ async def test_isolate_and_resume_unsent_20_completed_10_pending_20_unsent_and_c
                     "response": None,
                 },
             )
+        if path == "/internal/leads/existing-urls":
+            return httpx.Response(200, json={"existing_urls": []})
         if path == "/internal/leads/ingest":
             return httpx.Response(200, json={"status": "success", "received": len(body["jobs"]), "saved": len(body["jobs"])})
         if path == "/internal/leads/trigger-downstream":
             return httpx.Response(200, json={"status": "triggered", "triggered": ["alice_sales_radar"]})
-        if path == "/internal/leads/existing-urls":
-            return httpx.Response(200, json={"existing_urls": []})
         if path == "/internal/leads/active-urls":
             return httpx.Response(200, json={"urls": []})
         raise AssertionError(f"Unexpected endpoint called: {path}")
@@ -319,6 +319,8 @@ async def test_same_day_restart_with_unfinished_isolated_run_uses_safe_resume_no
                     "response": None,
                 },
             )
+        if path == "/internal/leads/existing-urls":
+            return httpx.Response(200, json={"existing_urls": []})
         if path == "/internal/leads/ingest":
             return httpx.Response(200, json={"status": "success", "received": len(body["jobs"]), "saved": len(body["jobs"])})
         if path == "/internal/leads/trigger-downstream":
@@ -328,8 +330,8 @@ async def test_same_day_restart_with_unfinished_isolated_run_uses_safe_resume_no
     crawler = h.Job104Crawler()
     sess = MagicMock()
     monkeypatch.setattr(crawler, "create_session", lambda **kw: nullcontext(sess))
-    crawler._fetch_from_104_sync = MagicMock(side_effect=AssertionError("Must not re-crawl isolated run"))
-    crawler._fetch_job_detail_payload_sync = MagicMock(side_effect=AssertionError("Must not fetch details"))
+    crawler._fetch_from_104_sync = MagicMock(side_effect=AssertionError("--resume-unsent must NOT crawl"))
+    crawler._fetch_job_detail_payload_sync = MagicMock(side_effect=AssertionError("--resume-unsent must NOT fetch details"))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://testserver") as client:
         await h.isolate_pending_batch(
@@ -341,19 +343,34 @@ async def test_same_day_restart_with_unfinished_isolated_run_uses_safe_resume_no
             audit_reason="same day audit",
             http_client=client,
         )
-        res = await h.run_harvester(cfg, crawler=crawler, http_client=client, wait_for_ready=False, journal=journal)
-        # Unfinished pages -> runs.finished must stay 0! No crawl, no mark-closed!
-        assert res["status"] == "paused_unfinished_pages_with_pending_audit"
-        assert h._exit_code_for_result(res) == h.EXIT_UNFINISHED_PAGES_WITH_PENDING_AUDIT
-        assert res["unfinished_pages"] is True
-        assert res["mark_closed_skipped"] is True
-        assert res["saved"] == 40
-        assert res["isolated_pending_items"] == 10
+        res_resume = await h.resume_unsent_for_run(
+            journal,
+            cfg.api_url,
+            cfg.internal_token,
+            run_id=seeded["run_id"],
+            http_client=client,
+            wait_for_ready=False,
+        )
+        # Unfinished pages under --resume-unsent -> runs.finished must stay 0! No crawl, no mark-closed!
+        assert res_resume["status"] == "paused_unfinished_pages_with_pending_audit"
+        assert h._exit_code_for_result(res_resume) == h.EXIT_UNFINISHED_PAGES_WITH_PENDING_AUDIT
+        assert res_resume["unfinished_pages"] is True
+        assert res_resume["mark_closed_skipped"] is True
+        assert res_resume["saved"] == 40
+        assert res_resume["isolated_pending_items"] == 10
         assert "/internal/leads/mark-closed" not in called_paths
         assert "/internal/leads/active-urls" not in called_paths
         assert journal.db.execute("SELECT finished FROM runs WHERE run_id=?", (seeded["run_id"],)).fetchone()[0] == 0
         crawler._fetch_from_104_sync.assert_not_called()
         crawler._fetch_job_detail_payload_sync.assert_not_called()
+
+        # Normal run_harvester resumes ONLY unfinished page safely and skips mark-closed
+        crawler._fetch_from_104_sync = MagicMock(return_value=[])
+        res_sched = await h.run_harvester(cfg, crawler=crawler, http_client=client, wait_for_ready=False, journal=journal)
+        assert res_sched["status"] == "completed_with_pending_audit"
+        assert res_sched["mark_closed_skipped"] is True
+        assert "/internal/leads/mark-closed" not in called_paths
+        assert journal.db.execute("SELECT finished, isolated_count FROM runs WHERE run_id=?", (seeded["run_id"],)).fetchone() == (1, 10)
     journal.db.close()
 
 

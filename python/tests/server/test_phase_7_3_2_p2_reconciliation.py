@@ -248,8 +248,13 @@ class _InMemoryTable:
     def _exec_token_usage(self) -> SimpleNamespace:
         if self._op == "insert":
             rows = self._payload if isinstance(self._payload, list) else [self._payload]
-            self.db.token_usage.extend(dict(r) for r in rows)
-            return SimpleNamespace(data=rows)
+            inserted = []
+            for r in rows:
+                row = dict(r)
+                row.setdefault("id", f"tu-{len(self.db.token_usage) + 1}")
+                self.db.token_usage.append(row)
+                inserted.append(dict(row))
+            return SimpleNamespace(data=inserted)
         if self._op == "delete":
             self.db.token_usage = [
                 r for r in self.db.token_usage if not all(r.get(fk) == fv for fk, fv in self._filters.items())
@@ -259,6 +264,7 @@ class _InMemoryTable:
             dict(r)
             for r in self.db.token_usage
             if all(r.get(k) == v for k, v in self._filters.items())
+            and all(r.get(ik) in ivs for ik, ivs in self._in_filters.items())
         ]
         return self._slice_response(rows)
 

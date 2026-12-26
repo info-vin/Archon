@@ -286,6 +286,7 @@ async def harvest_jobs(
     """Crawl 104 jobs round-robin by page with dedup, per-page error isolation, and WAF block stop."""
     client_crawler = crawler or Job104Crawler(area_codes=area_codes, skip_urls_fn=skip_urls_fn)
     collected = journal.jobs() if journal else []
+    day_isolated_count = journal.isolated_item_count(day=journal.day) if journal else 0
     seen_keys = {job.url for job in collected} | (journal.isolated_urls() if journal else set())
     first_request = True
 
@@ -297,14 +298,17 @@ async def harvest_jobs(
     with session_ctx as session:
         for page in range(1, max_pages + 1):
             for keyword in keywords:
-                if max_total is not None and len(collected) >= max_total:
+                if max_total is not None and (len(collected) + day_isolated_count) >= max_total:
                     return collected
                 options = {}
                 if journal:
                     if journal.page(keyword, page):
                         continue
-                    options = {"load_listing": journal.listing, "on_detail": journal.save,
-                                   "remaining": max_total-len(collected) if max_total is not None else None}
+                    options = {
+                        "load_listing": journal.listing,
+                        "on_detail": journal.save,
+                        "remaining": max(0, max_total - (len(collected) + day_isolated_count)) if max_total is not None else None,
+                    }
                 if not first_request and delay_max > 0:
                     await asyncio.sleep(random.uniform(delay_min, delay_max))
                 first_request = False
@@ -335,10 +339,21 @@ async def harvest_jobs(
                         continue
                     seen_keys.add(dedup_key)
                     collected.append(job)
-                    if max_total is not None and len(collected) >= max_total:
+                    if max_total is not None and (len(collected) + day_isolated_count) >= max_total:
                         return collected
 
     return collected
+
+
+def _assert_stateless_http200_not_failed(body: Any) -> None:
+    if isinstance(body, dict) and (
+        body.get("status") == "failed"
+        or body.get("has_unknown_side_effect") is True
+        or (body.get("failed") not in (None, 0))
+        or body.get("error")
+        or body.get("error_code")
+    ):
+        raise ValueError("Stateless HTTP 200 response reported failed or contradictory error payload")
 
 
 async def push_leads_to_archon(
@@ -406,13 +421,10 @@ async def push_leads_to_archon(
                 raise
             body = response.json()
             if journal:
-                body = _validate_receipt_response(
-                    "ingest",
-                    body,
-                    expected_received=len(batch),
-                    expected_status="success",
-                )
+                body = _validate_live_post_success("ingest", body, expected_jobs=[j.model_dump(mode="json") for j in batch])
                 journal.received(batch_id, body)
+            else:
+                _assert_stateless_http200_not_failed(body)
             received = int(body.get("received", len(batch)))
             saved = int(body.get("saved", 0))
             total_received += received
@@ -528,9 +540,12 @@ async def trigger_lead_downstream(
                 retry_delays=() if journal else retry_delays,
                 label="trigger-downstream",
             )
+            ds_body = response.json()
             if journal:
-                body = _validate_receipt_response("trigger-downstream", response.json())
-                journal.received(batch, body)
+                validated_ds = _validate_live_post_success("trigger-downstream", ds_body)
+                journal.received(batch, validated_ds)
+            else:
+                _assert_stateless_http200_not_failed(ds_body)
             logger.info("Triggered downstream sales radar & market report.")
             return True
         except httpx.HTTPError as exc:
@@ -727,6 +742,34 @@ def _validate_receipt_response(
         ):
             raise ValueError("Invalid ingest response schema or counts")
         if status == "success":
+            failed_val = body.get("failed")
+            if failed_val is not None and (not _is_non_bool_int(failed_val) or failed_val != 0):
+                raise ValueError("Success ingest receipt cannot report failed > 0 or invalid failed count")
+            if "failed_items" in body and body.get("failed_items") != []:
+                raise ValueError("Success ingest receipt cannot include failed_items")
+            if "has_unknown_side_effect" in body and body.get("has_unknown_side_effect") is not False:
+                raise ValueError("Success ingest receipt cannot have unknown or non-boolean side effects")
+            if body.get("error") or body.get("error_code"):
+                raise ValueError("Success ingest receipt cannot include error metadata")
+            rejected_val = body.get("rejected")
+            skipped_val = body.get("skipped_existing")
+            if rejected_val is not None and (not _is_non_bool_int(rejected_val) or rejected_val < 0):
+                raise ValueError("Invalid rejected count on success ingest receipt")
+            if skipped_val is not None and (not _is_non_bool_int(skipped_val) or skipped_val < 0):
+                raise ValueError("Invalid skipped_existing count on success ingest receipt")
+            if (rejected_val is not None or skipped_val is not None) and (
+                saved + (rejected_val or 0) + (skipped_val or 0) > received
+            ):
+                raise ValueError("Contradictory counts on success ingest receipt")
+            model_usage = body.get("model_usage")
+            if model_usage is not None and (
+                not isinstance(model_usage, dict) or model_usage.get("usage_confirmed") is False
+            ):
+                raise ValueError("Success ingest receipt cannot carry unconfirmed model_usage")
+            if body.get("items") is not None and expected_jobs is not None:
+                checked_items = _validate_receipt_items_list(body.get("items"), expected_jobs, expected_response=body)
+                if any(it.get("has_unknown_side_effect") is not False for it in checked_items):
+                    raise ValueError("Success ingest items cannot have unknown side effects")
             return body
         if status == "failed":
             rejected = body.get("rejected")
@@ -750,6 +793,26 @@ def _validate_receipt_response(
             model_usage = body.get("model_usage")
             if not isinstance(model_usage, dict) or not isinstance(model_usage.get("usage_confirmed"), bool):
                 raise ValueError("Failed ingest receipt requires model_usage.usage_confirmed boolean")
+            is_manual_reconciled = body.get("reconciled_manually") is True and model_usage.get("manual_audit") is True
+            if body.get("reconciled_manually") is True and not is_manual_reconciled:
+                raise ValueError("Invalid manual reconciliation contract on failed ingest receipt")
+            if not is_manual_reconciled:
+                for req_key in ("total_calls", "input_tokens", "output_tokens", "total_tokens", "cost_usd", "usage_confirmed"):
+                    if req_key not in model_usage:
+                        raise ValueError(f"Failed ingest receipt missing required model_usage.{req_key}")
+            for tok_key in ("total_calls", "input_tokens", "output_tokens", "total_tokens"):
+                if tok_key in model_usage and (not _is_non_bool_int(model_usage[tok_key]) or model_usage[tok_key] < 0):
+                    raise ValueError(f"Invalid model_usage.{tok_key} on failed ingest receipt")
+            if (
+                {"input_tokens", "output_tokens", "total_tokens"} <= model_usage.keys()
+                and model_usage["total_tokens"] != model_usage["input_tokens"] + model_usage["output_tokens"]
+            ):
+                raise ValueError("model_usage.total_tokens mismatch on failed ingest receipt")
+            if "cost_usd" in model_usage:
+                cost_val = model_usage["cost_usd"]
+                allow_null_unconfirmed = cost_val is None and model_usage.get("usage_confirmed") is False and unknown_se
+                if not allow_null_unconfirmed and not _is_valid_nonneg_usd(cost_val):
+                    raise ValueError("Invalid model_usage.cost_usd on failed ingest receipt")
             if model_usage.get("usage_confirmed") is not True and not unknown_se:
                 raise ValueError("Unconfirmed model usage cannot have has_unknown_side_effect=False")
             if expected_jobs is not None and len(expected_jobs) != received:
@@ -775,11 +838,46 @@ def _validate_receipt_response(
             return body
         raise ValueError("Invalid ingest response schema or counts")
     elif action == "trigger-downstream":
-        if status != "triggered" or not isinstance(body.get("triggered"), list):
-            raise ValueError("Invalid trigger-downstream response schema")
+        triggered = body.get("triggered")
+        if (
+            status != "triggered"
+            or not isinstance(triggered, list)
+            or not all(isinstance(x, str) and x.strip() for x in triggered)
+            or body.get("error")
+            or body.get("error_code")
+            or body.get("has_unknown_side_effect") is True
+            or (body.get("failed") is not None and body.get("failed") != 0)
+        ):
+            raise ValueError("Invalid or contradictory trigger-downstream response schema")
     else:
         raise ValueError(f"Unsupported action {action}")
     return body
+
+
+def _validate_live_post_success(
+    action: str,
+    body: Any,
+    *,
+    expected_jobs: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Shared strict validator for live POST /ingest and /trigger-downstream responses and not_found replays."""
+    expected_status = "success" if action == "ingest" else "triggered"
+    expected_received = len(expected_jobs) if expected_jobs is not None else None
+    return _validate_receipt_response(
+        action,
+        body,
+        expected_received=expected_received,
+        expected_status=expected_status,
+        expected_jobs=expected_jobs,
+    )
+
+
+def _is_valid_nonneg_usd(val: Any) -> bool:
+    import math
+
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return False
+    return math.isfinite(float(val)) and float(val) >= 0.0
 
 
 async def reconcile_unresolved_posts(
@@ -805,7 +903,8 @@ async def reconcile_unresolved_posts(
         if not batch.get("run_id") or (action == "ingest" and not batch.get("batch_id")):
             raise RuntimeError("POST outcome unknown; legacy batch without run_id/batch_id")
         if expected_run_id and batch["run_id"] != expected_run_id:
-            raise RuntimeError("POST outcome unknown; unresolved batch run_id mismatch")
+            if not (action == "trigger-downstream" and journal.is_run_finished(batch["run_id"])):
+                raise RuntimeError("POST outcome unknown; unresolved batch run_id mismatch")
         payload = batch["payload"]
         if not isinstance(payload, dict) or payload.get("run_id") != batch["run_id"]:
             raise RuntimeError("POST outcome unknown; payload run_id mismatch")
@@ -919,6 +1018,9 @@ async def reconcile_unresolved_posts(
             elif status == "not_found":
                 if body.get("response") is not None:
                     raise RuntimeError("Contradictory not_found with non-null response")
+                if action == "trigger-downstream":
+                    journal.mark_replay_blocked(batch["id"])
+                    raise RuntimeError("trigger-downstream outcome unknown (not_found); automatic replay disabled")
                 if not allow_not_found_replay:
                     journal.mark_replay_blocked(batch["id"])
                     raise RuntimeError("POST outcome unknown (not_found); automatic replay disabled in resume-unsent")
@@ -928,7 +1030,6 @@ async def reconcile_unresolved_posts(
                     raise RuntimeError("Replay retry limit exhausted")
                 journal.increment_retry(batch["id"])
                 target = f"{base_url}/internal/leads/{action}"
-                expected_received = len(batch["payload"].get("jobs", [])) if action == "ingest" else None
                 try:
                     replay_resp = await client.post(
                         target,
@@ -937,8 +1038,10 @@ async def reconcile_unresolved_posts(
                         timeout=timeout_secs,
                     )
                     replay_resp.raise_for_status()
-                    validated = _validate_receipt_response(
-                        action, replay_resp.json(), expected_received=expected_received
+                    validated = _validate_live_post_success(
+                        action,
+                        replay_resp.json(),
+                        expected_jobs=expected_jobs,
                     )
                 except Exception:
                     journal.mark_replay_blocked(batch["id"])
@@ -1129,6 +1232,303 @@ async def isolate_pending_batch(
     }
 
 
+async def _ensure_downstream_once(
+    journal: HarvestJournal,
+    api_url: str,
+    internal_token: str,
+    *,
+    run_id: str,
+    timeout_secs: float,
+    http_client: httpx.AsyncClient | None = None,
+) -> bool:
+    """Persist-before-POST trigger-downstream guard: on prior 503/drop, recover completed via receipt-status only."""
+    existing_ds = journal.get_batch_by_action("trigger-downstream")
+    if existing_ds is not None and existing_ds["response"] is not None:
+        if existing_ds.get("terminal_status") == "failed":
+            raise RuntimeError("Existing failed trigger-downstream batch prohibits completion")
+        return journal.acknowledged("trigger-downstream")
+
+    base_url = api_url.rstrip("/")
+    headers = {INTERNAL_HEADER: internal_token}
+
+    async def _check_status(client: httpx.AsyncClient) -> tuple[str, dict[str, Any]]:
+        status_resp = await client.post(
+            f"{base_url}/internal/leads/receipt-status",
+            json={"action": "trigger-downstream", "run_id": run_id},
+            headers=headers,
+            timeout=timeout_secs,
+        )
+        if status_resp.status_code != 200:
+            raise RuntimeError(f"Failed to check trigger-downstream receipt-status (HTTP {status_resp.status_code})")
+        ds_status = status_resp.json()
+        if (
+            not isinstance(ds_status, dict)
+            or ds_status.get("protocol_version") != RECEIPT_PROTOCOL_VERSION
+            or ds_status.get("action") != "trigger-downstream"
+            or ds_status.get("run_id") != run_id
+            or ds_status.get("batch_id") != DOWNSTREAM_BATCH_ID
+        ):
+            raise RuntimeError("Invalid trigger-downstream receipt-status response")
+        return str(ds_status.get("status") or ""), ds_status
+
+    async def _check_and_trigger(client: httpx.AsyncClient) -> bool:
+        state, ds_status = await _check_status(client)
+        if existing_ds is not None:
+            # Prior POST already happened (e.g., 503 or lost response) -> NEVER send a second POST; only recover completed!
+            if state == "completed":
+                validated = _validate_live_post_success("trigger-downstream", ds_status.get("response"))
+                journal.received(existing_ds["id"], validated)
+                return True
+            journal.mark_replay_blocked(existing_ds["id"])
+            raise RuntimeError(f"Unresolved trigger-downstream batch remains blocked (server status={state!r})")
+
+        if state == "completed":
+            validated = _validate_live_post_success("trigger-downstream", ds_status.get("response"))
+            journal.record_downstream_receipt({"run_id": run_id}, validated)
+            return True
+        if state != "not_found" or ds_status.get("response") is not None:
+            raise RuntimeError(f"Existing downstream state {state!r} prohibits duplicate trigger")
+
+        ds_payload = {"run_id": run_id}
+        ds_batch_pk = journal.sending(ds_payload, "trigger-downstream")
+        try:
+            post_resp = await client.post(
+                f"{base_url}/internal/leads/trigger-downstream",
+                json=ds_payload,
+                headers=headers,
+                timeout=timeout_secs,
+            )
+            post_resp.raise_for_status()
+            validated = _validate_live_post_success("trigger-downstream", post_resp.json())
+        except Exception:
+            journal.mark_replay_blocked(ds_batch_pk)
+            raise
+        journal.received(ds_batch_pk, validated)
+        return True
+
+    if http_client is not None:
+        return await _check_and_trigger(http_client)
+    async with httpx.AsyncClient(timeout=timeout_secs) as client:
+        return await _check_and_trigger(client)
+
+
+async def close_isolated_batch(
+    journal: HarvestJournal,
+    api_url: str,
+    internal_token: str,
+    *,
+    run_id: str,
+    batch_id: str,
+    audit_reason: str,
+    timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
+    http_client: httpx.AsyncClient | None = None,
+    wait_for_ready: bool | None = None,
+) -> dict[str, Any]:
+    """Verify server terminal receipt + items + real run-audit per-batch receipt/usage, then atomically close."""
+    if timeout_secs <= 0:
+        raise ValueError("timeout_secs must be > 0")
+    candidate = journal.validate_close_isolated_candidate(
+        run_id=run_id,
+        batch_id=batch_id,
+        audit_reason=audit_reason,
+    )
+    journal.validate_run_contract(run_id=run_id, api_url=api_url, expected_day=candidate["day"])
+    journal.attach_run(run_id)
+
+    should_wait = (http_client is None) if wait_for_ready is None else wait_for_ready
+    if should_wait:
+        await wait_for_api_ready(
+            api_url,
+            timeout_secs=_env_float("HARVESTER_HEALTH_WAIT_TIMEOUT_SECS", DEFAULT_HEALTH_WAIT_TIMEOUT_SECS),
+            http_client=http_client,
+        )
+
+    if candidate["already_closed"]:
+        saved_total = journal.totals()["saved"]
+        existing_ds = journal.get_batch_by_action("trigger-downstream")
+        if saved_total > 0 or existing_ds is not None:
+            ds_ok = await _ensure_downstream_once(
+                journal, api_url, internal_token, run_id=run_id, timeout_secs=timeout_secs, http_client=http_client
+            )
+        else:
+            ds_ok = False
+        return {
+            "status": candidate["terminal_status"],
+            "already_closed": True,
+            "run_id": run_id,
+            "batch_id": batch_id,
+            "saved": saved_total,
+            "isolated_pending_batches": journal.isolated_summary()["isolated_pending_batches"],
+            "downstream_triggered": ds_ok,
+        }
+
+    base_url = api_url.rstrip("/")
+    headers = {INTERNAL_HEADER: internal_token}
+
+    async def _fetch_audit_evidence(client: httpx.AsyncClient) -> tuple[dict[str, Any], dict[str, Any]]:
+        status_resp = await client.post(
+            f"{base_url}/internal/leads/receipt-status",
+            json={"action": "ingest", "run_id": run_id, "batch_id": batch_id, "jobs": candidate["jobs"]},
+            headers=headers,
+            timeout=timeout_secs,
+        )
+        if status_resp.status_code == 409:
+            raise RuntimeError("Receipt payload_hash mismatch on server; cannot close isolated batch")
+        if status_resp.status_code != 200:
+            raise RuntimeError(f"Failed to verify closure receipt-status (HTTP {status_resp.status_code})")
+        s_body = status_resp.json()
+        if (
+            not isinstance(s_body, dict)
+            or s_body.get("protocol_version") != RECEIPT_PROTOCOL_VERSION
+            or s_body.get("action") != "ingest"
+            or s_body.get("run_id") != run_id
+            or s_body.get("batch_id") != batch_id
+        ):
+            raise RuntimeError("Invalid receipt-status protocol or key while closing isolated batch")
+
+        audit_resp = await client.get(
+            f"{base_url}/internal/leads/run-audit/{run_id}",
+            headers=headers,
+            timeout=timeout_secs,
+        )
+        if audit_resp.status_code != 200:
+            raise RuntimeError(f"Failed to verify run-audit for {run_id} (HTTP {audit_resp.status_code})")
+        return s_body, audit_resp.json()
+
+    if http_client is not None:
+        status_body, audit_body = await _fetch_audit_evidence(http_client)
+    else:
+        async with httpx.AsyncClient(timeout=timeout_secs) as client:
+            status_body, audit_body = await _fetch_audit_evidence(client)
+
+    terminal_status = status_body.get("status")
+    if terminal_status not in ("completed", "failed"):
+        raise RuntimeError(f"Cannot close isolated batch {batch_id!r}: server status is {terminal_status!r}")
+    expected_inner = "success" if terminal_status == "completed" else "failed"
+    validated_resp = _validate_receipt_response(
+        "ingest",
+        status_body.get("response"),
+        expected_received=len(candidate["jobs"]),
+        expected_status=expected_inner,
+        expected_jobs=candidate["jobs"],
+    )
+    items_raw = status_body.get("items")
+    if items_raw is None:
+        raise RuntimeError("Cannot close isolated batch without complete per-item receipt evidence")
+    checked_items = _validate_receipt_items_list(items_raw, candidate["jobs"], expected_response=validated_resp)
+    if any(it.get("has_unknown_side_effect") is not False for it in checked_items):
+        raise RuntimeError("Isolated batch still has unknown item side effects; keeping isolated")
+    if terminal_status == "failed":
+        mu_inner = validated_resp.get("model_usage")
+        if (
+            validated_resp.get("has_unknown_side_effect") is not False
+            or not isinstance(mu_inner, dict)
+            or mu_inner.get("usage_confirmed") is not True
+        ):
+            raise RuntimeError("Failed closure still has unknown side effects or unconfirmed usage")
+
+    # Mandatory matching against real run-audit contract: receipts[] + items[] + token_usage{}
+    if not isinstance(audit_body, dict) or audit_body.get("run_id") != run_id:
+        raise RuntimeError("Invalid run-audit response payload")
+    if not isinstance(audit_body.get("token_usage"), dict):
+        raise RuntimeError("Invalid run-audit payload: missing token_usage summary")
+    audit_receipts = audit_body.get("receipts")
+    if not isinstance(audit_receipts, list):
+        raise RuntimeError("Invalid run-audit payload: receipts list is required")
+    matched = [
+        r for r in audit_receipts
+        if isinstance(r, dict)
+        and r.get("run_id") == run_id
+        and r.get("batch_id") == batch_id
+        and r.get("action") == "ingest"
+    ]
+    if len(matched) != 1:
+        raise RuntimeError(f"Run-audit missing unique ingest receipt for {run_id}/{batch_id}")
+    audit_rec = matched[0]
+    if audit_rec.get("status") != terminal_status:
+        raise RuntimeError(
+            f"Run-audit receipt status {audit_rec.get('status')!r} mismatches receipt-status {terminal_status!r}"
+        )
+    audit_rec_resp = _validate_receipt_response(
+        "ingest",
+        audit_rec.get("response"),
+        expected_received=len(candidate["jobs"]),
+        expected_status=expected_inner,
+        expected_jobs=candidate["jobs"],
+    )
+    if audit_rec_resp != validated_resp:
+        raise RuntimeError("Run-audit receipt response contradicts receipt-status response")
+    if (
+        audit_rec.get("usage_confirmed") is not True
+        or not isinstance(audit_rec.get("unconfirmed_reasons"), list)
+        or len(audit_rec["unconfirmed_reasons"]) > 0
+        or not _is_valid_nonneg_usd(audit_rec.get("cost_usd"))
+    ):
+        raise RuntimeError(
+            f"Run-audit per-batch usage not confirmed for {run_id}/{batch_id}: "
+            f"reasons={audit_rec.get('unconfirmed_reasons')!r}"
+        )
+    audit_items = audit_body.get("items")
+    if not isinstance(audit_items, list):
+        raise RuntimeError("Invalid run-audit payload: items list is required")
+    batch_audit_items = [
+        it for it in audit_items
+        if isinstance(it, dict)
+        and it.get("batch_id") == batch_id
+        and it.get("run_id", run_id) == run_id
+        and it.get("action", "ingest") == "ingest"
+    ]
+    checked_audit_items = _validate_receipt_items_list(
+        batch_audit_items, candidate["jobs"], expected_response=validated_resp
+    )
+    if any(it.get("has_unknown_side_effect") is not False for it in checked_audit_items):
+        raise RuntimeError("Run-audit items report unknown side effects; keeping isolated")
+
+    def _item_sig(item: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            item.get("item_index"),
+            item.get("source_job_url"),
+            item.get("item_status"),
+            item.get("stage"),
+            item.get("decision"),
+            item.get("has_unknown_side_effect"),
+            item.get("model_calls"),
+            item.get("error_code"),
+            item.get("lead_id"),
+        )
+
+    if sorted(_item_sig(it) for it in checked_items) != sorted(_item_sig(it) for it in checked_audit_items):
+        raise RuntimeError("Run-audit items contradict receipt-status items; keeping isolated")
+
+    committed = journal.commit_isolated_closure(
+        batch_pk=candidate["batch_pk"],
+        day=candidate["day"],
+        run_id=run_id,
+        batch_id=batch_id,
+        terminal_status=terminal_status,
+        response_body=validated_resp,
+        closed_audit_reason=candidate["audit_reason"],
+        expected_urls=candidate["item_urls"],
+    )
+    saved_total = journal.totals()["saved"]
+    existing_ds = journal.get_batch_by_action("trigger-downstream")
+    ds_triggered = (
+        await _ensure_downstream_once(
+            journal, api_url, internal_token, run_id=run_id, timeout_secs=timeout_secs, http_client=http_client
+        )
+        if (saved_total > 0 or existing_ds is not None)
+        else False
+    )
+    return {
+        "status": terminal_status,
+        "already_closed": False,
+        "saved": int(validated_resp.get("saved", 0)),
+        "downstream_triggered": ds_triggered,
+        "isolated_pending_batches": journal.isolated_summary()["isolated_pending_batches"],
+        **committed,
+    }
+
+
 async def resume_unsent_for_run(
     journal: HarvestJournal,
     api_url: str,
@@ -1195,13 +1595,13 @@ async def resume_unsent_for_run(
         saved = journal.totals()["saved"]
         if saved > 0 and not journal.has_any_batch("trigger-downstream"):
             try:
-                await trigger_lead_downstream(
-                    journal=journal,
-                    api_url=api_url,
-                    internal_token=internal_token,
+                await _ensure_downstream_once(
+                    journal,
+                    api_url,
+                    internal_token,
+                    run_id=run_id,
                     timeout_secs=ingest_timeout_secs,
                     http_client=http_client,
-                    auto_replay=True,
                 )
             except Exception as exc:
                 if not ingest_complete:
@@ -1266,9 +1666,14 @@ async def run_harvester(
             http_client=http_client,
         )
 
+    has_iso = False
     if journal:
         # Must check isolated unfinished run BEFORE general reconcile_unresolved_posts so not_found never auto-replays!
-        if journal.has_isolated_pending(run_id=expected_run_id or "", day=expected_day):
+        has_iso = journal.has_isolated_pending(run_id=expected_run_id or "", day=expected_day)
+        if has_iso and not journal.has_unfinished_pages(day=expected_day) and (
+            journal.day_item_count(day=expected_day) >= config.max_total
+            or journal.has_unsent_items(day=expected_day)
+        ):
             if not getattr(config, "auto_replay", False) and journal.unresolved_batches():
                 raise RuntimeError("POST outcome unknown; reconcile pending batch before resuming")
             return await resume_unsent_for_run(
@@ -1291,6 +1696,8 @@ async def run_harvester(
                     timeout_secs=config.ingest_timeout_secs,
                     http_client=http_client,
                     max_replay_retries=getattr(config, "max_replay_retries", 1),
+                    allow_not_found_replay=not has_iso,
+                    allow_failed_closure=not has_iso,
                 )
             else:
                 await verify_receipt_protocol(
@@ -1337,8 +1744,13 @@ async def run_harvester(
     downstream_triggered = False
     ingest_complete = False
     try:
+        unsent_to_push = (
+            journal.validate_unsent_items(day=journal.day, run_id=journal.run_id)
+            if (journal and has_iso)
+            else (journal.jobs(unsent=True) if journal else jobs)
+        )
         ingest_result = await push_leads_to_archon(
-            jobs=journal.jobs(unsent=True) if journal else jobs,
+            jobs=unsent_to_push,
             journal=journal,
             api_url=config.api_url,
             internal_token=config.internal_token,
@@ -1353,29 +1765,55 @@ async def run_harvester(
         saved = journal.totals()["saved"] if journal else ingest_progress["saved"]
         if saved > 0 and (not journal or not journal.has_any_batch("trigger-downstream")):
             try:
-                downstream_triggered = await trigger_lead_downstream(
-                    journal=journal,
-                    api_url=config.api_url,
-                    internal_token=config.internal_token,
-                    timeout_secs=config.ingest_timeout_secs,
-                    http_client=http_client,
-                    auto_replay=getattr(config, "auto_replay", False),
-                )
+                if journal and getattr(config, "auto_replay", False):
+                    downstream_triggered = await _ensure_downstream_once(
+                        journal,
+                        config.api_url,
+                        config.internal_token,
+                        run_id=journal.run_id or "",
+                        timeout_secs=config.ingest_timeout_secs,
+                        http_client=http_client,
+                    )
+                else:
+                    downstream_triggered = await trigger_lead_downstream(
+                        journal=journal,
+                        api_url=config.api_url,
+                        internal_token=config.internal_token,
+                        timeout_secs=config.ingest_timeout_secs,
+                        http_client=http_client,
+                        auto_replay=getattr(config, "auto_replay", False),
+                    )
             except Exception as exc:
                 if not ingest_complete:
                     logger.warning(f"Downstream trigger failed after partial ingest error: {exc}")
                 else:
                     raise
 
-    liveness_result = None if journal and journal.acknowledged("mark-closed") else await sync_closed_qualified_leads(
-        journal=journal,
-        api_url=config.api_url,
-        internal_token=config.internal_token,
-        crawler=crawler,
-        timeout_secs=config.ingest_timeout_secs,
-        http_client=http_client,
+    has_iso_after = bool(journal and journal.has_isolated_pending(run_id=journal.run_id, day=journal.day))
+    liveness_result = (
+        None
+        if (has_iso_after or (journal and journal.acknowledged("mark-closed")))
+        else await sync_closed_qualified_leads(
+            journal=journal,
+            api_url=config.api_url,
+            internal_token=config.internal_token,
+            crawler=crawler,
+            timeout_secs=config.ingest_timeout_secs,
+            http_client=http_client,
+        )
     )
     if journal:
+        has_unfinished = journal.has_unfinished_pages(day=journal.day)
+        remaining_unsent = len(journal.jobs(unsent=True))
+        reached_cap = journal.day_item_count(day=journal.day) >= config.max_total
+        if has_iso_after and (remaining_unsent > 0 or (has_unfinished and not reached_cap)):
+            return _build_journal_completion_result(
+                journal,
+                harvested=len(jobs),
+                liveness_result=None,
+                mark_closed_skipped=True,
+                unfinished_pages=has_unfinished,
+            )
         failure = journal.failure_summary()
         isolated = journal.isolated_summary()
         journal.finish(failed_count=failure["failed"], isolated_count=isolated["isolated_pending_items"])
@@ -1383,6 +1821,7 @@ async def run_harvester(
             journal,
             harvested=len(jobs),
             liveness_result=liveness_result,
+            mark_closed_skipped=has_iso_after,
         )
     return {
         "status": "success",
@@ -1446,17 +1885,22 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Safely send remaining unsent SQLite items for --run-id without crawling or calling mark-closed.",
     )
-    parser.add_argument("--run-id", type=str, default=None, help="Target run_id for --isolate-pending or --resume-unsent.")
-    parser.add_argument("--batch-id", type=str, default=None, help="Target batch_id for --isolate-pending.")
-    parser.add_argument("--audit-reason", type=str, default=None, help="Explicit manual audit reason for --isolate-pending.")
+    parser.add_argument(
+        "--close-isolated-batch",
+        action="store_true",
+        help="Verify server terminal receipt + run-audit and atomically close an isolated_pending batch in SQLite.",
+    )
+    parser.add_argument("--run-id", type=str, default=None, help="Target run_id for --isolate-pending, --resume-unsent, or --close-isolated-batch.")
+    parser.add_argument("--batch-id", type=str, default=None, help="Target batch_id for --isolate-pending or --close-isolated-batch.")
+    parser.add_argument("--audit-reason", type=str, default=None, help="Explicit manual audit reason for --isolate-pending or --close-isolated-batch.")
     parser.add_argument("--journal", type=str, default=None, help="Path to harvest.sqlite3 (defaults to HARVESTER_STATE_DIR/harvest.sqlite3).")
     return parser
 
 
 def main() -> int:
     args = _build_arg_parser().parse_args()
-    if sum(bool(x) for x in (args.dry_run, args.isolate_pending, args.resume_unsent)) > 1:
-        raise ValueError("--dry-run, --isolate-pending, and --resume-unsent are mutually exclusive")
+    if sum(bool(x) for x in (args.dry_run, args.isolate_pending, args.resume_unsent, args.close_isolated_batch)) > 1:
+        raise ValueError("--dry-run, --isolate-pending, --resume-unsent, and --close-isolated-batch are mutually exclusive")
 
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     if args.log_file:
@@ -1501,6 +1945,39 @@ def main() -> int:
                 journal.db.close()
         logger.info("Isolated pending batch: %s", result)
         return 0
+
+    if args.close_isolated_batch:
+        if not args.run_id or not args.batch_id or not args.audit_reason:
+            raise ValueError("--close-isolated-batch requires explicit --run-id, --batch-id, and --audit-reason")
+        api_url, internal_token = _load_api_credentials()
+        j_path = _resolve_journal_path(args.journal)
+        timeout_secs = (
+            args.ingest_timeout
+            if args.ingest_timeout is not None
+            else _env_float("HARVESTER_INGEST_TIMEOUT_SECS", DEFAULT_INGEST_TIMEOUT_SECS)
+        )
+        os.umask(0o077)
+        with harvester_lock(j_path.parent):
+            journal = HarvestJournal(j_path)
+            try:
+                result = asyncio.run(
+                    close_isolated_batch(
+                        journal,
+                        api_url,
+                        internal_token,
+                        run_id=args.run_id,
+                        batch_id=args.batch_id,
+                        audit_reason=args.audit_reason,
+                        timeout_secs=timeout_secs,
+                    )
+                )
+            except TimeoutError as exc:
+                logger.error("Stopped because backend did not become ready in time: %s", exc)
+                return 3
+            finally:
+                journal.db.close()
+        logger.info("Closed isolated batch: %s", result)
+        return 0 if result.get("status") == "completed" else EXIT_COMPLETED_WITH_FAILURES
 
     if args.resume_unsent:
         if not args.run_id:

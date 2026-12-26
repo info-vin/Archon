@@ -77,7 +77,7 @@ class HarvestJournal:
                 PRIMARY KEY(day,url));
             CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY, day TEXT, action TEXT NOT NULL, payload TEXT NOT NULL,
                 response TEXT, run_id TEXT, batch_id TEXT, retry_count INTEGER DEFAULT 0, replay_blocked INTEGER DEFAULT 0,
-                terminal_status TEXT, isolation_reason TEXT, isolated_at TEXT);
+                terminal_status TEXT, isolation_reason TEXT, isolated_at TEXT, closed_audit_reason TEXT, closed_at TEXT);
         """)
         for table, col_def in (
             ("runs", "run_id TEXT"),
@@ -91,6 +91,8 @@ class HarvestJournal:
             ("batches", "terminal_status TEXT"),
             ("batches", "isolation_reason TEXT"),
             ("batches", "isolated_at TEXT"),
+            ("batches", "closed_audit_reason TEXT"),
+            ("batches", "closed_at TEXT"),
         ):
             col_name = col_def.split()[0]
             cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
@@ -191,6 +193,58 @@ class HarvestJournal:
         target_day = day if day is not None else self.day
         return (
             self.db.execute("SELECT 1 FROM batches WHERE day=? AND action=?", (target_day, action)).fetchone()
+            is not None
+        )
+
+    def is_run_finished(self, run_id: str) -> bool:
+        row = self.db.execute("SELECT finished FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        return bool(row and row[0])
+
+    def get_batch_by_action(self, action: str, *, day: str | None = None) -> dict[str, Any] | None:
+        target_day = day if day is not None else self.day
+        row = self.db.execute(
+            "SELECT id, day, action, payload, response, run_id, batch_id, COALESCE(retry_count,0), "
+            "COALESCE(replay_blocked,0), terminal_status "
+            "FROM batches WHERE day=? AND action=? ORDER BY id LIMIT 1",
+            (target_day, action),
+        ).fetchone()
+        if not row:
+            return None
+        return {
+            "id": row[0],
+            "day": row[1],
+            "action": row[2],
+            "payload": json.loads(row[3]),
+            "response": json.loads(row[4]) if row[4] is not None else None,
+            "run_id": row[5],
+            "batch_id": row[6],
+            "retry_count": row[7],
+            "replay_blocked": bool(row[8]),
+            "terminal_status": row[9],
+        }
+
+    def isolated_item_count(self, *, day: str | None = None) -> int:
+        target_day = day if day is not None else self.day
+        return int(
+            self.db.execute(
+                "SELECT COUNT(*) FROM items WHERE day=? AND COALESCE(isolated,0)=1",
+                (target_day,),
+            ).fetchone()[0]
+        )
+
+    def day_item_count(self, *, day: str | None = None) -> int:
+        target_day = day if day is not None else self.day
+        return int(
+            self.db.execute("SELECT COUNT(*) FROM items WHERE day=?", (target_day,)).fetchone()[0]
+        )
+
+    def has_unsent_items(self, *, day: str | None = None) -> bool:
+        target_day = day if day is not None else self.day
+        return (
+            self.db.execute(
+                "SELECT 1 FROM items WHERE day=? AND batch IS NULL AND COALESCE(isolated,0)=0 LIMIT 1",
+                (target_day,),
+            ).fetchone()
             is not None
         )
 
@@ -349,13 +403,14 @@ class HarvestJournal:
         )
         with self.db:
             batch = self.db.execute(
-                "INSERT INTO batches(day,action,payload,run_id,batch_id) VALUES(?,?,?,?,?)",
+                "INSERT INTO batches(day,action,payload,run_id,batch_id,replay_blocked) VALUES(?,?,?,?,?,?)",
                 (
                     self.day,
                     action,
                     json.dumps(payload),
                     payload.get("run_id") if isinstance(payload, dict) else None,
                     payload.get("batch_id") if isinstance(payload, dict) else None,
+                    1 if action == "trigger-downstream" else 0,
                 ),
             ).lastrowid
             for job in payload.get("jobs", []):
@@ -596,6 +651,185 @@ class HarvestJournal:
             "isolated_at": isolated_at,
         }
 
+    def validate_close_isolated_candidate(
+        self,
+        *,
+        run_id: str,
+        batch_id: str,
+        audit_reason: str,
+    ) -> dict[str, Any]:
+        """Validate an isolated_pending batch (or already closed-from-isolation batch) before cloud verification."""
+        rid = (run_id or "").strip()
+        bid = (batch_id or "").strip()
+        reason = (audit_reason or "").strip()
+        if not rid or not bid or not reason:
+            raise ValueError("Explicit --run-id, --batch-id, and --audit-reason are all required")
+        rows = self.db.execute(
+            "SELECT id, day, action, payload, response, run_id, batch_id, COALESCE(replay_blocked,0), "
+            "terminal_status, isolation_reason, isolated_at, closed_audit_reason, closed_at "
+            "FROM batches WHERE run_id=? AND batch_id=? ORDER BY id",
+            (rid, bid),
+        ).fetchall()
+        if not rows:
+            raise RuntimeError(f"Batch not found in SQLite journal for run_id={rid!r}, batch_id={bid!r}")
+        if len(rows) > 1:
+            raise RuntimeError(f"Ambiguous multiple batch rows matched run_id={rid!r}, batch_id={bid!r}")
+        (
+            batch_pk, day, action, raw_payload, response, row_rid, row_bid,
+            replay_blocked, term_status, iso_reason, iso_at, closed_reason, closed_at,
+        ) = rows[0]
+        if action != "ingest":
+            raise RuntimeError(f"Only ingest batches can be closed via isolation audit (got action={action!r})")
+
+        if closed_at is not None and response is not None and term_status in ("completed", "failed"):
+            jobs, item_urls = self._parse_and_match_batch_items(
+                batch_pk=batch_pk, day=day, action=action, raw_payload=raw_payload,
+                run_id=row_rid, batch_id=row_bid, require_isolated=False,
+            )
+            return {
+                "already_closed": True,
+                "batch_pk": batch_pk,
+                "day": day,
+                "run_id": rid,
+                "batch_id": bid,
+                "terminal_status": term_status,
+                "response": json.loads(response),
+                "isolation_reason": iso_reason,
+                "isolated_at": iso_at,
+                "closed_audit_reason": closed_reason,
+                "closed_at": closed_at,
+                "jobs": jobs,
+                "item_urls": item_urls,
+            }
+
+        if term_status != ISOLATED_PENDING_STATUS or response is not None or replay_blocked != 1:
+            raise RuntimeError(
+                f"Batch {rid}/{bid} is not in isolated_pending state (terminal_status={term_status!r})"
+            )
+        if not (iso_reason or "").strip() or not (iso_at or "").strip():
+            raise RuntimeError("Isolated batch is missing original isolation audit metadata")
+        jobs, item_urls = self._parse_and_match_batch_items(
+            batch_pk=batch_pk, day=day, action=action, raw_payload=raw_payload,
+            run_id=row_rid, batch_id=row_bid, require_isolated=True,
+        )
+        return {
+            "already_closed": False,
+            "batch_pk": batch_pk,
+            "day": day,
+            "run_id": rid,
+            "batch_id": bid,
+            "audit_reason": reason,
+            "isolation_reason": iso_reason,
+            "isolated_at": iso_at,
+            "jobs": jobs,
+            "item_urls": item_urls,
+        }
+
+    def commit_isolated_closure(
+        self,
+        *,
+        batch_pk: int,
+        day: str,
+        run_id: str,
+        batch_id: str,
+        terminal_status: str,
+        response_body: dict[str, Any],
+        closed_audit_reason: str,
+        expected_urls: list[str],
+    ) -> dict[str, Any]:
+        """Atomically close a verified isolated_pending batch in SQLite, preserving isolation audit trail."""
+        if terminal_status not in ("completed", "failed"):
+            raise ValueError(f"Invalid closure terminal_status: {terminal_status!r}")
+        reason = closed_audit_reason.strip()
+        closed_at = datetime.now(timezone.utc).isoformat()
+        if self.db.in_transaction:
+            raise RuntimeError("Unexpected uncommitted SQLite transaction before isolated closure commit")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                "SELECT action, payload, response, run_id, batch_id, terminal_status, isolation_reason, isolated_at "
+                "FROM batches WHERE id=? AND day=?",
+                (batch_pk, day),
+            ).fetchone()
+            if not row:
+                raise RuntimeError("Target batch disappeared before closure commit")
+            action, raw_payload, response, row_rid, row_bid, term_status, iso_reason, iso_at = row
+            if (
+                action != "ingest"
+                or response is not None
+                or term_status != ISOLATED_PENDING_STATUS
+                or row_rid != run_id
+                or row_bid != batch_id
+            ):
+                raise RuntimeError("Target isolated batch state changed concurrently before closure commit")
+            _, item_urls = self._parse_and_match_batch_items(
+                batch_pk=batch_pk, day=day, action=action, raw_payload=raw_payload,
+                run_id=row_rid, batch_id=row_bid, require_isolated=True,
+            )
+            if set(item_urls) != set(expected_urls) or len(item_urls) != len(expected_urls):
+                raise RuntimeError("Batch items changed concurrently before closure commit")
+
+            replay_blocked_val = 1 if terminal_status == "failed" else 0
+            b_res = self.db.execute(
+                "UPDATE batches SET response=?, terminal_status=?, replay_blocked=?, "
+                "closed_audit_reason=?, closed_at=? "
+                "WHERE id=? AND response IS NULL AND terminal_status=?",
+                (json.dumps(response_body), terminal_status, replay_blocked_val, reason, closed_at, batch_pk, ISOLATED_PENDING_STATUS),
+            )
+            if b_res.rowcount != 1:
+                raise RuntimeError("Failed to close isolated batch cleanly")
+            i_res = self.db.execute(
+                "UPDATE items SET isolated=0 WHERE batch=? AND day=? AND COALESCE(isolated,0)=1",
+                (batch_pk, day),
+            )
+            if i_res.rowcount != len(expected_urls):
+                raise RuntimeError("Failed to clear isolated flag on all closed batch items")
+
+            # Atomically synchronize runs.failed_count and runs.isolated_count
+            failed_rows = self.db.execute(
+                "SELECT response FROM batches WHERE day=? AND action='ingest' AND response IS NOT NULL AND terminal_status='failed'",
+                (day,),
+            ).fetchall()
+            failed_total = sum(int(json.loads(r[0]).get("failed", 0)) for r in failed_rows)
+            remaining_iso_items = self.db.execute(
+                "SELECT COUNT(*) FROM items WHERE day=? AND COALESCE(isolated,0)=1",
+                (day,),
+            ).fetchone()[0]
+            self.db.execute(
+                "UPDATE runs SET failed_count=?, isolated_count=? WHERE day=?",
+                (failed_total, remaining_iso_items, day),
+            )
+        return {
+            "batch_pk": batch_pk,
+            "day": day,
+            "run_id": run_id,
+            "batch_id": batch_id,
+            "terminal_status": terminal_status,
+            "closed_items": len(expected_urls),
+            "isolation_reason": iso_reason,
+            "isolated_at": iso_at,
+            "closed_audit_reason": reason,
+            "closed_at": closed_at,
+        }
+
+    def record_downstream_receipt(self, payload: dict[str, Any], body: dict[str, Any]) -> None:
+        """Record a server-verified completed trigger-downstream receipt locally without issuing a duplicate POST."""
+        if self.has_any_batch("trigger-downstream"):
+            return
+        with self.db:
+            self.db.execute(
+                "INSERT INTO batches(day,action,payload,response,run_id,batch_id,terminal_status) VALUES(?,?,?,?,?,?,?)",
+                (
+                    self.day,
+                    "trigger-downstream",
+                    json.dumps(payload),
+                    json.dumps(body),
+                    payload.get("run_id") if isinstance(payload, dict) else self.run_id,
+                    None,
+                    "completed",
+                ),
+            )
+
     def unresolved_batches(self) -> list[dict]:
         rows = self.db.execute(
             "SELECT id, day, action, payload, run_id, batch_id, COALESCE(retry_count, 0), "
@@ -818,18 +1052,28 @@ def inspect_journal(path: Path) -> dict:
                 dict(r) for r in db.execute(f"SELECT {batch_select} FROM batches WHERE response IS NULL ORDER BY id")
             ]
 
+        closed_isolated_batches = []
+        if {"closed_audit_reason", "closed_at", "isolation_reason", "isolated_at"} <= batch_cols:
+            for r in db.execute(
+                "SELECT day,id,action,run_id,batch_id,terminal_status,isolation_reason,isolated_at,closed_audit_reason,closed_at,response "
+                "FROM batches WHERE closed_at IS NOT NULL ORDER BY id"
+            ):
+                row_d = dict(r)
+                closed_isolated_batches.append(row_d)
+
         completed_rows = db.execute(
-            "SELECT response FROM batches WHERE action='ingest' AND response IS NOT NULL"
+            "SELECT response, COALESCE(terminal_status,'completed') FROM batches WHERE action='ingest' AND response IS NOT NULL"
         ).fetchall()
         completed_responses = [json.loads(r[0]) for r in completed_rows]
         summary = {
-            "completed_batches": len(completed_responses),
+            "completed_batches": sum(1 for _, ts in completed_rows if ts != "failed"),
             "received_leads": sum(int(body.get("received", 0)) for body in completed_responses),
             "saved_leads": sum(int(body.get("saved", 0)) for body in completed_responses),
             "failed_batches": len(failed_batches),
             "failed_items": sum(int(json.loads(b["response"]).get("failed", 0)) for b in failed_batches if b.get("response")),
             "isolated_pending_batches": len(isolated_pending_batches),
             "isolated_pending_items": sum(b["item_count"] for b in isolated_pending_batches),
+            "closed_isolated_batches": len(closed_isolated_batches),
             "unresolved_batches": len(unresolved_posts),
             "unsent_items": sum(1 for it in items_list if it["state"] == "pending"),
         }
@@ -845,6 +1089,7 @@ def inspect_journal(path: Path) -> dict:
             "unresolved_posts": unresolved_posts,
             "failed_batches": failed_batches,
             "isolated_pending_batches": isolated_pending_batches,
+            "closed_isolated_batches": closed_isolated_batches,
             "summary": summary,
         }
     finally:

@@ -77,8 +77,20 @@ async def _verify_real_service_and_audit(sb_client: Any, token: str, real_run_id
     job_rej = _sample_job(test_urls[1], title="AI Lead::rej1")
     job_fail = _sample_job(test_urls[2], title="AI Lead::fail2")
 
+    hyde_seq = 0
+
     async def _fake_llm(_self: Any, prompt_name: str, **kwargs: Any) -> str:
+        nonlocal hyde_seq
         if prompt_name == "ALICE_HYDE_BASELINE":
+            hyde_seq += 1
+            await TokenUsageService.log_usage(
+                request_id=f"iso-{real_run_id}-hyde-{hyde_seq}",
+                model=get_model_path("DEFAULT_TEXT"),
+                provider="gemini",
+                input_tokens=50,
+                output_tokens=10,
+                context_type=f"lead_evaluator_{prompt_name}",
+            )
             return "HyDE baseline"
         if prompt_name == "ALICE_INFER_NEED":
             return "Workflow automation"
@@ -168,10 +180,162 @@ async def _verify_real_service_and_audit(sb_client: Any, token: str, real_run_id
             assert audit["run_status"] == "completed_with_failures"
             assert audit["unique_saved_leads"] == 1
             assert audit["downstream_trigger_count"] == 1
-            assert audit["token_usage"]["calls"] == 3
+            assert audit["token_usage"]["calls"] == 5
             assert audit["token_usage"]["usage_confirmed"] is True
             assert audit["token_usage"]["cost_usd"] is not None and audit["token_usage"]["cost_usd"] > 0
             assert audit["roi"]["roi_status"] == "insufficient_data"
+
+            # Verify Round 6 per-batch receipts[] audit fields against real Postgres
+            by_batch = {r["batch_id"]: r for r in audit["receipts"] if r.get("action") == "ingest"}
+            assert by_batch["batch-real-ok"]["usage_confirmed"] is True
+            assert by_batch["batch-real-ok"]["unconfirmed_reasons"] == []
+            assert by_batch["batch-real-ok"]["cost_usd"] is not None and by_batch["batch-real-ok"]["cost_usd"] >= 0
+            assert by_batch["batch-real-fail"]["usage_confirmed"] is True
+            assert by_batch["batch-real-fail"]["unconfirmed_reasons"] == []
+            assert by_batch["batch-real-fail"]["cost_usd"] is not None and by_batch["batch-real-fail"]["cost_usd"] >= 0
+
+            # Verify token_usage_service rejects negative and bool counts (0 rows written, tracker marked unconfirmed)
+            from src.server.services.token_usage_service import ReceiptUsageTracker, receipt_usage_scope
+
+            neg_tracker = ReceiptUsageTracker()
+            with receipt_usage_scope(run_id=real_run_id, batch_id="batch-real-ok", item_index=0, tracker=neg_tracker):
+                await TokenUsageService.log_usage(
+                    request_id=f"iso-bad-neg-{real_run_id}",
+                    model=get_model_path("DEFAULT_TEXT"),
+                    provider="gemini",
+                    input_tokens=-1,
+                    output_tokens=10,
+                    context_type="lead_evaluator_ALICE_LEAD_JUDGE",
+                )
+                await TokenUsageService.log_usage(
+                    request_id=f"iso-bad-bool-{real_run_id}",
+                    model=get_model_path("DEFAULT_TEXT"),
+                    provider="gemini",
+                    input_tokens=True,  # type: ignore[arg-type]
+                    output_tokens=5,
+                    context_type="lead_evaluator_ALICE_LEAD_JUDGE",
+                )
+            assert neg_tracker.has_unconfirmed_usage(0)
+            bad_rows = (
+                sb_client.table("token_usage")
+                .select("request_id")
+                .in_("request_id", [f"iso-bad-neg-{real_run_id}", f"iso-bad-bool-{real_run_id}"])
+                .execute()
+                .data
+            )
+            assert bad_rows == []
+
+            # Verify cross-batch duplicate request_id in real Postgres flags BOTH batches and run
+            dup_req_id = f"iso-{real_run_id}-ok0"
+            dup_ins = sb_client.table("token_usage").insert(
+                {
+                    "request_id": dup_req_id,
+                    "model": get_model_path("DEFAULT_TEXT"),
+                    "provider": "gemini",
+                    "input_tokens": 100,
+                    "output_tokens": 20,
+                    "cost_usd": 0.001,
+                    "context_type": "lead_evaluator_ALICE_LEAD_JUDGE",
+                    "run_id": real_run_id,
+                    "batch_id": "batch-real-fail",
+                    "item_index": 0,
+                }
+            ).execute()
+            dup_row_id = dup_ins.data[0]["id"]
+            try:
+                dup_audit = (await ac.get(f"/internal/leads/run-audit/{real_run_id}", headers={INTERNAL_HEADER: token})).json()
+                assert dup_audit["token_usage"]["usage_confirmed"] is False
+                assert dup_audit["token_usage"]["cost_usd"] is None
+                assert any(f"duplicate_token_usage_request_id:{dup_req_id}" in r for r in dup_audit["token_usage"]["unconfirmed_reasons"])
+                dup_by_b = {r["batch_id"]: r for r in dup_audit["receipts"] if r.get("action") == "ingest"}
+                assert dup_by_b["batch-real-ok"]["usage_confirmed"] is False and dup_by_b["batch-real-ok"]["cost_usd"] is None
+                assert dup_by_b["batch-real-fail"]["usage_confirmed"] is False and dup_by_b["batch-real-fail"]["cost_usd"] is None
+            finally:
+                sb_client.table("token_usage").delete().eq("id", dup_row_id).execute()
+
+            # Verify orphan batch_id in real Postgres fails closed
+            orphan_ins = sb_client.table("token_usage").insert(
+                {
+                    "request_id": f"iso-orphan-{real_run_id}",
+                    "model": get_model_path("DEFAULT_TEXT"),
+                    "provider": "gemini",
+                    "input_tokens": 50,
+                    "output_tokens": 10,
+                    "cost_usd": 0.001,
+                    "context_type": "lead_evaluator_ALICE_LEAD_JUDGE",
+                    "run_id": real_run_id,
+                    "batch_id": "ghost-batch-nonexistent",
+                    "item_index": 0,
+                }
+            ).execute()
+            orphan_row_id = orphan_ins.data[0]["id"]
+            try:
+                orphan_audit = (await ac.get(f"/internal/leads/run-audit/{real_run_id}", headers={INTERNAL_HEADER: token})).json()
+                assert orphan_audit["token_usage"]["usage_confirmed"] is False
+                assert orphan_audit["token_usage"]["cost_usd"] is None
+                assert "orphan_token_usage_batch:ghost-batch-nonexistent" in orphan_audit["token_usage"]["unconfirmed_reasons"]
+            finally:
+                sb_client.table("token_usage").delete().eq("id", orphan_row_id).execute()
+
+            # Verify close_isolated_batch end-to-end against real SQLite + real isolated Postgres
+            import json
+            import tempfile
+            from pathlib import Path
+
+            from scripts import grok_vm_lead_harvester as h
+            from scripts.harvest_journal import HarvestJournal
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                j_path = Path(tmpdir) / "iso_verify.sqlite3"
+                j = HarvestJournal(j_path)
+                cfg_json = json.dumps(["http://testserver", ["AI"], "", 10, 1, 10, 10])
+                with j.db:
+                    j.db.execute("INSERT INTO runs(day, config, finished, run_id) VALUES(?,?,0,?)", ("2026-12-26", cfg_json, real_run_id))
+                j.day = "2026-12-26"
+                j.run_id = real_run_id
+                j.page("AI", 1)
+                job_ok_canon = JobData.model_validate(job_ok).model_dump(mode="json")
+                job_rej_canon = JobData.model_validate(job_rej).model_dump(mode="json")
+                job_fail_canon = JobData.model_validate(job_fail).model_dump(mode="json")
+                for raw_job in (job_ok, job_rej, job_fail):
+                    j.save(JobData.model_validate(raw_job))
+                j.mark()
+                j.sending({"run_id": real_run_id, "batch_id": "batch-real-ok", "jobs": [job_ok_canon]}, action="ingest")
+                j.sending({"run_id": real_run_id, "batch_id": "batch-real-fail", "jobs": [job_rej_canon, job_fail_canon]}, action="ingest")
+                for bid_iso in ("batch-real-ok", "batch-real-fail"):
+                    cand = j.validate_isolation_candidate(run_id=real_run_id, batch_id=bid_iso, audit_reason="isolated postgres e2e")
+                    j.commit_isolation(
+                        batch_pk=cand["batch_pk"],
+                        day="2026-12-26",
+                        run_id=real_run_id,
+                        batch_id=bid_iso,
+                        audit_reason="isolated postgres e2e",
+                        expected_urls=cand["item_urls"],
+                    )
+                res_close_ok = await h.close_isolated_batch(
+                    j,
+                    "http://testserver",
+                    token,
+                    run_id=real_run_id,
+                    batch_id="batch-real-ok",
+                    audit_reason="verified ok in postgres",
+                    http_client=ac,
+                )
+                assert res_close_ok["status"] == "completed" and res_close_ok["downstream_triggered"] is True
+                res_close_fail = await h.close_isolated_batch(
+                    j,
+                    "http://testserver",
+                    token,
+                    run_id=real_run_id,
+                    batch_id="batch-real-fail",
+                    audit_reason="verified fail in postgres",
+                    http_client=ac,
+                )
+                assert res_close_fail["status"] == "failed"
+                assert res_close_fail["isolation_reason"] == "isolated postgres e2e"
+                assert res_close_fail["closed_audit_reason"] == "verified fail in postgres"
+                assert j.db.execute("SELECT failed_count, isolated_count FROM runs WHERE run_id=?", (real_run_id,)).fetchone() == (1, 0)
+                j.db.close()
 
 
 async def verify_all(supabase_client: Any = None) -> None:

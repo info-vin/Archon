@@ -48,7 +48,7 @@ def extract_unresolved_batch_details(journal_path: Path) -> list[dict[str, Any]]
         db.execute("BEGIN")
         batch_cols = {r[1] for r in db.execute("PRAGMA table_info(batches)")}
         extra_cols = []
-        for col in ("terminal_status", "isolation_reason", "isolated_at"):
+        for col in ("terminal_status", "isolation_reason", "isolated_at", "closed_audit_reason", "closed_at"):
             extra_cols.append(col if col in batch_cols else f"NULL AS {col}")
         select_cols = (
             "id, day, action, payload, run_id, batch_id, replay_blocked, "
