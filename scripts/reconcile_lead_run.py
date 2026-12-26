@@ -22,7 +22,8 @@ if str(_PYTHON_DIR) not in sys.path:
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.harvest_journal import ISOLATED_PENDING_STATUS, inspect_journal  # noqa: E402
+from scripts.harvest_journal_inspect import inspect_journal  # noqa: E402
+from scripts.harvest_journal_lock import ISOLATED_PENDING_STATUS  # noqa: E402
 from src.server.services.lead_receipt_audit import compute_verifiable_roi  # noqa: E402
 from src.server.services.lead_receipts import compute_payload_hash  # noqa: E402
 
