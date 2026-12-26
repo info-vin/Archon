@@ -1,37 +1,34 @@
 ---
 name: code-review
-description: 執行 Archon 專案之系統化程式碼審查（Code Review）。當使用者要求 `code review`、審查 `git diff` / PR、或在提交前做最後檢查時觸發。嚴守唯讀診斷先行、先跑確定性門禁再檢視語意紅線，禁止無根據猜測。
+description: 唯讀審查 Git 變更、跨檔呼叫鏈與資料契約。在派工前盤點風險，收到修正後用原反例獨立複驗。
 ---
 
-# Code Review Skill
+# 從輸入追到實際結果
 
-## 核心原則（對齊業界最佳實踐與 Archon 規範）
-1. **唯讀審查先行**：審查時只輸出診斷與建議，未經使用者確認不擅自改檔。
-2. **訊號優先（工具代勞機械檢查）**：不浪費上下文挑格式細節，先跑確定性腳本取得事實數據。
-3. **實證與零猜測**：每條發現必須附確切 `file:line` 與影響說明（Why it matters）；若無阻斷問題，依「No Findings Protocol」明確宣告並註記殘餘風險。
+先確認角色與範圍。審查者不改檔、不自動修復、不提交。雙模型任務沿用 [星環任務單](../token-hygiene/SKILL.md)，不另建第二份清單。
 
-## 執行步驟
+## 定位版本與影響面
 
-### Step 1: 取得真實 Diff 與範圍
-```bash
-git status --short && git diff --stat && git diff
-```
+1. 先跑 `git status -sb`、`git log -5 --oneline`。核對指定 base 與候選 HEAD，分別看 `git diff --stat BASE...HEAD`、`git diff BASE...HEAD`、`git diff HEAD`、`git diff --cached` 及未追蹤來源檔內容。沒有提交差異時直接看工作樹。檢查新增依賴是否納入 Git 和部署清單。不要列出憑證。
+2. 從需求與真實資料定義雙向追蹤。讀 migration、型別、產生端、序列化、儲存、查詢、消費端、排程與重啟入口。用 `rg` 找符號、欄位、路由字串、動態註冊、別名、測試 patch 和 mock。確認哪些入口繞過共用函式，哪一端有原始證據可核對。列出受影響但 diff 沒動的檔案及判斷依據。
+3. 查設定來源、權限、錯誤傳遞、敏感輸出、查詢次數與資源釋放。依 AGENTS.md 套用專案紅線。能共用的驗證集中一處，獨立部署端用同一組測例驗證等價結果，不強迫跨部署匯入。
 
-### Step 2: 執行現有確定性門禁（不造輪子）
-依異動範圍執行對應現有工具（至少執行基礎 4 項）：
-```bash
-cd python && .venv/bin/ruff check src/ tests/ && .venv/bin/mypy src
-python3 scripts/tia_tests.py --run
-python3 scripts/phase_audit.py --offline
-```
-- 若異動 `agents/`、`scheduler/`、`report_service.py`：加跑 `cd python && .venv/bin/python ../scripts/preflight_cross_container.py`。
-- 若異動 `telegram_*`、`briefing_*`、`sales_pitch.py`、`blog_generator.py`：加跑 `cd python && .venv/bin/python ../scripts/preflight_telegram.py --dry-run`。
+## 先盤點再集中交付
 
-### Step 3: 逐行語意檢查清單
-- **SSOT 與設定貫穿**：是否透過 `load_settings_model(..., sb)` 讀取 DB 設定，而非僅用靜態 `Config()` 預設值？有無新增硬編碼數字／URL／詞表？
-- **早退、效能與安全**：無效輸入／WAF 網域／Malformed JSON 重寫是否有早退保護？有無 N+1 查詢、未關閉連線或 SSRF／SQL／HTML 注入風險？
-- **DRY 與架構邊界**：是否複用既有 helper？單檔是否逼近 `>360` 預警或 `>400` Monolith 紅線？
-- **測試與無虛假驗證**：是否只改代碼未對齊測試？所報數據是否為最終編輯後實測？
+按風險選取下列維度，把結果填回任務單。每個案例只改一個因素，先跑可成功的對照組。對每個實際入口驗證結果及副作用，不能只測 helper。
 
-### Step 4: 結構化輸出
-依 **Blocker / Critical** → **Medium（建議修補）** → **Low / Nit** 分級列出，每項皆附 `file:line`、問題原因與建議修法；若全數通過則明確註明「無 Blocker / Medium 問題」。
+| 維度 | 應核對的邊界 |
+|---|---|
+| 資料來源 | 每個欄位寫出表名、完整 JSON 路徑、型別、必填條件與對照來源。摘要有值但明細缺值、明細有值但摘要缺值要分別測 |
+| 值與關聯 | 遺漏、NULL、空白、錯型別、布林冒充整數、負數、非有限值、精度、重複、孤立、越界、跨批次、數量守恆和狀態矛盾 |
+| 執行順序 | 首次、同鍵同內容、異內容、併發、部分成功、提交前後中斷、已送未回、取消、逾時、重啟、跨日、人工處理及重入 |
+| 結果與成本 | 對帳持久化狀態、回應、真實發送與模型呼叫次數、費用、告警。未知保留未知，不能用零或成功替代 |
+| 測試可信度 | 用實際產生端或真實 schema 核對 fixture。確認錯誤由目標條件觸發。對照兩端判斷與理由，區分「可解析」「已確認」「可結案」 |
+
+同類失敗橫向查完所有欄位和入口再退回。當兩端資料可見性不同，明列各自責任與最終阻擋位置。不要憑搜尋命中宣稱行為一致。
+
+## 專項與驗收
+
+- 所有程式變更先按檔案規模與責任檢查，見 [anti-fragmentation](../anti-fragmentation/SKILL.md)，共用依賴與入隊看 [cross-container-preflight](../cross-container-preflight/SKILL.md)。
+- 訊息與內容看 [b2b-content-hygiene](../b2b-content-hygiene/SKILL.md)，角色與 UI 情境看 [twin-scout](../twin-scout/SKILL.md)。
+- 依 [audit-qa](../audit-qa/SKILL.md) 跑適用檢查。重新使用原始失敗輸入，另查相鄰邊界。每項發現附嚴重度、檔案行號、最小重現、預期與實際、影響及驗收條件。分列實測、靜態推論與未驗範圍。沒有發現時明示覆蓋界線，不能保證零缺陷。

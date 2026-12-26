@@ -1,20 +1,18 @@
 ---
 name: cross-container-preflight
-description: 跨容器依賴隔離與任務派工單一入口預檢技能。在修改 `python/src/agents/`、`shared_constants.py`、`agent_registry.py`、`scheduler/`、`report_service.py` 或 `Dockerfile*` 後務必執行，防止 `apscheduler` 等 server-only 套件滲入 `archon-agents` 或發生雙重 `Enqueuing task`。
+description: 檢查共用依賴、Docker 建置、排程、建單與單一入隊。適用於 agents、server、worker 共用模組或部署拓樸變更。
 ---
 
-# Cross-Container Preflight Skill
+# 依賴與入隊
 
-## 何時觸發
-- 修改任何被 `archon-agents`（`python/src/agents/`）與 `archon-server` 共用的模組（例如 `agent_registry.py`、`shared_constants.py`、`scheduler/utils.py`）。
-- 修改建單、派工或排程邏輯（`task_service.create_task`、`report_service.py`、`maintenance.py`）。
+從 docker-compose.yml 的所有 build.dockerfile、依賴群組、啟動入口與實際發布清單反查消費端。覆蓋 shared_constants、agent_registry、scheduler、maintenance、report_service 及動態載入。檢查 server-only 依賴如 apscheduler 是否傳入 agents，避免僅靠本機全依賴環境判定可用。
 
-## 強制執行腳本（禁猜測、禁口頭保證）
+從專案根目錄執行靜態預檢，記錄實際涵蓋項目。
+
 ```bash
-cd python && .venv/bin/python ../scripts/preflight_cross_container.py
+(cd python && .venv/bin/python ../scripts/preflight_cross_container.py)
 ```
 
-## 檢核原理（腳本實體驗證）
-1. **跨容器依賴邊界**：遞迴追蹤 `python/src/agents/` 所有本機 `src.*` 匯入鏈，確認零傳遞依賴 `apscheduler` 等 `server-only` 套件。
-2. **單一入隊冪等**：檢查呼叫 `task_service.create_task()` 的服務函式不可同時手動再呼叫 `agent_service.run_agent_task()`（因 `create_task` 內部 `maintenance` hook 已負責入隊）。
-3. **錯誤透傳**：`AgentService._format_fallback_header` 必須保留真實 `err_msg`，禁止將程式依賴錯誤偽裝成討論超時。
+- 追蹤 task_service.create_task、maintenance hook、agent_service.run_agent_task、佇列與消費者。列明誰負責每個副作用，包含排程與人工入口。檢查 fallback 是否保留實際錯誤，避免一律顯示逾時。
+- 涉及執行語意時，在隔離環境以相同任務鍵測首次、併發、重試和落庫後中斷。分開計數建單、入隊、執行與回報。涉及建置時按實際依賴群組測各受影響映像的匯入與啟動。靜態掃描不能證明執行次數。
+- 按 [audit-qa](../audit-qa/SKILL.md) 回填版本、容器、事件鍵、預期與實際次數及未驗環境。相同根因合併回報，不另行派工。

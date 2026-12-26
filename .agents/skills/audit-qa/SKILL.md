@@ -1,61 +1,53 @@
 ---
 name: audit-qa
-description: 整合型專案品質門禁公證技能。在功能開發完成、發佈前或進行階段性驗收時，由 Agent 呼叫以啟動無破壞性（不重置資料庫）的靜態程式碼檢查、強型別校驗與前後端單元測試，確保物理代碼品質與安全門禁皆符合標準。
+description: 固定回歸清單、比對雙模型測試證據、執行品質門禁與隔離庫驗收。適用於自驗、獨立複驗和發布前檢查。
 ---
 
-# Audit QA Skill (品質門禁公證技能)
+# 同一版本、同一範圍、可重現的驗收
 
-## Overview
+沿用任務單的案例 ID。開始前確認權限、目標環境與副作用。審查者只讀專案，測試快取、報告與隔離副本放在受限暫存區。測試可能寫入外部系統，先查設定與 fixture，無法證明隔離就停止該項，記為受阻。
 
-本技能用於提供 Agent 在準備交付程式碼變更時的「密閉式（Hermetic）」品質驗證規範，確保所有靜態、型別與單元測試均能自動化通過，且**絕對不會重置或清空開發者的本地資料庫**。
+## 固定驗收基準
 
----
+程式交付前依 [檔案規模規則](../anti-fragmentation/SKILL.md) 核對完整變更清單。規模阻斷與功能測試結果分列，測試全綠不能抵銷超限。
 
-## 執行流程 (Verification Workflow)
+- 記錄 base、HEAD、分支與 `git status --short`。未提交時對 `git diff --binary HEAD` 與每個相關未追蹤檔的相對路徑、內容分別取摘要。前後比對，若變更影響受測內容，舊結果只屬原版。不同機器以提交或相同檔案內容比對，不靠時間或分支名稱。
+- 兩方共用同一份有序路徑清單、工作目錄、直譯器、依賴鎖、環境設定名稱、選取參數和測試資料版本。清單放在雙方可取得的任務或 CI 產物。只列設定名稱，不存密鑰。固定既有範圍，新增案例另列，改名或刪除須交代原因。
+- 比對實際測試 ID，包含參數化案例、略過、排除、預期失敗及意外通過。總數相等仍須比對集合。數量不同先查雙方清單、收集錯誤、外掛及篩選條件。缺對方原始證據就報差異未解，不能推測原因。
+- 缺陷先以原版重現，確認失敗理由正確。執行者修正後重跑同一反例及整份清單。獨立驗收者直接看差異、原始結果與關鍵行為，依風險重跑。無法還原修前版本時標明 RED 僅為轉述，不能改動共享工作樹回退。
 
-當您收到驗收請求（如 `make test` 或 `品質公證`）或準備結束當前會話時，必須調用此 Skill並執行以下命令：
+### Pytest 清單範例
 
-### Step 1: 一鍵密閉式公證 (Recommended)
-- **指令**: `make audit-qa`
-- **目的**: 執行所有無破壞性的門禁掃描與單元測試。包含以下完整流水線：
-  1. `make lint`：前端與後端語法與型別檢測。
-  2. 前端單元測試：記憶體中執行，不涉及資料庫重置。
-  3. `probe_dns_leak`：DNS 安全解析防禦檢查。
-  4. `check_scroll_lockup`：前端 viewport 佈局滾動檢查。
-  5. `verify_migrations`：資料庫遷徙檔對帳。
-  6. `make test-be-fast`：後端 Pytest 快速單元測試（使用隔離的 `.env.test` 資料庫）。
-  7. `make phase-audit` Step 14：驗證健康探測不直呼外部限額 API、Stateless 排程納鎖與 Gemini 429 降階鏈。
+從專案根目錄用 Bash 執行，MANIFEST 每行一個相對測試檔路徑，OUT 指向本次專用空目錄。兩方使用相同參數。若 pytest 設定改變輸出格式，改讀結構化報告，不能拿空清單比對。
 
-### Step 2: 獨立子門禁調研 (Granular Sub-Gates)
-若一鍵公證在某個環節失敗，可單獨執行子指令進行快速迭代：
-* **後端型別與語法**: `make lint-be` (Ruff & MyPy)
-* **前端型別與語法**: `make lint-fe` (Biome & ESLint & tsc)
-* **後端單元測試**: `make test-be`
-* **前端單元測試**: 
-  * `cd enduser-ui-fe && pnpm run test:unit`
-  * `cd archon-ui-main && pnpm test`
+```bash
+set -eu
+: "${OUT:?}" "${MANIFEST:?}"
+tests=()
+while IFS= read -r file || [ -n "$file" ]; do
+  [ -f "$file" ] || exit 2
+  tests+=("$file")
+done < "$MANIFEST"
+[ "${#tests[@]}" -gt 0 ] || exit 2
+runner=(python/.venv/bin/python -B -m pytest -p no:cacheprovider)
+run_gate() {
+  local name=$1 rc=0
+  shift
+  "$@" >"$OUT/$name.log" 2>&1 || rc=$?
+  printf '%s\n' "$rc" >"$OUT/$name.exit"
+  return "$rc"
+}
+run_gate collect "${runner[@]}" --collect-only -qq "${tests[@]}"
+grep '^[^ ]*\.py::' "$OUT/collect.log" >"$OUT/ids"
+LC_ALL=C sort "$OUT/ids" >"$OUT/ids.sorted"
+run_gate regression "${runner[@]}" -v -ra "${tests[@]}"
+```
 
----
+用 `diff -u` 比較兩份 ids.sorted 及原始清單。復核 regression.log 的實際執行項目與結尾。避免用 tail、tee 或記錄器的退出碼代替主命令。保留去敏的命令、退出碼、案例結果、未驗原因及可追溯產物。暫存路徑不可作唯一長期證據。
 
-## 門禁自癒指引 (Gate-Failure Self-Healing Guide)
+## 依任務選門禁
 
-當 `make audit-qa` 報告錯誤時，請依循以下步驟進行自動診斷與自癒：
-
-### 1. Lint / Type Check 失敗
-* **判定**: 若出現 `Ruff`、`Biome` 或 `tsc --noEmit` 編譯報錯。
-* **行動**: 
-  - 前端執行 `npm run biome:fix`，後端執行 `uv run ruff check --fix`。
-  - 對於型別不對齊問題（如 `MyPy` 拋出的型別不匹配），必須修改實體代碼定義，直至靜態檢測為 0 Errors。
-
-### 2. 後端 Pytest / 前端 Unit Test 失敗
-* **判定**: 單元測試斷言失敗或拋出異常。
-* **行動**: 
-  - **若是環境限制（如第三方 API Key 洩漏被封鎖）**：確認測試已正確執行 `pytest.skip` 邏輯，避免非程式碼錯誤阻礙 CI/CD。
-  - **若是商業邏輯錯誤**：修復程式碼後，單獨運行該單一測試（如 `uv run pytest tests/path/to/test.py -k test_name`）進行快照驗證，最後重新執行 `make audit-qa`。
-
----
-
-## ⚠️ 絕對防線 (Golden Safety Rules)
-
-1. **嚴禁執行 `make test-fe`**：此命令包含 Playwright E2E 測試，會透過呼叫 `/api/test/reset-database` 強制清空資料庫，毀掉開發環境的數據。
-2. **區隔 `audit-qa-e2e`**：如果確實需要測試 Playwright E2E，必須明確告知使用者並在確認後單獨執行 `make audit-qa-e2e`。
+- Git 檢查含 `git diff --check HEAD` 與提交範圍。Python 審查從根目錄跑 `python/.venv/bin/ruff check --no-cache python/src python/tests` 並涵蓋變動腳本、`(cd python && .venv/bin/mypy --cache-dir=/dev/null src)`、`python/.venv/bin/python -B scripts/tia_tests.py --run` 與 `python/.venv/bin/python -B scripts/phase_audit.py --offline`。先核實 TIA 的 base、收集和隔離範圍，必要時在副本跑。TIA 只補足影響面。記錄實際 flags，不能把忽略錯誤的設定概稱為嚴格檢查。
+- 前端依實際 package scripts、Makefile 與 CI 核對型別、靜態與單元測試。完整交付用 `make audit-qa`，先讀當版依賴鏈。此目標含 lint-be 的自動修正、依賴同步及環境檔操作，唯讀時用隔離副本或只跑無寫入子項並列出缺口。副本若被自動修正，不能算原版通過。
+- `make test` 會串接 `test-fe`，涉及 E2E。`make audit-qa-e2e` 可重置資料庫。僅在明確授權的可拋棄隔離環境執行。禁止繞過正式庫防護、改測試為跳過或放寬斷言換取通過。
+- 實庫測試先核對實際連線目標、權限與初始狀態，用專屬識別碼驗證寫入、重放與清理。結束後核對回到基線，禁止清空共用表。模擬、隔離實庫、CI 與正式運行分開回報。

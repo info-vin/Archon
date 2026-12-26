@@ -1,54 +1,44 @@
 ---
 name: token-hygiene
-description: >-
-  雙模型（Codex × Gemini CLI）協作 Token 衛生與稽核技能。在準備跨時段續聊、派工給 agy CLI、
-  檢視 token 流量／浪費報告，或評估是否該開新視窗時觸發。用確定性腳本量測，嚴禁猜測 token 數。
+description: 星環協作與雙模型成本管理。用於 Codex 與 Gemini 分工、agy 派工、續接工作、合併回報或稽核 Token。
 ---
 
-# Token Hygiene Skill
+# 星環協作
 
-以實測數據控管雙模型協作成本，降低快取過期冷啟動與權限／路徑返工。
+由一位協調者持有全貌。沿用使用者指定分工，Archon 雙模型任務通常由 Codex 審查與驗收、Gemini 唯一改檔。專項檢查直接回報協調者，不互相轉派。單人查詢直接回答，無需召集其他模型。
 
-## 核心原則
-1. **數據優先，禁止猜測**：Token 消耗一律由腳本從原始紀錄讀取；若來源無明文欄位（如 `agy` SQLite `.db`），必須明確標記缺失，改報可驗證指標（`steps`、`gen_metadata`）。
-2. **熱快取續用，冷快取切窗**：同一任務連續推進可吃到約 99% input 快取；跨時段重回超長舊對話只會觸發整包 `uncached input` 重算。
-3. **確定性工具代勞**：重複統計交給 `scripts/`，不要每輪在對話裡臨時重寫解析程式碼。
+## 一張任務單，從目標到驗收
 
-## 四條硬門禁
+以既有 PRP、issue 或 PR 為主索引，沿用同一任務 ID。無寫入權限時在當前會話維護，將必要內容一次傳給已授權的執行者。無須使用者複製貼上。交接只傳索引、版本、差異及執行者無法直接讀到的資訊，不能只傳對方無權存取的路徑。
 
-### 1. 何時開新視窗（防冷啟動黑洞）
-符合任一條件時，先將現況寫回 SSOT（PRP / commit / PR），再開新對話接手：
-- 距上一輪對話已隔夜或閒置超過 1 小時，且原對話已累積多輪歷史或工具輸出。
-- 對話已觸發 `compacted` ≥ 1–2 次。
-- 與主線無關的查詢（找檔案、查路徑、看紀錄）一律另開短對話。
-
-開場只提供：**目標 + 1 份 SSOT 文件路徑 + 相關 commit/PR**，禁止整段複製貼上舊對話或長篇報告。
-
-### 2. 派工給 `agy` CLI 前必檢（防無效返工）
-- **固定絕對工作目錄**：禁止沿用綁定已失效暫存目錄的舊 Conversation ID。
-- **一次給齊命令白名單**：非互動模式下先確認 `pytest`、`ruff`、`mypy` 等允許指令，避免命令被拒卻誤判完成。
-- **保留可複核證據**：要求將關鍵測試日誌落盤至明確路徑，避免證據遺失後重跑。
-
-### 3. 單向事實審查（防雙模型重複讀檔）
-- 審查者（Codex）優先讀取 `git diff` 與保留好的原始測試 log。
-- 禁止將長篇回覆重複貼回已膨脹的舊對話。
-
-### 4. 記錄 `agy` 真實 Token 用量（補齊可觀測性）
-呼叫 `agy` 時建議使用 `--output-format stream-json`，並將 stdout 透過 `scripts/log_agy_usage.py` 擷取真實回傳的 usage 欄位（若無 usage 欄位會如實記為 `usage_present: false`）：
-
-```bash
-agy --model <model-id> --output-format stream-json -p "<prompt>" \
-  | python3 .agents/skills/token-hygiene/scripts/log_agy_usage.py --label "<task>"
+```text
+任務 ID／修訂版／目前狀態／唯一改檔者／下一個負責人
+目標與完成條件｜主要文件與段落｜範圍外事項、禁止操作及已授權邊界
+儲存庫絕對路徑｜分支、base SHA、候選版本｜已存在變更與執行中的工作
+案例 ID｜來源欄位與流向｜觸發輸入｜各端預期與副作用｜實測與證據
+預計變動檔與行數、拆分責任
+共用測試清單與環境｜專項檢查｜驗證命令、退出碼與去敏證據位置
+仍待決策或受阻事項｜下一步與停止條件
 ```
 
-## 確定性稽核腳本
+- 程式派工前依 [規模規則](../anti-fragmentation/SKILL.md) 檢查行數與拆分責任。
+- 協調者依 [phase-audit](../phase-audit/SKILL.md) 定義本次完成層級，依 [code-review](../code-review/SKILL.md) 盤點整條鏈並集中整理案例，依 [audit-qa](../audit-qa/SKILL.md) 固定可重現的測試範圍。只有相關專項才讀。工具規則各自維護，任務單只存本次選擇與結果。
+- 派工前核對分支、工作樹、既有會話、任務狀態與最近產物。相同 ID、修訂版與範圍已有執行者時接續或查證，不能重發。新需求合併成差異，保留原案例 ID。收到「繼續」或狀態詢問先恢復進度。權限遭拒時記錄未執行，停止同一操作，繼續可做的獨立核對。
+- 只在已授權且可用時直接呼叫 agy，確認工作目錄、會話可用性、工具權限和可讀證據位置。不可自動放行、擴權、開第二個寫入者或把一般修改延伸到推送、部署、正式重送。無直接通道時說明限制，交付單一可執行任務單，不假稱已派工。
+- 執行者按案例先重現、集中修改、檢查相鄰路徑，再交回候選版與逐案結果。協調者等待時做獨立核對，不重跑仍在進行的同一工作。完成通知只代表可驗收。
+- 驗收一次彙整所有可查缺口，按根因合併，保留子案例與各自重現證據。只退回未過項目及受影響回歸，不重貼全案。相同失敗再次出現時，先比對雙方輸入、版本、環境與契約理解，沒有新證據不重派。重大安全問題立即停下相關操作。
+- 對使用者只彙報已驗收範圍、阻斷與影響、下一步及必要決策。明確區分執行者回報與獨立實測。狀態由證據推進，從待派工、執行中、待複驗，到退回或本次目標完成。受阻時保留原狀態及解除條件。
 
-### 稽核 Codex 實際 Token 流量（唯讀）
+## 續接與成本
+
+同一上下文仍有效時續用。跨日、長時間閒置、壓縮或目錄失效時，先核對任務單和 Git，再決定是否另開會話。不可為省 Token 丟失權限、反例或未完成項目。按需讀差異與失敗片段。
+
+從專案根目錄執行。僅示範已授權的新派工，先設定模型、任務單內容與去敏標籤。管線保留上游失敗，勿將敏感資料放入標籤。
+
 ```bash
-python3 .agents/skills/token-hygiene/scripts/audit_codex_tokens.py --days 5 --top 10
+set -o pipefail
+agy --model "${MODEL:?}" --output-format stream-json -p "${TASK:?}" |
+  python3 .agents/skills/token-hygiene/scripts/log_agy_usage.py --passthrough --label "${LABEL:?}"
 ```
-- 輸出內容：各日 `calls`、`input`、`cached`、`uncached`、`output`、`compact` 次數，以及 `uncached + output` 最高的單輪清單。
-- 僅唯讀掃描 `~/.codex/sessions/`，不修改任何紀錄檔案，也不輸出敏感憑證或完整對話全文。
 
-### 查看 Gemini CLI 紀錄限制
-本機 `~/.gemini/antigravity-cli/conversations/*.db` 的 `gen_metadata.size` 為 `0`（binary protobuf），log 亦未記 LLM token。歷史紀錄僅能精準統計 `.db` 大小、`steps` 與 `gen_metadata` 筆數；後續雙模型同單位對比需依賴 `scripts/log_agy_usage.py` 持續落盤。
+確認 CLI 結束狀態、輸出與實際產物。記錄器只保留最後可辨識的 usage，除非來源保證累計，不能當整輪總數。無欄位報未知，steps、容量或快取比例不能換算 Token。唯讀查 Codex 用量用 `python3 .agents/skills/token-hygiene/scripts/audit_codex_tokens.py --days 5 --top 10`。檢討效率時按任務比較實際派工、重派、退回原因、使用者轉述次數及已驗收案例，不推估節省比例。

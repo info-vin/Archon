@@ -1,42 +1,29 @@
 ---
 name: anti-fragmentation
-description: Python 模組過度碎片化收斂與防反彈技能。在整併 `python/src/` 過碎子模組（`<50L` 碎檔、空 `__init__.py`、零 caller barrel、單檔孤島目錄）或擴充模組時使用，確保不觸發 `400` 行 Monolith 紅線且不改 A 壞 B。
+description: 防止新增或擴大大型檔案，審查前後端、腳本與測試的規模，評估模組碎片、搬移、整併與拆分，追蹤動態匯入、測試 patch、封裝和單檔行數風險。
 ---
 
-# Anti-Fragmentation Skill (模組防碎片化收斂技能)
+# 檔案規模與責任
 
-## Overview
+## 每次派工及交付都檢查
 
-本技能提煉自 `Phase 5.18`（將 `python/src/server/services/` 由 `221` 檔收斂至 `160` 檔且全量測試零失敗）的實戰 SOP，確保模組整併過程**有憑有據、零虛假驗證、不破壞測試 `patch(...)`**。
+門檻以 scripts/phase_audit.py 的 LINE_WARN_THRESHOLD、LINE_MAX_THRESHOLD 為準。現值分別為 360 與 400。適用於所有新增或修改的手寫程式、腳本、測試與共用測試工具，不受 monolith_check 的目錄和副檔名篩選限制。機器產物須能指出產生來源，不能把手寫內容改名規避檢查。
 
-## 強制執行流程
+| 候選檔案 | 決策 |
+|---|---|
+| 未超過預警線 | 確認職責單一，避免把不相關功能塞進同一檔 |
+| 超過預警線、未超過上限 | 派工前列出責任邊界與可移出部分，新增模組及整併以預警線內為目標。驗收列明保留原因 |
+| 新增、搬移或修改後超過上限 | 阻擋本次規模驗收。先按責任拆分，所有產出檔都要複查。既有大檔禁止繼續擴寫，若授權只允許局部修正，列明未解項，不擅自擴大重構 |
+| 未觸及的歷史大檔 | 單列技術債，不藉本次任務順帶修改 |
 
-### Step 1: 物理盤點先行（禁猜測）
-在提出任何整併計畫前，必須先對目標分區執行真實統計：
-- 統計總檔數、總行數、平均行數。
-- 列出所有 `0L` 空白 `__init__.py`、薄 `__init__.py`（`<30L`）、`<50L` 碎檔與 `50–99L` 小檔。
-- 檢查同目錄下其他檔案的行數，確保合併後新檔行數 **嚴守 `< 360` 行**（離 `400` 行 Monolith 紅線保留安全緩衝）。
+1. 從專案根目錄確認任務基底。用 `git diff --name-status -M BASE...HEAD`、`git diff --name-status -M HEAD`、`git diff --cached --name-status -M` 和 `git ls-files --others --exclude-standard` 取聯集。涵蓋跨提交變更、重新命名與尚未加入 Git 的新檔。
+2. 以 `git show "BASE:原路徑"` 讀取基底，以實際交付版本讀取候選檔。用 `awk 'END {print NR}'` 數實體行，含註解、空白與未換行的最後一行。管線開 pipefail，讀取失敗列未驗，新增與刪除另標。回報路徑、前後行數、增減、責任及決策。架構腳本退出碼不能取代逐檔結果。
+3. 拆分以業務責任、狀態管理、外部介面或測試情境為單位，保留清楚入口。相同測試資料與斷言集中共用，對照拆分前後案例 ID 的映射及實際執行結果。禁止壓行、刪斷言、流水號切檔或新增純轉接層。
 
-### Step 2: Caller 與 Test Patch 拓樸掃描
-合併或刪除任何檔案前，必須以 `grep` 檢查所有引用端：
-- **匯入掃描**：同時搜尋絕對匯入（`services.foo.bar`）與相對匯入（`from .bar`、`from .subpkg.bar`、`from ..bar`）。
-- **Test Patch 掃描**：搜尋 `tests/` 中的 `patch(...)` 與 `monkeypatch.setattr(...)`：
-  - 若目標檔案被測試密集 `patch` 且行數已接近 `360L`（例如 `services/agents/dispatcher.py` 326L），列為**凍結區**不搬動。
-  - 若主檔被測試 `patch`（例如 `marketing/content_handler.py`），採**「子檔併入被 patch 的主檔」**，讓現有測試無需大改。
-- **Barrel `__init__.py` 判定**：僅刪除「零外部 caller」的薄/空 `__init__.py`；若有測試或路由匯入該套件頂層符號（如 `search/__init__.py`），必須保留或先遷移呼叫端。
+## 模組整併與拆分
 
-### Step 3: 三道架構紅線
-1. **單檔行數紅線**：合併後檔案必須 `< 360` 行（`phase_audit.py` 硬阻斷為 `> 400` 行）。
-2. **避免循環匯入**：若 `A` 模組原本從 `B` 匯入某類別且現在改為將該類別併入 `A`，該類別必須定義在 `A` 匯入 `B` 之前，或改為函式內延遲匯入。
-3. **SSOT 與白名單**：不得為整併而把 `os.getenv()` 搬出 `phase_audit.py` 白名單，也不得在合併過程中引入硬編碼 fallback。
+先釐清是審查還是授權重構。盤點目標分區檔數、總行數、平均、空白與薄的 __init__.py、小於 50 行及 50–99 行檔案、孤島目錄和預估整併行數。短檔只作候選。驗證規則有多個使用者時，保留獨立的單一來源。
 
-### Step 4: 分波整併順序
-- **Wave A（零風險速贏）**：刪除 `0L` 空 `__init__.py` 與零 caller 的純 re-export `__init__.py`。
-- **Wave B（同目錄內聚）**：將同目錄下的常數、DTO、Error/Adapter、Validator 等 `<60L` 碎檔併入對應主服務或兄弟檔。
-- **Wave C（孤島目錄扁平化）**：將僅含 1–2 檔的子目錄（如 `lean/`）收斂為單一模組並移除空目錄。
-
-### Step 5: 三段式實測門禁（嚴禁虛假驗證）
-每波整併完成後，必須依序執行並通過以下三項檢查，才可進入下一波或標記完成：
-1. `cd python && .venv/bin/ruff check --fix src/ tests/ && .venv/bin/ruff check src/ tests/`（`0` errors）
-2. `make phase-audit`（確認 `0` monoliths、`0` empty `__init__.py`、`mypy src --disallow-untyped-defs` 全分區 `0` errors）
-3. `set -a; . ./.env.test; set +a; export HOME=/tmp; cd python && .venv/bin/pytest -q --tb=short --ignore=tests/external`（必須全量收集與執行通過，`0` failed / `0` errors）
+- 用 `rg` 查絕對、相對、套件頂層與字串匯入，覆核註冊、封裝發現、資源、部署白名單、patch 與 monkeypatch 實際查找處。空白套件入口也可能影響發現，零文字命中不足以刪除。
+- 依內聚性評估移除純轉匯、合併同責任模組或扁平化孤島。高引用或密集 patch 的入口先保留，必要遷移時同步所有呼叫者與測試，不留相容別名。檢查循環依賴、初始化順序、設定來源及 getenv 白名單。
+- 每個可獨立驗證的變更群依 [audit-qa](../audit-qa/SKILL.md) 檢查匯入、收集、Ruff、完整架構門禁和隔離後端回歸（原範圍排除 tests/external）。比較前後模組與測試清單。跨部署依賴另走 [cross-container-preflight](../cross-container-preflight/SKILL.md)。回填原任務單，附未遷移引用與殘餘風險。
