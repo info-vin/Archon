@@ -340,8 +340,9 @@ class LeadReceiptStatusRequest(BaseModel):
 
 class LeadReceiptStatusResponse(BaseModel):
     protocol_version: str
-    status: Literal["not_found", "pending", "completed"]
+    status: Literal["not_found", "pending", "completed", "failed"]
     action: Literal["ingest", "trigger-downstream"]
     run_id: str
     batch_id: str
     response: dict[str, Any] | None = None
+    items: list[dict[str, Any]] | None = None

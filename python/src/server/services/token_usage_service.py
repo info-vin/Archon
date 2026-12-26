@@ -1,4 +1,8 @@
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import NotRequired, TypedDict, cast
 
@@ -7,6 +11,103 @@ from ..config.logfire_config import get_logger
 from .client_manager import get_supabase_client
 
 logger = get_logger(__name__)
+
+
+@dataclass
+class ReceiptUsageRecord:
+    """In-memory record of a single correlated TokenUsageService.log_usage call."""
+
+    request_id: str
+    model: str
+    provider: str
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    context_type: str | None
+    run_id: str | None
+    batch_id: str | None
+    item_index: int | None
+
+
+@dataclass
+class ReceiptUsageTracker:
+    """Thread-safe/async-safe per-batch usage collector for lead ingest correlation."""
+
+    records: list[ReceiptUsageRecord] = field(default_factory=list)
+    unconfirmed_items: dict[int | None, str] = field(default_factory=dict)
+
+    def count_for_item(self, item_index: int) -> int:
+        return sum(1 for r in self.records if r.item_index == item_index)
+
+    def mark_unconfirmed(self, item_index: int | None, reason: str) -> None:
+        if item_index not in self.unconfirmed_items:
+            self.unconfirmed_items[item_index] = reason
+
+    def has_unconfirmed_usage(self, item_index: int | None = None) -> bool:
+        if None in self.unconfirmed_items:
+            return True
+        if item_index is None:
+            return bool(self.unconfirmed_items)
+        return item_index in self.unconfirmed_items
+
+    def summary(self) -> dict[str, object]:
+        confirmed = not bool(self.unconfirmed_items)
+        return {
+            "total_calls": len(self.records),
+            "input_tokens": sum(r.input_tokens for r in self.records),
+            "output_tokens": sum(r.output_tokens for r in self.records),
+            "total_tokens": sum(r.input_tokens + r.output_tokens for r in self.records),
+            "cost_usd": round(sum(r.cost_usd for r in self.records), 6) if confirmed else None,
+            "usage_confirmed": confirmed,
+            "unconfirmed_reasons": sorted(set(self.unconfirmed_items.values())),
+        }
+
+
+@dataclass(frozen=True)
+class ReceiptUsageScope:
+    run_id: str | None = None
+    batch_id: str | None = None
+    item_index: int | None = None
+    tracker: ReceiptUsageTracker | None = None
+
+
+_receipt_usage_var: ContextVar[ReceiptUsageScope | None] = ContextVar("receipt_usage_scope", default=None)
+
+
+def get_receipt_usage_scope() -> ReceiptUsageScope | None:
+    """Return the active receipt usage scope, if any."""
+    return _receipt_usage_var.get()
+
+
+def mark_active_usage_unconfirmed(reason: str) -> None:
+    """Mark the active receipt item/batch usage as unconfirmed if a scope is bound."""
+    scope = _receipt_usage_var.get()
+    if scope is not None and scope.tracker is not None:
+        scope.tracker.mark_unconfirmed(scope.item_index, reason)
+
+
+@contextmanager
+def receipt_usage_scope(
+    *,
+    run_id: str | None,
+    batch_id: str | None,
+    item_index: int | None = None,
+    tracker: ReceiptUsageTracker | None = None,
+) -> Iterator[ReceiptUsageScope]:
+    """Bind run/batch/item correlation metadata to async TokenUsageService calls."""
+    parent = _receipt_usage_var.get()
+    eff_tracker = tracker if tracker is not None else (parent.tracker if parent else None)
+    scope = ReceiptUsageScope(
+        run_id=run_id if run_id is not None else (parent.run_id if parent else None),
+        batch_id=batch_id if batch_id is not None else (parent.batch_id if parent else None),
+        item_index=item_index,
+        tracker=eff_tracker,
+    )
+    token = _receipt_usage_var.set(scope)
+    try:
+        yield scope
+    finally:
+        _receipt_usage_var.reset(token)
 
 
 class TokenUsagePayloadDTO(TypedDict):
@@ -19,6 +120,9 @@ class TokenUsagePayloadDTO(TypedDict):
     cost_usd: float
     context_type: str | None
     created_at: str
+    run_id: NotRequired[str]
+    batch_id: NotRequired[str]
+    item_index: NotRequired[int]
 
 
 class TokenUsageRowDTO(TypedDict):
@@ -59,23 +163,34 @@ class TokenUsageService:
         output_tokens: int,
         user_id: str | None = None,
         context_type: str | None = None,
+        run_id: str | None = None,
+        batch_id: str | None = None,
+        item_index: int | None = None,
     ) -> None:
         """
         Log token usage to the database with cost calculation.
         This is designed to be "fire and forget" - errors are logged but don't stop execution.
         """
+        scope = _receipt_usage_var.get()
+        eff_run_id = run_id if run_id is not None else (scope.run_id if scope else None)
+        eff_batch_id = batch_id if batch_id is not None else (scope.batch_id if scope else None)
+        eff_item_index = item_index if item_index is not None else (scope.item_index if scope else None)
         try:
             # calculate cost using global config (Phase 4.6.15)
             config = get_config()
             pricing = config.token_pricing
 
-            # Use specific model pricing or fallback to a standard lite model
+            # Use specific model pricing; track missing pricing when in receipt scope
             from ..config.model_ssot import SYSTEM_MODELS
 
-            rates = pricing.get(model, pricing.get(SYSTEM_MODELS["DEFAULT_TEXT"].split("/")[-1]))
-
+            rates = pricing.get(model) or pricing.get(model.split("/")[-1])
             if provider == "ollama":
                 rates = pricing.get("ollama", {"input": 0, "output": 0})
+            rates_known = rates is not None
+            if not rates_known:
+                if scope is not None and scope.tracker is not None:
+                    scope.tracker.mark_unconfirmed(eff_item_index, f"missing_pricing:{model}")
+                rates = pricing.get(SYSTEM_MODELS["DEFAULT_TEXT"].split("/")[-1])
 
             cost = Decimal(0)
             if rates:
@@ -97,18 +212,44 @@ class TokenUsageService:
                 "context_type": context_type,
                 "created_at": "now()",
             }
+            if eff_run_id is not None:
+                payload["run_id"] = eff_run_id
+            if eff_batch_id is not None:
+                payload["batch_id"] = eff_batch_id
+            if eff_item_index is not None:
+                payload["item_index"] = eff_item_index
 
             from ..repositories.base_repository import BaseRepository
 
             base_repo = BaseRepository(supabase)
 
-            def _log_to_db() -> None:
-                base_repo.execute_query(
+            def _log_to_db() -> bool:
+                ok, _ = base_repo.execute_query(
                     supabase.table("token_usage").insert(payload),
                     error_context="Failed to log token usage",
+                    require_data=True,
                 )
+                return ok
 
-            await asyncio.to_thread(_log_to_db)
+            db_ok = await asyncio.to_thread(_log_to_db)
+            if scope is not None and scope.tracker is not None:
+                if db_ok and rates_known:
+                    scope.tracker.records.append(
+                        ReceiptUsageRecord(
+                            request_id=request_id,
+                            model=model,
+                            provider=provider,
+                            input_tokens=input_tokens,
+                            output_tokens=output_tokens,
+                            cost_usd=float(cost),
+                            context_type=context_type,
+                            run_id=eff_run_id,
+                            batch_id=eff_batch_id,
+                            item_index=eff_item_index,
+                        )
+                    )
+                elif not db_ok:
+                    scope.tracker.mark_unconfirmed(eff_item_index, "token_usage_persist_failed")
 
             # --- PHYSICAL XP REWARD SYSTEM (Phase 4.6.15) ---
             if user_id:
@@ -142,6 +283,8 @@ class TokenUsageService:
 
         except Exception as e:
             # We don't want to break the app if logging fails, but we should know about it.
+            if scope is not None and scope.tracker is not None:
+                scope.tracker.mark_unconfirmed(eff_item_index, f"token_usage_error:{type(e).__name__}")
             logger.error(f"Failed to log token usage: {e}")
 
     @staticmethod

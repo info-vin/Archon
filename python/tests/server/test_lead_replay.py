@@ -103,6 +103,8 @@ class _FakeSupabase:
         empty.select.return_value = empty
         empty.eq.return_value = empty
         empty.limit.return_value = empty
+        empty.order.return_value = empty
+        empty.range.return_value = empty
         empty.execute.return_value = SimpleNamespace(data=[])
         return empty
 

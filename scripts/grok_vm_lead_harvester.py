@@ -31,17 +31,9 @@ if str(_REPO_ROOT) not in sys.path:
 
 if TYPE_CHECKING:
     from scripts.harvest_journal import HarvestJournal
-from src.server.auth.internal_auth import (
-    DOWNSTREAM_BATCH_ID,
-    INTERNAL_HEADER,
-    RECEIPT_PROTOCOL_VERSION,
-)  # noqa: E402
+from src.server.auth.internal_auth import DOWNSTREAM_BATCH_ID, INTERNAL_HEADER, RECEIPT_PROTOCOL_VERSION, TERMINAL_RECEIPT_ITEM_STATUSES  # noqa: E402
 from src.server.schemas.settings import CrawlerJobConfig  # noqa: E402
-from src.server.services.crawling.clients.job104_client import (  # noqa: E402
-    CrawlerBlockedException,
-    Job104Crawler,
-    JobData,
-)
+from src.server.services.crawling.clients.job104_client import CrawlerBlockedException, Job104Crawler, JobData  # noqa: E402
 
 logger = logging.getLogger("grok_vm_lead_harvester")
 
@@ -53,6 +45,7 @@ DEFAULT_HEALTH_BASE_DELAY_SECS = 5.0
 DEFAULT_HEALTH_MAX_DELAY_SECS = 60.0
 TRANSIENT_HTTP_STATUSES = frozenset({502, 503, 504})
 DEFAULT_INGEST_RETRY_DELAYS = (15.0, 30.0, 45.0)
+EXIT_COMPLETED_WITH_FAILURES = 4
 
 
 def _is_retryable_http_error(exc: Exception) -> bool:
@@ -392,7 +385,12 @@ async def push_leads_to_archon(
                 raise
             body = response.json()
             if journal:
-                body = _validate_receipt_response("ingest", body, expected_received=len(batch))
+                body = _validate_receipt_response(
+                    "ingest",
+                    body,
+                    expected_received=len(batch),
+                    expected_status="success",
+                )
                 journal.received(batch_id, body)
             received = int(body.get("received", len(batch)))
             saved = int(body.get("saved", 0))
@@ -624,30 +622,137 @@ async def verify_receipt_protocol(
             await _probe(client)
 
 
+_TERMINAL_RECEIPT_ITEM_STATUSES = frozenset(TERMINAL_RECEIPT_ITEM_STATUSES)
+
+
+def _is_non_bool_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _validate_receipt_items_list(
+    items: Any,
+    expected_jobs: list[dict[str, Any]],
+    *,
+    expected_response: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    if not isinstance(items, list) or len(items) != len(expected_jobs):
+        raise ValueError("Invalid receipt-status items length")
+    seen_indices: set[int] = set()
+    counts = {"saved": 0, "rejected": 0, "skipped_existing": 0, "failed": 0}
+    failed_indices: set[int] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid receipt item entry")
+        idx = item.get("item_index")
+        if not _is_non_bool_int(idx) or not (0 <= idx < len(expected_jobs)) or idx in seen_indices:
+            raise ValueError("Invalid or duplicate receipt item_index")
+        seen_indices.add(idx)
+        expected_url = expected_jobs[idx].get("url")
+        if item.get("source_job_url") != expected_url:
+            raise ValueError("Receipt item URL mismatch against original payload")
+        if not isinstance(item.get("has_unknown_side_effect"), bool):
+            raise ValueError("Receipt item has_unknown_side_effect must be an explicit boolean")
+        item_status = item.get("item_status")
+        if not isinstance(item_status, str) or item_status not in _TERMINAL_RECEIPT_ITEM_STATUSES:
+            raise ValueError(f"Non-terminal or invalid receipt item_status: {item_status!r}")
+        counts[item_status] += 1
+        if item_status == "failed":
+            failed_indices.add(idx)
+    if expected_response is not None:
+        resp_status = expected_response.get("status")
+        if resp_status == "success":
+            if counts["failed"] != 0:
+                raise ValueError("Completed receipt cannot contain failed items")
+            if counts["saved"] != expected_response.get("saved"):
+                raise ValueError("Completed receipt saved count mismatch against items")
+        elif resp_status == "failed":
+            if (
+                counts["saved"] != expected_response.get("saved")
+                or counts["rejected"] != expected_response.get("rejected")
+                or counts["skipped_existing"] != expected_response.get("skipped_existing")
+                or counts["failed"] != expected_response.get("failed")
+            ):
+                raise ValueError("Failed receipt counts mismatch against items")
+            expected_failed = {fi["item_index"] for fi in expected_response.get("failed_items", [])}
+            if failed_indices != expected_failed:
+                raise ValueError("Failed item indices mismatch between items and failed_items")
+    return items
+
+
 def _validate_receipt_response(
     action: str,
     body: Any,
     *,
     expected_received: int | None = None,
+    expected_status: str | None = None,
+    expected_jobs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise ValueError(f"Invalid {action} response: expected JSON object")
+    status = body.get("status")
+    if expected_status is not None and status != expected_status:
+        raise ValueError(f"Unexpected {action} receipt status: {status!r} (expected {expected_status!r})")
     if action == "ingest":
         received = body.get("received")
         saved = body.get("saved")
         if (
-            body.get("status") != "success"
-            or not isinstance(received, int)
-            or isinstance(received, bool)
-            or not isinstance(saved, int)
-            or isinstance(saved, bool)
+            not _is_non_bool_int(received)
+            or not _is_non_bool_int(saved)
             or saved < 0
             or saved > received
             or (expected_received is not None and received != expected_received)
         ):
             raise ValueError("Invalid ingest response schema or counts")
+        if status == "success":
+            return body
+        if status == "failed":
+            rejected = body.get("rejected")
+            skipped_existing = body.get("skipped_existing")
+            failed = body.get("failed")
+            unknown_se = body.get("has_unknown_side_effect")
+            failed_items = body.get("failed_items")
+            if (
+                not _is_non_bool_int(rejected)
+                or not _is_non_bool_int(skipped_existing)
+                or not _is_non_bool_int(failed)
+                or rejected < 0
+                or skipped_existing < 0
+                or failed < 1
+                or saved + rejected + skipped_existing + failed != received
+                or not isinstance(unknown_se, bool)
+                or not isinstance(failed_items, list)
+                or len(failed_items) != failed
+            ):
+                raise ValueError("Invalid failed ingest receipt schema or four-category sum")
+            model_usage = body.get("model_usage")
+            if not isinstance(model_usage, dict) or not isinstance(model_usage.get("usage_confirmed"), bool):
+                raise ValueError("Failed ingest receipt requires model_usage.usage_confirmed boolean")
+            if model_usage.get("usage_confirmed") is not True and not unknown_se:
+                raise ValueError("Unconfirmed model usage cannot have has_unknown_side_effect=False")
+            if expected_jobs is not None and len(expected_jobs) != received:
+                raise ValueError("Original payload jobs count mismatch")
+            seen_indices: set[int] = set()
+            for item in failed_items:
+                if not isinstance(item, dict):
+                    raise ValueError("Invalid failed_items entry")
+                idx = item.get("item_index")
+                item_unknown = item.get("has_unknown_side_effect")
+                if (
+                    not _is_non_bool_int(idx)
+                    or not (0 <= idx < received)
+                    or idx in seen_indices
+                    or not isinstance(item_unknown, bool)
+                ):
+                    raise ValueError("Invalid or duplicate item_index in failed_items")
+                seen_indices.add(idx)
+                if item_unknown and not unknown_se:
+                    raise ValueError("Item unknown side effect requires batch has_unknown_side_effect=True")
+                if expected_jobs is not None and item.get("url") != expected_jobs[idx].get("url"):
+                    raise ValueError("failed_items URL mismatch against original payload")
+            return body
+        raise ValueError("Invalid ingest response schema or counts")
     elif action == "trigger-downstream":
-        if body.get("status") != "triggered" or not isinstance(body.get("triggered"), list):
+        if status != "triggered" or not isinstance(body.get("triggered"), list):
             raise ValueError("Invalid trigger-downstream response schema")
     else:
         raise ValueError(f"Unsupported action {action}")
@@ -715,12 +820,71 @@ async def reconcile_unresolved_posts(
                 raise RuntimeError("POST outcome unknown; invalid receipt-status protocol or key")
 
             status = body.get("status")
+            expected_jobs = batch["payload"].get("jobs", []) if action == "ingest" else None
             if status == "completed":
-                expected_received = len(batch["payload"].get("jobs", [])) if action == "ingest" else None
+                expected_received = len(expected_jobs) if expected_jobs is not None else None
+                expected_inner = "success" if action == "ingest" else "triggered"
                 validated = _validate_receipt_response(
-                    action, body.get("response"), expected_received=expected_received
+                    action,
+                    body.get("response"),
+                    expected_received=expected_received,
+                    expected_status=expected_inner,
+                    expected_jobs=expected_jobs,
                 )
+                if action == "ingest" and body.get("items") is not None:
+                    assert expected_jobs is not None
+                    try:
+                        checked_items = _validate_receipt_items_list(
+                            body.get("items"), expected_jobs, expected_response=validated
+                        )
+                    except ValueError:
+                        journal.mark_replay_blocked(batch["id"])
+                        raise
+                    if any(it.get("has_unknown_side_effect") is not False for it in checked_items):
+                        journal.mark_replay_blocked(batch["id"])
+                        raise RuntimeError("Batch completed with unknown item side effects; manual reconciliation required")
                 journal.received(batch["id"], validated)
+            elif status == "failed":
+                if action != "ingest":
+                    journal.mark_replay_blocked(batch["id"])
+                    raise RuntimeError(f"Action {action} failed; manual reconciliation required")
+                assert expected_jobs is not None
+                checked_items = []
+                items_raw = body.get("items")
+                try:
+                    validated = _validate_receipt_response(
+                        action,
+                        body.get("response"),
+                        expected_received=len(expected_jobs),
+                        expected_status="failed",
+                        expected_jobs=expected_jobs,
+                    )
+                    if items_raw is not None:
+                        checked_items = _validate_receipt_items_list(
+                            items_raw, expected_jobs, expected_response=validated
+                        )
+                except ValueError as exc:
+                    journal.mark_replay_blocked(batch["id"])
+                    raise RuntimeError(f"Batch failed receipt validation error: {exc}") from exc
+                model_usage = validated.get("model_usage")
+                is_manual_approved = (
+                    validated.get("reconciled_manually") is True
+                    and isinstance(model_usage, dict)
+                    and model_usage.get("manual_audit") is True
+                    and model_usage.get("usage_confirmed") is True
+                )
+                if items_raw is None and not is_manual_approved:
+                    journal.mark_replay_blocked(batch["id"])
+                    raise RuntimeError("Batch failed without per-item audit or manual approval; manual reconciliation required")
+                if (
+                    validated.get("has_unknown_side_effect") is not False
+                    or not isinstance(model_usage, dict)
+                    or model_usage.get("usage_confirmed") is not True
+                    or any(it.get("has_unknown_side_effect") is not False for it in checked_items)
+                ):
+                    journal.mark_replay_blocked(batch["id"])
+                    raise RuntimeError("Batch failed with unknown side effects or charges; manual reconciliation required")
+                journal.received_failed(batch["id"], validated)
             elif status == "pending":
                 journal.mark_replay_blocked(batch["id"])
                 raise RuntimeError("POST still pending on server; reconcile later")
@@ -876,7 +1040,19 @@ async def run_harvester(
     if journal:
         ingest_result = journal.totals()
         downstream_triggered = journal.acknowledged("trigger-downstream")
-        journal.finish()
+        failure = journal.failure_summary()
+        journal.finish(failed_count=failure["failed"])
+        if failure["failed"] > 0:
+            return {
+                "status": "completed_with_failures",
+                "harvested": len(jobs),
+                "received": ingest_result["received"],
+                "saved": ingest_result["saved"],
+                "failed": failure["failed"],
+                "failed_items": failure["failed_items"],
+                "downstream_triggered": downstream_triggered,
+                "liveness": liveness_result,
+            }
     return {
         "status": "success",
         "harvested": len(jobs),
@@ -976,6 +1152,8 @@ def main() -> int:
         if journal:
             journal.db.close()
     logger.info("Harvester finished: %s", result)
+    if isinstance(result, dict) and result.get("status") == "completed_with_failures":
+        return EXIT_COMPLETED_WITH_FAILURES
     return 0
 
 

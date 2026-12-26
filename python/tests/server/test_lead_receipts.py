@@ -427,7 +427,7 @@ class TestG13TriageFailure:
                 responses.append(client.post("/internal/leads/ingest", headers={INTERNAL_HEADER: "secret-token"}, json=payload))
         return responses, fake_db
 
-    def test_g13_embedding_timeout_returns_503_keeps_pending_and_blocks_replay(
+    def test_g13_embedding_timeout_returns_503_closes_failed_unknown_and_blocks_replay(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mock_embed = AsyncMock(side_effect=TimeoutError("embedding timeout"))
@@ -438,25 +438,28 @@ class TestG13TriageFailure:
         assert responses[0].status_code == 503
         assert responses[1].status_code == 409
         assert mock_embed.await_count == 1
-        assert fake_db.rows[("ingest", "run-g13", "b-1")]["status"] == "pending"
+        row = fake_db.rows[("ingest", "run-g13", "b-1")]
+        assert row["status"] == "failed"
+        assert row["response"]["has_unknown_side_effect"] is True
+        assert row["response"]["failed"] == 1
 
     @pytest.mark.parametrize(
-        "raw_judge",
+        "raw_judge,expected_code",
         [
-            "",
-            "   ",
-            "not json at all",
-            '{"confidence": 0.9}',
-            '{"category": "Z", "confidence": 0.9}',
-            '[{"category": "A", "confidence": 0.9}]',
-            '{"category": "A", "confidence": NaN}',
-            '{"category": "A", "confidence": "Infinity"}',
-            '{"category": "A", "confidence": true}',
-            '{"category": "A", "confidence": 1.5}',
+            ("", "judge_empty_response"),
+            ("   ", "judge_empty_response"),
+            ("not json at all", "judge_non_object_json"),
+            ('{"confidence": 0.9}', "judge_missing_category"),
+            ('{"category": "Z", "confidence": 0.9}', "judge_unknown_category"),
+            ('[{"category": "A", "confidence": 0.9}]', "judge_non_object_json"),
+            ('{"category": "A", "confidence": NaN}', "judge_invalid_confidence"),
+            ('{"category": "A", "confidence": "Infinity"}', "judge_invalid_confidence"),
+            ('{"category": "A", "confidence": true}', "judge_invalid_confidence"),
+            ('{"category": "A", "confidence": 1.5}', "judge_invalid_confidence"),
         ],
     )
     def test_g13_judge_technical_failure_returns_503_not_business_x(
-        self, monkeypatch: pytest.MonkeyPatch, raw_judge: str
+        self, monkeypatch: pytest.MonkeyPatch, raw_judge: str, expected_code: str
     ) -> None:
         mock_llm = AsyncMock(return_value=raw_judge)
         responses, fake_db = self._post_g13_ingest(
@@ -470,7 +473,13 @@ class TestG13TriageFailure:
         assert responses[0].status_code == 503
         assert responses[1].status_code == 409
         assert mock_llm.await_count == 1
-        assert fake_db.rows[("ingest", "run-g13-judge", "b-1")]["status"] == "pending"
+        row = fake_db.rows[("ingest", "run-g13-judge", "b-1")]
+        assert row["status"] == "failed"
+        assert row["response"]["error_code"] == expected_code
+        assert row["response"]["has_unknown_side_effect"] is True
+        assert row["response"]["model_usage"]["usage_confirmed"] is False
+        assert row["response"]["model_usage"]["cost_usd"] is None
+        assert raw_judge.strip() == "" or raw_judge not in responses[0].text
 
     def test_g13_valid_judge_x_returns_200_zero_saved(self, monkeypatch: pytest.MonkeyPatch) -> None:
         mock_llm = AsyncMock(return_value='{"category": "X", "confidence": 0.9, "reason": "Not a fit"}')

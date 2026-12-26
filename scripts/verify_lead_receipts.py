@@ -1,4 +1,12 @@
-"""Standalone isolated Supabase ASGI verification for P2.1-A lead receipts.
+"""Standalone isolated Supabase ASGI verification for Phase 7.3.2 P2 lead receipts & audit.
+
+Scope & service doubles (isolated DB targets 5 tables only: lead_receipts, lead_receipt_items,
+token_usage, leads, archon_logs; non-target tables such as archon_agents are stubbed):
+- agent_registry.get_agent_config -> in-memory FALLBACK_AGENT_CONFIG double (no archon_agents needed)
+- JobBoardService._fetch_excluded_companies / _get_crawler_config -> in-memory empty/default config
+- decisions_client.classify_choice / LeadEvaluator.generate_llm_response / embedding_service ->
+  deterministic offline stubs with SSOT model path (`get_model_path("DEFAULT_TEXT")`)
+- StatsService.add_agent_action_log / scheduler_service -> in-memory mocks
 
 Run with:
     PYTHONPATH=python python/.venv/bin/python -m scripts.verify_lead_receipts
@@ -13,6 +21,7 @@ import asyncio
 import os
 import sys
 import uuid
+from contextlib import ExitStack
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -22,9 +31,14 @@ from supabase import create_client
 
 from src.server.api_routes.internal_api import router as internal_router
 from src.server.auth.internal_auth import INTERNAL_HEADER
+from src.server.config.model_ssot import get_model_path
+from src.server.schemas.settings import CrawlerJobConfig
+from src.server.services.agent_registry import FALLBACK_AGENT_CONFIG
 from src.server.services.crawling.clients.job104_client import JobData
 from src.server.services.job_board_service import LeadPersistError
-from src.server.services.lead_receipts import DOWNSTREAM_BATCH_ID
+from src.server.services.lead_receipts import DOWNSTREAM_BATCH_ID, compute_payload_hash
+from src.server.services.llm.decisions_client import DecisionsUnavailableError
+from src.server.services.token_usage_service import TokenUsageService
 
 
 def _create_app() -> FastAPI:
@@ -33,11 +47,12 @@ def _create_app() -> FastAPI:
     return app
 
 
-def _sample_job(url: str = "https://www.104.com.tw/job/8abcd") -> dict[str, Any]:
+def _sample_job(url: str = "https://www.104.com.tw/job/8abcd", *, title: str = "AI Automation Engineer") -> dict[str, Any]:
     return {
-        "title": "AI Automation Engineer",
+        "title": title,
         "company": "Acme Corp",
-        "location": "Taipei",
+        "location": "台北市大安區",
+        "salary": "月薪 80,000元",
         "url": url,
         "description": "Build LLM agents and workflow automation.",
         "source": "104",
@@ -45,20 +60,143 @@ def _sample_job(url: str = "https://www.104.com.tw/job/8abcd") -> dict[str, Any]
     }
 
 
-async def verify_all() -> None:
-    url = os.getenv("P21_TEST_URL")
-    key = os.getenv("P21_TEST_KEY")
-    if url != "http://127.0.0.1:54321" or not key:
-        print(
-            "ERROR: P21_TEST_URL must be http://127.0.0.1:54321 and P21_TEST_KEY must be set.",
-            file=sys.stderr,
+def _cleanup_run(sb_client: Any, run_ids: list[str], urls: list[str]) -> None:
+    for rid in run_ids:
+        sb_client.table("lead_receipt_items").delete().eq("run_id", rid).execute()
+        sb_client.table("lead_receipts").delete().eq("run_id", rid).execute()
+        sb_client.table("token_usage").delete().eq("run_id", rid).execute()
+    if urls:
+        sb_client.table("leads").delete().in_("source_job_url", urls).execute()
+        for url in urls:
+            sb_client.table("archon_logs").delete().eq("source", "job_board_service_triage").contains("details", {"url": url}).execute()
+
+
+async def _verify_real_service_and_audit(sb_client: Any, token: str, real_run_id: str, test_urls: list[str]) -> None:
+    """Exercise real JobBoardService, lead_receipt_items, token_usage correlation, and run-audit."""
+    job_ok = _sample_job(test_urls[0], title="AI Lead::ok0")
+    job_rej = _sample_job(test_urls[1], title="AI Lead::rej1")
+    job_fail = _sample_job(test_urls[2], title="AI Lead::fail2")
+
+    async def _fake_llm(_self: Any, prompt_name: str, **kwargs: Any) -> str:
+        if prompt_name == "ALICE_HYDE_BASELINE":
+            return "HyDE baseline"
+        if prompt_name == "ALICE_INFER_NEED":
+            return "Workflow automation"
+        title = str(kwargs["format_kwargs"]["title"])
+        tag = title.split("::")[-1]
+        await TokenUsageService.log_usage(
+            request_id=f"iso-{real_run_id}-{tag}",
+            model=get_model_path("DEFAULT_TEXT"),
+            provider="gemini",
+            input_tokens=100,
+            output_tokens=20,
+            context_type=f"lead_evaluator_{prompt_name}",
         )
-        sys.exit(1)
+        if tag == "ok0":
+            return '{"category": "A", "confidence": 0.92, "reason": "Strong fit", "role_level": "architect_lead", "tech_depth": "system_architecture"}'
+        if tag == "rej1":
+            return '{"category": "X", "confidence": 0.90, "reason": "Not a fit"}'
+        return "NOT_VALID_JSON"
+
+    with ExitStack() as stack:
+        stack.enter_context(patch("src.server.utils.get_supabase_client", return_value=sb_client))
+        stack.enter_context(patch("src.server.services.job_board_service.get_supabase_client", return_value=sb_client))
+        stack.enter_context(patch("src.server.services.token_usage_service.get_supabase_client", return_value=sb_client))
+        # Isolated DB has only the 5 target tables (no archon_agents); use in-memory agent config double.
+        stack.enter_context(
+            patch(
+                "src.server.services.agent_registry.get_agent_config",
+                side_effect=lambda agent_id: dict(FALLBACK_AGENT_CONFIG.get(agent_id, {"name": "Archon MarketBot"})),
+            )
+        )
+        stack.enter_context(patch("src.server.services.job_board_service.JobBoardService._fetch_excluded_companies", return_value=set()))
+        stack.enter_context(patch("src.server.services.job_board_service.JobBoardService._get_crawler_config", return_value=CrawlerJobConfig()))
+        stack.enter_context(patch("src.server.services.crawling.lead_evaluator.LeadEvaluator.get_core_text", AsyncMock(return_value="core")))
+        stack.enter_context(
+            patch(
+                "src.server.services.llm.decisions_client.decisions_client.classify_choice",
+                AsyncMock(side_effect=DecisionsUnavailableError("skip")),
+            )
+        )
+        stack.enter_context(patch("src.server.services.crawling.lead_evaluator.LeadEvaluator.generate_llm_response", _fake_llm))
+        stack.enter_context(patch("src.server.services.embeddings.embedding_service.create_embedding", AsyncMock(return_value=[1.0, 0.0])))
+        stack.enter_context(patch("src.server.services.crawling.lead_evaluator.LeadEvaluator.cosine_similarity", return_value=0.95))
+        stack.enter_context(patch("src.server.services.stats.StatsService.add_agent_action_log", AsyncMock()))
+
+        mock_scheduler = MagicMock()
+        mock_scheduler._scheduler = MagicMock(running=True)
+        mock_scheduler.trigger_lead_downstream_events = MagicMock(return_value=["alice_sales_radar"])
+        stack.enter_context(patch("src.server.services.scheduler_service.scheduler_service", mock_scheduler))
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_create_app()), base_url="http://testserver") as ac:
+            r_ok = await ac.post(
+                "/internal/leads/ingest",
+                headers={INTERNAL_HEADER: token},
+                json={"run_id": real_run_id, "batch_id": "batch-real-ok", "jobs": [job_ok]},
+            )
+            assert r_ok.status_code == 200 and r_ok.json() == {"status": "success", "received": 1, "saved": 1}
+
+            r_fail = await ac.post(
+                "/internal/leads/ingest",
+                headers={INTERNAL_HEADER: token},
+                json={"run_id": real_run_id, "batch_id": "batch-real-fail", "jobs": [job_rej, job_fail]},
+            )
+            assert r_fail.status_code == 503
+
+            rs_fail = await ac.post(
+                "/internal/leads/receipt-status",
+                headers={INTERNAL_HEADER: token},
+                json={"action": "ingest", "run_id": real_run_id, "batch_id": "batch-real-fail", "jobs": [job_rej, job_fail]},
+            )
+            assert rs_fail.status_code == 200
+            rs_body = rs_fail.json()
+            assert rs_body["status"] == "failed"
+            assert rs_body["response"]["has_unknown_side_effect"] is False
+            assert len(rs_body["items"]) == 2
+            assert {it["item_status"] for it in rs_body["items"]} == {"rejected", "failed"}
+
+            r_ds = await ac.post(
+                "/internal/leads/trigger-downstream",
+                headers={INTERNAL_HEADER: token},
+                json={"run_id": real_run_id},
+            )
+            assert r_ds.status_code == 200
+
+            audit_resp = await ac.get(f"/internal/leads/run-audit/{real_run_id}", headers={INTERNAL_HEADER: token})
+            assert audit_resp.status_code == 200
+            audit = audit_resp.json()
+            assert audit["run_status"] == "completed_with_failures"
+            assert audit["unique_saved_leads"] == 1
+            assert audit["downstream_trigger_count"] == 1
+            assert audit["token_usage"]["calls"] == 3
+            assert audit["token_usage"]["usage_confirmed"] is True
+            assert audit["token_usage"]["cost_usd"] is not None and audit["token_usage"]["cost_usd"] > 0
+            assert audit["roi"]["roi_status"] == "insufficient_data"
+
+
+async def verify_all(supabase_client: Any = None) -> None:
+    if supabase_client is None:
+        url = os.getenv("P21_TEST_URL")
+        key = os.getenv("P21_TEST_KEY")
+        if url != "http://127.0.0.1:54321" or not key:
+            print(
+                "ERROR: P21_TEST_URL must be http://127.0.0.1:54321 and P21_TEST_KEY must be set.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        sb_client = create_client(url, key)
+    else:
+        sb_client = supabase_client
 
     token = "isolated-test-token"
     os.environ["ARCHON_INTERNAL_TOKEN"] = token
-    sb_client = create_client(url, key)
     run_id = f"p21-{uuid.uuid4().hex}"
+    real_run_id = f"p21-real-{uuid.uuid4().hex}"
+    real_urls = [
+        f"https://www.104.com.tw/job/{real_run_id}-0",
+        f"https://www.104.com.tw/job/{real_run_id}-1",
+        f"https://www.104.com.tw/job/{real_run_id}-2",
+    ]
     payload_b1 = {"run_id": run_id, "batch_id": "batch-1", "jobs": [_sample_job()]}
     payload_b1_diff = {"run_id": run_id, "batch_id": "batch-1", "jobs": [_sample_job("https://www.104.com.tw/job/99999")]}
     payload_b2 = {"run_id": run_id, "batch_id": "batch-2", "jobs": [_sample_job("https://www.104.com.tw/job/77777")]}
@@ -66,7 +204,9 @@ async def verify_all() -> None:
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def _slow_identify(_jobs: list[JobData]) -> int:
+    async def _slow_identify(
+        _jobs: list[JobData], *, run_id: str | None = None, batch_id: str | None = None
+    ) -> int:
         started.set()
         await release.wait()
         return 1
@@ -147,8 +287,6 @@ async def verify_all() -> None:
             assert rs_ds_nf.status_code == 200 and rs_ds_nf.json()["status"] == "not_found"
 
             # 4. Verify pending receipt-status
-            from src.server.services.lead_receipts import compute_payload_hash
-
             canonical_b2 = [JobData.model_validate(j).model_dump(mode="json") for j in payload_b2["jobs"]]
             sb_client.table("lead_receipts").insert(
                 {
@@ -170,35 +308,35 @@ async def verify_all() -> None:
             sb_client.table("lead_receipts").delete().eq("run_id", run_id).eq("batch_id", "batch-pending").execute()
             assert mock_service.identify_leads_and_save.await_count == 1
 
-            # 3. Partial success: batch-2 raises LeadPersistError -> 503, replay stays pending -> 409 without re-calling service
+            # 5. batch-2 raises LeadPersistError -> 503, closed as failed, replay -> 409 without re-calling service
             mock_service.identify_leads_and_save = AsyncMock(side_effect=LeadPersistError("simulated batch-2 persist failure"))
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_create_app()), base_url="http://testserver") as ac3:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_create_app()), base_url="http://testserver") as ac5:
                 r_b2_err = await asyncio.wait_for(
-                    ac3.post("/internal/leads/ingest", headers={INTERNAL_HEADER: token}, json=payload_b2),
+                    ac5.post("/internal/leads/ingest", headers={INTERNAL_HEADER: token}, json=payload_b2),
                     timeout=15,
                 )
                 assert r_b2_err.status_code == 503, f"Expected 503, got {r_b2_err.status_code}"
                 r_b2_replay = await asyncio.wait_for(
-                    ac3.post("/internal/leads/ingest", headers={INTERNAL_HEADER: token}, json=payload_b2),
+                    ac5.post("/internal/leads/ingest", headers={INTERNAL_HEADER: token}, json=payload_b2),
                     timeout=15,
                 )
 
             assert r_b2_replay.status_code == 409
             assert mock_service.identify_leads_and_save.await_count == 1
 
-            # 4. Trigger downstream twice with same run_id -> called once
+            # 6. Trigger downstream twice with same run_id -> called once
             mock_scheduler = MagicMock()
             mock_scheduler._scheduler = MagicMock(running=True)
             mock_scheduler.trigger_lead_downstream_events = MagicMock(return_value=["alice_sales_radar"])
             with patch("src.server.services.scheduler_service.scheduler_service", mock_scheduler):
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_create_app()), base_url="http://testserver") as ac4:
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_create_app()), base_url="http://testserver") as ac6:
                     rd1 = await asyncio.wait_for(
-                        ac4.post("/internal/leads/trigger-downstream", headers={INTERNAL_HEADER: token}, json={"run_id": run_id}),
+                        ac6.post("/internal/leads/trigger-downstream", headers={INTERNAL_HEADER: token}, json={"run_id": run_id}),
                         timeout=15,
                     )
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_create_app()), base_url="http://testserver") as ac5:
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_create_app()), base_url="http://testserver") as ac7:
                     rd2 = await asyncio.wait_for(
-                        ac5.post("/internal/leads/trigger-downstream", headers={INTERNAL_HEADER: token}, json={"run_id": run_id}),
+                        ac7.post("/internal/leads/trigger-downstream", headers={INTERNAL_HEADER: token}, json={"run_id": run_id}),
                         timeout=15,
                     )
 
@@ -210,13 +348,21 @@ async def verify_all() -> None:
         by_key = {(r["action"], r["batch_id"]): r["status"] for r in rows}
         assert by_key == {
             ("ingest", "batch-1"): "completed",
-            ("ingest", "batch-2"): "pending",
+            ("ingest", "batch-2"): "failed",
             ("trigger-downstream", DOWNSTREAM_BATCH_ID): "completed",
         }, f"Unexpected DB rows: {rows}"
-        print(f"PASS: isolated Supabase verification succeeded for run_id={run_id}")
+
+        # 7. Real JobBoardService + lead_receipt_items + token_usage + run-audit end-to-end check
+        await _verify_real_service_and_audit(sb_client, token, real_run_id, real_urls)
+        print(f"PASS: isolated Supabase verification succeeded for run_id={run_id} & {real_run_id}")
     finally:
         release.set()
-        sb_client.table("lead_receipts").delete().eq("run_id", run_id).execute()
+        _cleanup_run(sb_client, [run_id, real_run_id], real_urls)
+        for rid in (run_id, real_run_id):
+            assert sb_client.table("lead_receipts").select("run_id").eq("run_id", rid).execute().data == []
+            assert sb_client.table("lead_receipt_items").select("run_id").eq("run_id", rid).execute().data == []
+            assert sb_client.table("token_usage").select("run_id").eq("run_id", rid).execute().data == []
+        assert sb_client.table("leads").select("source_job_url").in_("source_job_url", real_urls).execute().data == []
 
 
 if __name__ == "__main__":

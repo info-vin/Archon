@@ -14,20 +14,22 @@ class HarvestJournal:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.executescript("""
             PRAGMA synchronous=FULL;
-            CREATE TABLE IF NOT EXISTS runs(day TEXT PRIMARY KEY, config TEXT NOT NULL, finished INTEGER DEFAULT 0, run_id TEXT);
+            CREATE TABLE IF NOT EXISTS runs(day TEXT PRIMARY KEY, config TEXT NOT NULL, finished INTEGER DEFAULT 0, run_id TEXT, failed_count INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS pages(day TEXT, keyword TEXT, page INTEGER, listing TEXT,
                 done INTEGER DEFAULT 0, error TEXT, PRIMARY KEY(day, keyword, page));
             CREATE TABLE IF NOT EXISTS items(day TEXT, url TEXT, detail TEXT NOT NULL, batch INTEGER,
                 PRIMARY KEY(day,url));
             CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY, day TEXT, action TEXT NOT NULL, payload TEXT NOT NULL,
-                response TEXT, run_id TEXT, batch_id TEXT, retry_count INTEGER DEFAULT 0, replay_blocked INTEGER DEFAULT 0);
+                response TEXT, run_id TEXT, batch_id TEXT, retry_count INTEGER DEFAULT 0, replay_blocked INTEGER DEFAULT 0, terminal_status TEXT);
         """)
         for table, col_def in (
             ("runs", "run_id TEXT"),
+            ("runs", "failed_count INTEGER DEFAULT 0"),
             ("batches", "run_id TEXT"),
             ("batches", "batch_id TEXT"),
             ("batches", "retry_count INTEGER DEFAULT 0"),
             ("batches", "replay_blocked INTEGER DEFAULT 0"),
+            ("batches", "terminal_status TEXT"),
         ):
             col_name = col_def.split()[0]
             cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
@@ -145,7 +147,17 @@ class HarvestJournal:
 
     def received(self, batch, body):
         with self.db:
-            self.db.execute("UPDATE batches SET response=? WHERE id=?", (json.dumps(body), batch))
+            self.db.execute(
+                "UPDATE batches SET response=?, terminal_status='completed' WHERE id=?",
+                (json.dumps(body), batch),
+            )
+
+    def received_failed(self, batch, body):
+        with self.db:
+            self.db.execute(
+                "UPDATE batches SET response=?, terminal_status='failed', replay_blocked=1 WHERE id=?",
+                (json.dumps(body), batch),
+            )
 
     def unresolved_batches(self) -> list[dict]:
         rows = self.db.execute(
@@ -180,7 +192,23 @@ class HarvestJournal:
             "SELECT response FROM batches WHERE day=? AND action='ingest' AND response IS NOT NULL", (self.day,)
         )
         responses = [json.loads(row[0]) for row in rows]
-        return {key: sum(body[key] for body in responses) for key in ("received", "saved")}
+        return {key: sum(int(body.get(key, 0)) for body in responses) for key in ("received", "saved")}
+
+    def failure_summary(self):
+        rows = self.db.execute(
+            "SELECT id, batch_id, response FROM batches "
+            "WHERE day=? AND action='ingest' AND response IS NOT NULL AND terminal_status='failed' ORDER BY id",
+            (self.day,),
+        ).fetchall()
+        total_failed = 0
+        failed_items = []
+        for _, bid, raw in rows:
+            body = json.loads(raw)
+            total_failed += int(body.get("failed", 0))
+            for item in body.get("failed_items") or []:
+                if isinstance(item, dict):
+                    failed_items.append({"batch_id": bid, **item})
+        return {"failed": total_failed, "failed_batches": len(rows), "failed_items": failed_items}
 
     def acknowledged(self, action):
         return (
@@ -190,9 +218,12 @@ class HarvestJournal:
             is not None
         )
 
-    def finish(self):
+    def finish(self, *, failed_count: int = 0):
         with self.db:
-            self.db.execute("UPDATE runs SET finished=1 WHERE day=?", (self.day,))
+            self.db.execute(
+                "UPDATE runs SET finished=1, failed_count=? WHERE day=?",
+                (int(failed_count), self.day),
+            )
 
 
 def inspect_journal(path: Path) -> dict:
@@ -201,8 +232,26 @@ def inspect_journal(path: Path) -> dict:
     db.row_factory = sqlite3.Row
     try:
         db.execute("BEGIN")
+        run_cols = {r[1] for r in db.execute("PRAGMA table_info(runs)")}
+        batch_cols = {r[1] for r in db.execute("PRAGMA table_info(batches)")}
+        run_select = "day,finished,run_id,COALESCE(failed_count,0) AS failed_count" if "failed_count" in run_cols else "day,finished,run_id,0 AS failed_count" if "run_id" in run_cols else "day,finished"
+        batch_select = (
+            "day,id,action,run_id,batch_id,COALESCE(replay_blocked,0) AS replay_blocked"
+            if {"run_id", "batch_id", "replay_blocked"} <= batch_cols
+            else "day,id,action"
+        )
+        failed_batches = (
+            [
+                dict(r)
+                for r in db.execute(
+                    "SELECT day,id,action,run_id,batch_id,response FROM batches WHERE terminal_status='failed' ORDER BY id"
+                )
+            ]
+            if "terminal_status" in batch_cols
+            else []
+        )
         return {
-            "runs": [dict(r) for r in db.execute("SELECT day,finished FROM runs ORDER BY day")],
+            "runs": [dict(r) for r in db.execute(f"SELECT {run_select} FROM runs ORDER BY day")],
             "unfinished_pages": [
                 dict(r)
                 for r in db.execute(
@@ -218,8 +267,9 @@ def inspect_journal(path: Path) -> dict:
             """)
             ],
             "unresolved_posts": [
-                dict(r) for r in db.execute("SELECT day,id,action FROM batches WHERE response IS NULL ORDER BY id")
+                dict(r) for r in db.execute(f"SELECT {batch_select} FROM batches WHERE response IS NULL ORDER BY id")
             ],
+            "failed_batches": failed_batches,
         }
     finally:
         db.close()
