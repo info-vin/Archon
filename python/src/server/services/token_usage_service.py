@@ -9,6 +9,7 @@ from typing import NotRequired, TypedDict, cast
 from ..config.config import get_config
 from ..config.logfire_config import get_logger
 from .client_manager import get_supabase_client
+from .lead_receipt_validation import COST_DECIMAL_PLACES
 
 logger = get_logger(__name__)
 
@@ -57,7 +58,7 @@ class ReceiptUsageTracker:
             "input_tokens": sum(r.input_tokens for r in self.records),
             "output_tokens": sum(r.output_tokens for r in self.records),
             "total_tokens": sum(r.input_tokens + r.output_tokens for r in self.records),
-            "cost_usd": round(sum(r.cost_usd for r in self.records), 6) if confirmed else None,
+            "cost_usd": round(sum(r.cost_usd for r in self.records), COST_DECIMAL_PLACES) if confirmed else None,
             "usage_confirmed": confirmed,
             "unconfirmed_reasons": sorted(set(self.unconfirmed_items.values())),
         }
@@ -175,6 +176,18 @@ class TokenUsageService:
         eff_run_id = run_id if run_id is not None else (scope.run_id if scope else None)
         eff_batch_id = batch_id if batch_id is not None else (scope.batch_id if scope else None)
         eff_item_index = item_index if item_index is not None else (scope.item_index if scope else None)
+        if (
+            isinstance(input_tokens, bool)
+            or not isinstance(input_tokens, int)
+            or input_tokens < 0
+            or isinstance(output_tokens, bool)
+            or not isinstance(output_tokens, int)
+            or output_tokens < 0
+        ):
+            if scope is not None and scope.tracker is not None:
+                scope.tracker.mark_unconfirmed(eff_item_index, "invalid_token_usage_counts")
+            logger.warning("Refusing invalid token usage counts: in=%r out=%r", input_tokens, output_tokens)
+            return
         try:
             # calculate cost using global config (Phase 4.6.15)
             config = get_config()

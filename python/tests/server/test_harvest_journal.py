@@ -11,9 +11,17 @@ import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from scripts.harvest_journal import HarvestJournal, inspect_journal  # noqa: E402
+from scripts.grok_vm_lead_harvester import run_harvester  # noqa: E402
+from scripts.harvest_journal import HarvestJournal  # noqa: E402
+from scripts.harvest_journal_inspect import inspect_journal  # noqa: E402
+from scripts.harvester_client import push_leads_to_archon  # noqa: E402
+from scripts.harvester_crawl import harvest_jobs, make_remote_skip_urls_fn  # noqa: E402
 
-from scripts import grok_vm_lead_harvester as h  # noqa: E402
+from src.server.services.crawling.clients.job104_client import (  # noqa: E402
+    CrawlerBlockedException,
+    Job104Crawler,
+    JobData,
+)
 
 
 @pytest.fixture
@@ -30,7 +38,7 @@ def config():
 
 
 def crawler(monkeypatch):
-    c = h.Job104Crawler()
+    c = Job104Crawler()
     session = MagicMock()
     session.get.return_value.status_code = 200
     monkeypatch.setattr(c, "create_session", lambda **kw: nullcontext(session))
@@ -38,7 +46,7 @@ def crawler(monkeypatch):
 
 
 def item(key):
-    return h.JobData(title="job", company="test", real_id=key, url="https://example.invalid/" + key)
+    return JobData(title="job", company="test", real_id=key, url="https://example.invalid/" + key)
 
 
 @pytest.mark.asyncio
@@ -52,13 +60,13 @@ async def test_resume_after_detail_interruption(tmp_path, config, monkeypatch):
     assert journal.begin(config)
     assert journal.db.execute("PRAGMA synchronous").fetchone() == (2,)
     with pytest.raises(ValueError, match="Incomplete"):
-        await h.harvest_jobs(["one"], 2, 1, c, journal=journal)
+        await harvest_jobs(["one"], 2, 1, c, journal=journal)
     assert journal.db.execute("SELECT done,error FROM pages").fetchone() == (0, "ValueError")
     journal.db.close()
     journal = HarvestJournal(path)
     assert journal.begin(config)
     assert [j.real_id for j in journal.jobs()] == ["a"]
-    jobs = await h.harvest_jobs(["one"], 2, 1, c, journal=journal)
+    jobs = await harvest_jobs(["one"], 2, 1, c, journal=journal)
     assert [j.description_full for j in jobs] == ["A", "B"]
     assert journal.db.execute("SELECT done,error FROM pages").fetchone() == (1, None)
     c._fetch_from_104_sync.assert_called_once()
@@ -69,7 +77,7 @@ async def test_resume_after_detail_interruption(tmp_path, config, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "status,body,error",
-    [(500, {}, ValueError), (200, {}, KeyError), (429, {}, h.CrawlerBlockedException), (200, {"data": []}, None)],
+    [(500, {}, ValueError), (200, {}, KeyError), (429, {}, CrawlerBlockedException), (200, {"data": []}, None)],
 )
 async def test_only_valid_empty_page_is_done(tmp_path, config, monkeypatch, status, body, error):
     c, session = crawler(monkeypatch)
@@ -77,7 +85,7 @@ async def test_only_valid_empty_page_is_done(tmp_path, config, monkeypatch, stat
     journal = HarvestJournal(tmp_path / "journal")
     journal.begin(config)
     with pytest.raises(error) if error else nullcontext():
-        await h.harvest_jobs(["one"], 2, 1, c, journal=journal)
+        await harvest_jobs(["one"], 2, 1, c, journal=journal)
     assert journal.db.execute("SELECT done FROM pages").fetchone() == (int(not error),)
     journal.db.close()
 
@@ -101,7 +109,7 @@ async def test_post_lost_after_first_batch_no_replay(tmp_path, config):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(endpoint)) as client:
         with pytest.raises(httpx.RemoteProtocolError):
-            await h.push_leads_to_archon(
+            await push_leads_to_archon(
                 journal.jobs(), config.api_url, "test", batch_size=1, journal=journal, http_client=client
             )
     journal.db.close()
@@ -121,7 +129,8 @@ def test_process_exit_rolls_back_only_uncommitted_work(tmp_path, config):
     code = """
 import os, sys, json
 from types import SimpleNamespace
-from scripts.grok_vm_lead_harvester import JobData
+sys.path.insert(0, "python")
+from src.server.services.crawling.clients.job104_client import JobData
 from scripts.harvest_journal import HarvestJournal
 journal = HarvestJournal(sys.argv[1])
 journal.begin(SimpleNamespace(**json.loads(sys.argv[2])))
@@ -153,13 +162,13 @@ os._exit(23)
 async def test_lookup_outage_does_not_complete_or_fetch_details(tmp_path, config, monkeypatch):
     c, _ = crawler(monkeypatch)
     c._fetch_from_104_sync = MagicMock(return_value=[item("a")])
-    c._skip_urls_fn = h.make_remote_skip_urls_fn(config.api_url, "test", strict=True)
+    c._skip_urls_fn = make_remote_skip_urls_fn(config.api_url, "test", strict=True)
     c._fetch_job_detail_payload_sync = MagicMock()
     monkeypatch.setattr(httpx.Client, "post", MagicMock(side_effect=httpx.ConnectError("offline")))
     journal = HarvestJournal(tmp_path / "journal")
     journal.begin(config)
     with pytest.raises(httpx.ConnectError):
-        await h.harvest_jobs(["one"], 2, 1, c, journal=journal)
+        await harvest_jobs(["one"], 2, 1, c, journal=journal)
     assert journal.db.execute("SELECT done,error,listing IS NOT NULL FROM pages").fetchone() == (0, "ConnectError", 1)
     c._fetch_job_detail_payload_sync.assert_not_called()
     assert journal.jobs() == []
@@ -199,13 +208,13 @@ async def test_full_cycle_does_not_reissue_post(tmp_path, config, monkeypatch, l
     async with httpx.AsyncClient(transport=httpx.MockTransport(endpoint)) as client:
         journal = HarvestJournal(path)
         with pytest.raises(httpx.ReadTimeout) if lost else nullcontext():
-            result = await h.run_harvester(config, crawler=c, http_client=client, journal=journal)
+            result = await run_harvester(config, crawler=c, http_client=client, journal=journal)
             assert result["saved"] == result["harvested"] == 1
             assert result["downstream_triggered"] and result["liveness"]["archived"] == 1
         journal.db.close()
         journal = HarvestJournal(path)
         with pytest.raises(RuntimeError, match="outcome unknown") if lost else nullcontext():
-            result = await h.run_harvester(config, crawler=c, http_client=client, journal=journal)
+            result = await run_harvester(config, crawler=c, http_client=client, journal=journal)
             assert result["status"] == "already_completed"
         journal.db.close()
     assert posts == ["ingest", "trigger-downstream"] + ([] if lost == "trigger-downstream" else ["mark-closed"])
@@ -225,8 +234,8 @@ async def test_blocked_api_stops_harvest(tmp_path, config, monkeypatch, status, 
     if journal:
         journal.begin(config)
     try:
-        with pytest.raises(h.CrawlerBlockedException, match=f"HTTP {status}"):
-            await h.harvest_jobs(["one"], 2, 1, client, journal=journal)
+        with pytest.raises(CrawlerBlockedException, match=f"HTTP {status}"):
+            await harvest_jobs(["one"], 2, 1, client, journal=journal)
         expected = [client.base_url]
         if endpoint == "detail":
             expected.append(client.detail_base_url + "abc")
@@ -286,7 +295,7 @@ async def test_g14_partial_success_triggers_downstream_once_and_blocks_restart(g
         async with httpx.AsyncClient(transport=g14_env.transport, base_url="http://testserver") as client:
             journal = HarvestJournal(g14_env.journal_path)
             with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                await h.run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
+                await run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
             assert exc_info.value.response.status_code == 503
             assert journal.acknowledged("trigger-downstream") is True
             assert journal.db.execute("SELECT COUNT(*) FROM batches WHERE response IS NULL").fetchone()[0] == 1
@@ -294,7 +303,7 @@ async def test_g14_partial_success_triggers_downstream_once_and_blocks_restart(g
 
             journal = HarvestJournal(g14_env.journal_path)
             with pytest.raises(RuntimeError, match="outcome unknown"):
-                await h.run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
+                await run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
             journal.db.close()
 
     assert mock_scheduler.trigger_lead_downstream_events.call_count == 1
@@ -319,7 +328,7 @@ async def test_g14_all_zero_saved_does_not_trigger_downstream(g14_env):
     ):
         async with httpx.AsyncClient(transport=g14_env.transport, base_url="http://testserver") as client:
             journal = HarvestJournal(g14_env.journal_path)
-            result = await h.run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
+            result = await run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
             assert result["saved"] == 0
             journal.db.close()
 
@@ -347,7 +356,7 @@ async def test_g14_downstream_failure_does_not_mask_original_503(g14_env):
         async with httpx.AsyncClient(transport=g14_env.transport, base_url="http://testserver") as client:
             journal = HarvestJournal(g14_env.journal_path)
             with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                await h.run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
+                await run_harvester(g14_env.config, crawler=g14_env.crawler, http_client=client, journal=journal)
             assert exc_info.value.response.status_code == 503
             assert "/internal/leads/ingest" in str(exc_info.value.request.url)
             assert journal.acknowledged("trigger-downstream") is False
