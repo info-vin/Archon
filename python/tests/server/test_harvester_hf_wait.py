@@ -50,32 +50,22 @@ class _SimClock:
         self.wall = self.wall + timedelta(seconds=actual)
 
 
+def _ok_health_resp(started_at: str = "2026-12-26T23:21:30+00:00", git_sha: str = "same-sha") -> httpx.Response:
+    return httpx.Response(200, json={"status": "healthy", "ready": True, "schema_valid": True, "git_sha": git_sha, "started_at": started_at})
+
+
 def _ok_receipt_resp() -> httpx.Response:
     return httpx.Response(
         200,
-        json={
-            "protocol_version": RECEIPT_PROTOCOL_VERSION,
-            "action": "trigger-downstream",
-            "run_id": "protocol-probe",
-            "batch_id": DOWNSTREAM_BATCH_ID,
-            "status": "not_found",
-            "response": None,
-        },
+        json={"protocol_version": RECEIPT_PROTOCOL_VERSION, "action": "trigger-downstream", "run_id": "protocol-probe", "batch_id": DOWNSTREAM_BATCH_ID, "status": "not_found", "response": None},
     )
 
 
 def _ok_gh_handler(run_id: int = 52045553999, created_at: str = "2026-12-26T23:21:05Z") -> httpx.MockTransport:
     def _handle(req: httpx.Request) -> httpx.Response:
         if req.url.path.endswith("/runs"):
-            return httpx.Response(
-                200,
-                json={"workflow_runs": [{"id": run_id, "event": "schedule", "status": "completed", "conclusion": "success", "created_at": created_at}]},
-            )
-        return httpx.Response(
-            200,
-            json={"jobs": [{"name": "manage-space", "steps": [{"name": "Perform Action", "status": "completed", "conclusion": "success", "completed_at": created_at}]}]},
-        )
-
+            return httpx.Response(200, json={"workflow_runs": [{"id": run_id, "event": "schedule", "status": "completed", "conclusion": "success", "created_at": created_at}]})
+        return httpx.Response(200, json={"jobs": [{"name": "manage-space", "steps": [{"name": "Perform Action", "status": "completed", "conclusion": "success", "completed_at": created_at}]}]})
     return httpx.MockTransport(_handle)
 
 
@@ -100,8 +90,8 @@ async def test_899_vs_900_settle_cold_start_and_cross_utc_taipei_day() -> None:
             if health_calls == 2:
                 return httpx.Response(200, json={"status": "initializing", "ready": False, "schema_valid": False})
             if health_calls == 3:
-                return httpx.Response(200, json={"status": "migration_required", "ready": True, "schema_valid": False})
-            return httpx.Response(200, json={"status": "healthy", "ready": True, "schema_valid": True})
+                return httpx.Response(200, json={"status": "migration_required", "ready": True, "schema_valid": False, "started_at": "2026-12-26T23:21:30+00:00"})
+            return _ok_health_resp()
         receipt_calls += 1
         if receipt_calls == 1:
             return httpx.Response(503, text="warming")
@@ -157,7 +147,7 @@ async def test_old_200_delayed_hours_ignores_old_and_manual_runs_and_rate_limit(
     def hf_handler(req: httpx.Request) -> httpx.Response:
         if req.url.path == "/health":
             hf_health_times.append(clock.wall)
-            return httpx.Response(200, json={"status": "healthy", "ready": True, "schema_valid": True})
+            return _ok_health_resp("2026-12-27T02:51:15+00:00")
         return _ok_receipt_resp()
 
     async with (
@@ -183,7 +173,7 @@ async def test_sleep_jump_1210_to_125459_blocked_and_mid_settle_oversleep_resets
 
     def hf_ok(req: httpx.Request) -> httpx.Response:
         if req.url.path == "/health":
-            return httpx.Response(200, json={"status": "healthy", "ready": True, "schema_valid": True})
+            return _ok_health_resp()
         return _ok_receipt_resp()
 
     async with (
@@ -241,7 +231,7 @@ async def test_disconnect_duplicate_prestart_fail_and_auth_protocol_errors() -> 
             if not dropped_once and clock.mono >= 330.0:
                 dropped_once = True
                 raise httpx.ConnectError("restarted mid-settle")
-            return httpx.Response(200, json={"status": "healthy", "ready": True, "schema_valid": True})
+            return _ok_health_resp("2026-12-26T23:26:00+00:00")
         return _ok_receipt_resp()
 
     async with (
@@ -262,7 +252,7 @@ async def test_disconnect_duplicate_prestart_fail_and_auth_protocol_errors() -> 
         def hf_bad(req: httpx.Request, code: int = bad_code) -> httpx.Response:
             nonlocal calls
             if req.url.path == "/health":
-                return httpx.Response(200, json={"status": "healthy", "ready": True, "schema_valid": True})
+                return _ok_health_resp()
             calls += 1
             return httpx.Response(code, text="bad")
 
@@ -339,3 +329,63 @@ def test_ssot_schedule_parser_mac_runner_no_bypass_and_isolated_ib_plist() -> No
     )
     assert proc.returncode == 0, proc.stderr
     assert "<integer>7</integer>" in proc.stdout and "<integer>21</integer>" in proc.stdout
+
+
+@pytest.mark.asyncio
+async def test_stale_old_instance_same_sha_bad_started_at_and_mid_settle_reset() -> None:
+    """Old HF instance (ready=True, same git_sha, started_at < restart_completed_at) & missing/naive/invalid started_at must never start or keep settle timer."""
+    clock = _SimClock(datetime(2026, 12, 27, 10, 51, 5, tzinfo=TAIPEI_TZ))
+    gh_transport = _ok_gh_handler(run_id=52045553999, created_at="2026-12-27T02:51:00Z")
+    probes, flapped_back = 0, False
+
+    bad_health = [
+        _ok_health_resp("2026-12-26T23:00:00+00:00", git_sha="same-sha"),  # stale old instance, same SHA
+        httpx.Response(200, json={"status": "healthy", "ready": True, "schema_valid": True, "git_sha": "same-sha"}),  # missing
+        _ok_health_resp("2026-12-27T02:52:00", git_sha="same-sha"),  # timezone-naive
+        _ok_health_resp("not-a-timestamp", git_sha="same-sha"),  # invalid
+    ]
+
+    def hf_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal probes, flapped_back
+        if req.url.path == "/health":
+            probes += 1
+            if probes <= len(bad_health):
+                return bad_health[probes - 1]
+            if not flapped_back and clock.mono >= 360.0:
+                flapped_back = True
+                return _ok_health_resp("2026-12-26T23:00:00+00:00", git_sha="same-sha")  # mid-settle revert
+            return _ok_health_resp("2026-12-27T02:51:05+00:00", git_sha="same-sha")
+        return _ok_receipt_resp()
+
+    async with httpx.AsyncClient(transport=gh_transport) as gh_c, httpx.AsyncClient(transport=httpx.MockTransport(hf_handler)) as hf_c:
+        res = await wait_for_hf_ready_and_settle(
+            "https://hf.example.com", "tok", settle_secs=900.0, recheck_interval_secs=300.0,
+            ready_poll_delay_secs=15.0, http_client=hf_c, github_http_client=gh_c,
+            clock_fn=clock.now_mono, wall_clock_fn=clock.now_wall, sleep_fn=clock.sleep,
+        )
+    assert res["restart_run_id"] == 52045553999 and flapped_back is True
+    assert clock.mono == pytest.approx(1275.0)  # 4*15 (rejected) + 300 (flap) + 15 (recover) + 900 (reset settle)
+
+
+@pytest.mark.asyncio
+async def test_health_started_at_fixed_utc_aware_iso_and_manual_mode_unchanged() -> None:
+    """check_system_health returns fixed UTC-aware ISO started_at; non-restart mode does not require started_at."""
+    from src.server.core import health as health_mod
+
+    with (
+        patch.object(health_mod.app_state, "initialization_complete", True),
+        patch.object(health_mod, "_check_database_schema", AsyncMock(return_value={"valid": True, "message": "ok"})),
+    ):
+        h1, h2 = await health_mod.check_system_health(), await health_mod.check_system_health()
+    assert h1["started_at"] == h2["started_at"] == health_mod._PROCESS_STARTED_AT
+    parsed = datetime.fromisoformat(h1["started_at"])
+    assert parsed.tzinfo is not None and parsed.utcoffset() == timedelta(0)
+
+    clock = _SimClock(datetime(2026, 12, 27, 8, 0, 0, tzinfo=TAIPEI_TZ))
+    hf_no_started = httpx.MockTransport(lambda r: httpx.Response(200, json={"status": "healthy", "ready": True, "schema_valid": True}) if r.url.path == "/health" else _ok_receipt_resp())
+    async with httpx.AsyncClient(transport=hf_no_started) as hf_c, httpx.AsyncClient(transport=_ok_gh_handler()) as gh_c:
+        res = await wait_for_hf_ready_and_settle(
+            "https://hf.example.com", "tok", require_today_restart=False, settle_secs=0.0,
+            http_client=hf_c, github_http_client=gh_c, clock_fn=clock.now_mono, wall_clock_fn=clock.now_wall, sleep_fn=clock.sleep,
+        )
+    assert res["restart_run_id"] is None
