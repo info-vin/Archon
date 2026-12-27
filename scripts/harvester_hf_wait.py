@@ -43,7 +43,7 @@ _GITHUB_HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "Archo
 _IN_FLIGHT_RUN_STATUSES = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
 
 
-def _parse_iso_utc(raw: Any) -> datetime | None:
+def _parse_iso_utc(raw: Any, *, require_tz: bool = False) -> datetime | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
     text = raw.strip()
@@ -53,7 +53,9 @@ def _parse_iso_utc(raw: Any) -> datetime | None:
         dt = datetime.fromisoformat(text)
     except ValueError:
         return None
-    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        return None if require_tz else dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _compute_hard_deadline_wall(
@@ -172,7 +174,9 @@ async def _find_today_restart_success(
     return None, next_delay, last_reason
 
 
-async def _check_hf_fully_ready(client: httpx.AsyncClient, api_url: str, internal_token: str) -> tuple[bool, str]:
+async def _check_hf_fully_ready(
+    client: httpx.AsyncClient, api_url: str, internal_token: str, *, min_started_at: datetime | None = None
+) -> tuple[bool, str]:
     health_url = f"{api_url.rstrip('/')}/health"
     try:
         resp = await client.get(health_url, timeout=10.0)
@@ -189,6 +193,12 @@ async def _check_hf_fully_ready(client: httpx.AsyncClient, api_url: str, interna
             f"health not ready (ready={payload.get('ready') if isinstance(payload, dict) else None}, "
             f"schema_valid={payload.get('schema_valid') if isinstance(payload, dict) else None})"
         )
+    if min_started_at is not None:
+        started_at = _parse_iso_utc(payload.get("started_at"), require_tz=True)
+        if started_at is None:
+            return False, "health missing, invalid, or timezone-naive started_at"
+        if started_at < min_started_at:
+            return False, f"health stale instance (started_at={started_at.isoformat()} < {min_started_at.isoformat()})"
     try:
         await verify_receipt_protocol(api_url, internal_token, http_client=client)
     except (ReceiptProbeAuthError, ReceiptProbeProtocolError):
@@ -303,6 +313,10 @@ async def wait_for_hf_ready_and_settle(
                 logger.info("Waiting for today's scheduled hf-restart.yml (%s); next check in %.0fs", reason, sleep_dur)
                 await do_sleep(sleep_dur)
 
+        min_started_at = _parse_iso_utc(restart_info["restart_completed_at"], require_tz=True) if restart_info is not None else None
+        if restart_info is not None and min_started_at is None:
+            raise ValueError("restart_info missing valid timezone-aware restart_completed_at")
+
         ready_since: float | None = None
         last_ok_mono: float | None = None
         last_ok_wall: datetime | None = None
@@ -317,7 +331,7 @@ async def wait_for_hf_ready_and_settle(
                     logger.warning("Unverified sleep/probe gap (wall=%.1fs mono=%.1fs max=%.1fs); resetting %.0fs timer.", wall_gap, mono_gap, max_gap, settle_secs)
                     ready_since = last_ok_mono = last_ok_wall = None
 
-            ok, reason = await _check_hf_fully_ready(hf_c, api_url, internal_token)
+            ok, reason = await _check_hf_fully_ready(hf_c, api_url, internal_token, min_started_at=min_started_at)
             post_wall, post_mono = now_wall().astimezone(UTC), now_mono()
             _assert_deadline_allows(hard_deadline_wall, post_wall, 0.0, "after HF readiness probe")
 

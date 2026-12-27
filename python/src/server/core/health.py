@@ -1,11 +1,13 @@
 # python/src/server/core/health.py
 import os
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from src.server.config.logfire_config import api_logger
 
 from .app_state import app_state
+
+_PROCESS_STARTED_AT: str = datetime.now(UTC).isoformat()
 
 # Cache schema check result to avoid repeated database queries
 _schema_check_cache: dict[str, Any] = {"valid": None, "checked_at": 0.0}
@@ -77,6 +79,7 @@ async def check_system_health() -> dict[str, Any]:
             "status": "initializing",
             "service": "archon-backend",
             "timestamp": datetime.now().isoformat(),
+            "started_at": _PROCESS_STARTED_AT,
             "message": "Backend is starting up, credentials loading...",
             "ready": False,
             "git_sha": git_sha,
@@ -89,6 +92,7 @@ async def check_system_health() -> dict[str, Any]:
             "status": "migration_required",
             "service": "archon-backend",
             "timestamp": datetime.now().isoformat(),
+            "started_at": _PROCESS_STARTED_AT,
             "ready": False,
             "migration_required": True,
             "message": schema_status["message"],
@@ -101,6 +105,7 @@ async def check_system_health() -> dict[str, Any]:
         "status": "healthy",
         "service": "archon-backend",
         "timestamp": datetime.now().isoformat(),
+        "started_at": _PROCESS_STARTED_AT,
         "ready": True,
         "credentials_loaded": True,
         "git_sha": git_sha,
