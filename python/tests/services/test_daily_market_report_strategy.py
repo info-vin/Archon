@@ -26,6 +26,7 @@ async def test_daily_market_report_strategy_execute_success(mock_task_service, M
     mock_handler_instance = MockContentHandler.return_value
     mock_handler_instance.blog_generator = MagicMock()
     mock_handler_instance.blog_generator.draft_daily_market_report_physical = AsyncMock(return_value="Success msg")
+    mock_task_service.update_task.return_value = (True, {"task": {"id": "test-task-123", "status": "done"}})
 
     mock_agent_service = AsyncMock()
 
@@ -72,7 +73,10 @@ async def test_blog_generator_draft_daily_market_report_physical(mock_get_prompt
     # Need to patch BaseRepository.execute_query since it executes the insert
     generator = BlogGenerator(mock_supabase)
 
+    rag_hit = (True, {"results": [{"id": "c-1", "content": "實測整合紀錄", "metadata": {"source_id": "git-case-12345678"}}]})
     with (
+        patch("src.server.services.search.rag_service.RAGService.perform_rag_query", AsyncMock(return_value=rag_hit)),
+        patch("src.server.services.librarian_service.LibrarianService.get_style_constraints", AsyncMock(return_value="")),
         patch.object(generator, "execute_query", return_value=(True, {"data": []})),
         patch.object(generator, "_evaluate_eeat_judge", AsyncMock(return_value=(88, []))),
         patch.object(generator, "_resolve_cover_url", AsyncMock(return_value="https://example.test/cover.png")),
@@ -80,7 +84,6 @@ async def test_blog_generator_draft_daily_market_report_physical(mock_get_prompt
         task_data = {
             "title": "Daily Market Intelligence (Test)",
             "description": "Raw data goes here",
-            "metadata": {"evidence_pack": ["verified source"]},
         }
         result = await generator.draft_daily_market_report_physical("task-123", task_data)
 

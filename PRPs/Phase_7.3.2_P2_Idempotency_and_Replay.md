@@ -109,3 +109,13 @@
     - `ruff check --no-cache`：**`All checks passed!`（exit `0`）**；`mypy --cache-dir=/dev/null src --ignore-missing-imports`：**`Success: no issues found in 322 source files`（exit `0`）**；`git diff --check`：通過（exit `0`）。
     - 本機隔離 Supabase（`127.0.0.1:54321`）`python -m scripts.verify_lead_receipts`：**`PASS`（exit `0`）**；五表（`lead_receipts`、`lead_receipt_items`、`token_usage`、`leads`、`archon_logs`）皆驗 `0` 筆。
 - **未驗缺口（正式未驗故維持未勾選）**：待 GitHub CI、PR 合併與正式 HF / Mac mini 部署驗證；隔離腳本內非目標 `archon_agents` 與外部 LLM/embedding/排程仍使用替身；12/27 自然跨日排程與完整 ROI 仍待實測。
+
+## 2026-12-27　`#695` 正式部署現況與本機工作樹更新（P2.1 維持未勾選）
+
+- **正式環境已部署與實查事實（`58d925c0`）**：
+  - PR `#695` 已合併至 `dev/twins`（`58d925c0`），CI run `52042876236` 通過；HF 部署 run `52043509312` 與 Mac mini 24 檔已完成部署；正式端 `/internal/leads/receipt-status` 與 `/internal/leads/run-audit` 均回傳 HTTP `200`。
+  - 12/26 舊 `pending` 批次**尚未結案**。
+  - `2026-12-27` `hf-restart.yml` schedule run `52045553999` 排定 `07:21` CST，`10:38:42` 建立、`10:38:50` 開跑、`10:38:51` restart API 成功、`10:38:52` 完成。建立前延遲 3 小時 17 分 42 秒，建立至 job 啟動 8 秒。workflow 未測 `/health` ready，且不能宣稱 ~3h 延遲全為 runner 排隊。
+- **本機工作樹實作（未部署，隔離測試已驗）**：
+  - 新增 `scripts/harvester_schedule_ssot.py`（純標準庫共用 `07:21` cron 解析與 `900s`/`1200s`/`12:50` SSOT，`python -IB` 可執行）與 `scripts/harvester_hf_wait.py`，並接線 `scripts/mac_run_harvester.py`、`scripts/grok_vm_lead_harvester.py`、`scripts/harvester_config.py`：針對排程 `--run` 強制落實（禁 `.env`/參數繞過 `900s`、禁 `NaN`/`inf`）「當日 `hf-restart.yml` schedule `Perform Action` 成功 → 實際 `/health` (`ready=True` 且 `schema_valid=True`) + `receipt-status` 協議成功起計滿 900s → 每次探測前後與返回前以最新 wall clock 截止、過長休眠/未檢查重計 900s、權限/協議錯立停 → mini 12:50 關機前安全界線不睡過關機」，手動對帳（`--isolate-pending`、`--resume-unsent`、`--close-isolated-batch`）不受影響；未改 HF cron 亦未啟用 Pause。
+- **正式未驗缺口**：12/26 舊 `pending` 結案、新版等待就緒機制部署至 mini 後之自然跨日實跑、DB/下游/用量對帳與 ROI 實測均未完成，故 `P2.1` 與上方未驗清單維持 `[ ]`。

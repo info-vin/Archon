@@ -154,3 +154,37 @@ async def test_update_returns_the_repository_error_and_swallows_exceptions(broad
     assert ok is False
     assert "db down" in result["error"]
     broadcast.assert_not_awaited()
+
+
+async def test_update_persists_and_merges_metadata_without_exposing_external_api(broadcast: AsyncMock) -> None:
+    from src.server.schemas.projects import UpdateTaskRequest
+
+    service = _service(
+        task={"id": "task-1", "status": "doing", "metadata": {"origin": "scheduler", "keep": 1}},
+        update_row={"id": "task-1", "status": "done"},
+    )
+    audit = {"final_score": 92, "min_score": 85, "passed": True}
+    ok, _ = await update_task_logic(
+        service,
+        "task-1",
+        {"status": "done", "metadata": {"quality_audit": audit, "held_for_review": False}},
+    )
+    assert ok is True
+    payload = _update_payload(service)
+    assert payload["status"] == "done"
+    assert payload["metadata"] == {
+        "origin": "scheduler",
+        "keep": 1,
+        "quality_audit": audit,
+        "held_for_review": False,
+    }
+
+    bad_meta = _service()
+    ok_bad, res_bad = await update_task_logic(bad_meta, "task-1", {"metadata": "not-a-dict"})  # type: ignore[typeddict-item]
+    assert ok_bad is False
+    assert "metadata" in res_bad["error"].lower()
+
+    # External API UpdateTaskRequest must NOT allow arbitrary metadata overwrite
+    assert "metadata" not in UpdateTaskRequest.model_fields
+    req = UpdateTaskRequest.model_validate({"title": "Safe", "metadata": {"evil": True}})
+    assert "metadata" not in req.model_dump()

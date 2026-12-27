@@ -2,7 +2,7 @@
 
 [返回 Phase 7.3 索引](Phase_7.3_Four_Node_Workflow_and_Regression_Gates.md) · [歷史紀錄](archive/Phase_7.3_History_20261224.md)
 
-**狀態**　2026-12-25。P0.1（免費範圍）、P0.2、P0.4 已結案。付費多代理模型仍未授權。P0.3 已完成 26 項隔離故障恢復測試，mini 自動採集已觀察兩日。12/23 手動補採不計入三日。
+**狀態**　2026-12-27。P0.1（免費範圍）、P0.2、P0.4 已結案。付費多代理模型仍未授權。P0.3 正式端已合併 `#695`（`58d925c0`）並部署 HF 與 mini 24 檔，惟 12/26 舊 `pending` 未結案且 12/27 自動等待就緒機制已於本機工作樹補齊（未部署），故 P0.3 維持未勾選。12/23 手動補採不計入三日。
 
 | 待辦 | 實作位置與邊界 | A 必須達成 | B 必須保留或拒絕 |
 |---|---|---|---|
@@ -44,6 +44,17 @@ mini 的 LaunchAgent 退出 0，07:21 啟動，07:25:12 完成。兩批各收到
 ### 2026-12-25　第三日升量設定
 
 依使用者決定，12/26 07:21 起以 mini 私有設定 HARVESTER_MAX_TOTAL_JOBS=50 限制本輪採集量，維持單工、每批 10、逾時 180 秒。升量持續至另行調整。原 trial-a0b23cc0 目錄內僅更新 mac_run_harvester.py，SHA-256 為 ecf180cab23ac8c6510184e01a71f5033c13842592f64772ee31709d3fecd29b，原檔備份在 ~/archon-harvester/runner-before-50-20261225.py。沿用 02a99fdd 的共用載入器，未指定上限時依關鍵字數 × 每頁上限 × 頁數推算（目前 4 × 32 × 3 = 384），故升量期間須保留明確上限。已攔截實機 exec 並驗證載入器讀得 50，未啟動採集。第三日自動結果與重啟續跑仍待驗。
+
+### 2026-12-27　正式現況與本機工作樹分離紀錄（P0.3 維持未勾選）
+
+- **正式環境已查事實（`58d925c0`）**：
+  - PR `#695` 合併至 `dev/twins`（`58d925c0`），CI run `52042876236` 通過；HF 部署 run `52043509312` 與 Mac mini 24 檔已部署；正式端 `/internal/leads/receipt-status` 與 `/internal/leads/run-audit` 皆回傳 HTTP `200`；12/26 舊 `pending` 批次仍未結案。
+  - `2026-12-27` `hf-restart.yml` schedule run `52045553999` 排定台北時間 `07:21`，實測於 `10:38:42` 建立、`10:38:50` 開跑、`10:38:51` restart API（`Perform Action`）成功、`10:38:52` 完成。建立前延遲 3 小時 17 分 42 秒，建立至 job 啟動 8 秒。該 workflow 未驗證 `/health` ready，且現有證據不能宣稱約 3 小時延遲全為 runner 排隊。
+  - `hf-pause.yml` 為手動停用狀態，HF 舊實例在當日重啟前可能持續回 `200`。
+- **本機工作樹實作與隔離測試（未 commit／未部署）**：
+  - 依使用者明訂規格「mini 等當日 HF 實際就緒後 15 分鐘才採集」，保留單一 `07:21` LaunchAgent（啟動等待，非固定 `07:36`）、`harvester.lock` 互斥、SQLite journal 與人工對帳模式，不改 HF cron 亦不啟用 Pause。
+  - 新增 `scripts/harvester_schedule_ssot.py`（純標準庫共用 `hf-restart.yml` cron 解析與 `900s`／`1200s`／`12:50` SSOT，維持 `python -IB` 可執行）與 `scripts/harvester_hf_wait.py`，並接線 `scripts/mac_run_harvester.py`、`scripts/grok_vm_lead_harvester.py` 與 `scripts/harvester_config.py`：僅於排程 `--run` 強制啟用（禁止 `.env` 或排程參數繞過 `900s`、拒收 `NaN`/`inf`），先免憑證查詢公開 repo `info-vin/Archon` 當日 `hf-restart.yml` `schedule` run 之 `Perform Action` 步驟成功（含限速退避、跨 UTC／台北日比對、排除舊／手動／重複 run），再以實際 `/health`（`ready=True` 且 `schema_valid=True`）與 `receipt-status` 協議成功起計滿 `900s`、探測前後與返回前皆以最新 wall clock 嚴格截止、過長未檢查或休眠跳時重計 `900s`、401/403／協議錯立即停止，並嚴守 mini `12:50` 關機前安全界線（絕不睡過關機、超時不發送）；手動對帳模式不受影響。
+- **正式未驗缺口**：本機工作樹尚未合併部署至 Mac mini，12/26 舊 `pending` 結案、實機跨日延遲等待與關機界線保護均尚未於正式機驗證，故 `P0.3` 維持 `[ ]`。
 
 ## 104 交接與回切
 
