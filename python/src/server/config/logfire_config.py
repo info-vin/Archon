@@ -15,8 +15,10 @@ Usage:
         safe_set_attribute(span, "key", "value")
 """
 
+import hashlib
 import logging
 import os
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -200,14 +202,7 @@ class NoOpSpan:
 
 
 def safe_set_attribute(span: Any, key: str, value: Any) -> None:
-    """
-    Safely set a span attribute.
-
-    Args:
-        span: Span object (from safe_span or logfire.span)
-        key: Attribute key
-        value: Attribute value
-    """
+    """Safely set a span attribute."""
     if hasattr(span, "set_attribute"):
         try:
             span.set_attribute(key, value)
@@ -216,13 +211,7 @@ def safe_set_attribute(span: Any, key: str, value: Any) -> None:
 
 
 def safe_record_exception(span: Any, exception: Exception) -> None:
-    """
-    Safely record an exception on a span.
-
-    Args:
-        span: Span object
-        exception: Exception to record
-    """
+    """Safely record an exception on a span."""
     if hasattr(span, "record_exception"):
         try:
             span.record_exception(exception)
@@ -231,13 +220,7 @@ def safe_record_exception(span: Any, exception: Exception) -> None:
 
 
 def safe_logfire_info(message: str, **kwargs: Any) -> None:
-    """
-    Safely call logfire.info if available.
-
-    Args:
-        message: Log message
-        **kwargs: Additional log data
-    """
+    """Safely call logfire.info if available."""
     if _logfire_enabled and logfire:
         try:
             logfire.info(message, **kwargs)
@@ -246,13 +229,7 @@ def safe_logfire_info(message: str, **kwargs: Any) -> None:
 
 
 def safe_logfire_error(message: str, **kwargs: Any) -> None:
-    """
-    Safely call logfire.error if available.
-
-    Args:
-        message: Log message
-        **kwargs: Additional log data
-    """
+    """Safely call logfire.error if available."""
     if _logfire_enabled and logfire:
         try:
             logfire.error(message, **kwargs)
@@ -261,13 +238,7 @@ def safe_logfire_error(message: str, **kwargs: Any) -> None:
 
 
 def safe_logfire_warning(message: str, **kwargs: Any) -> None:
-    """
-    Safely call logfire.warning if available.
-
-    Args:
-        message: Log message
-        **kwargs: Additional log data
-    """
+    """Safely call logfire.warning if available."""
     if _logfire_enabled and logfire:
         try:
             logfire.warning(message, **kwargs)
@@ -276,18 +247,92 @@ def safe_logfire_warning(message: str, **kwargs: Any) -> None:
 
 
 def safe_logfire_debug(message: str, **kwargs: Any) -> None:
-    """
-    Safely call logfire.debug if available.
-
-    Args:
-        message: Log message
-        **kwargs: Additional log data
-    """
+    """Safely call logfire.debug if available."""
     if _logfire_enabled and logfire:
         try:
             logfire.debug(message, **kwargs)
         except Exception:
             pass
+
+
+SAFE_ERROR_CODE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+class SafeDiagnosticError(Exception):
+    """Sanitized chain-free diagnostic exception carrying no raw upstream message or payload."""
+
+
+def extract_safe_error_code(exc: BaseException) -> str | None:
+    """Extract a safe short error code or HTTP status code from a single exception."""
+    raw_code = getattr(exc, "code", None)
+    if raw_code is not None:
+        code_str = str(raw_code).strip()
+        if SAFE_ERROR_CODE_RE.match(code_str):
+            return code_str
+    for attr in ("status", "status_code"):
+        status_val = getattr(exc, attr, None)
+        if isinstance(status_val, int) and not isinstance(status_val, bool) and status_val > 0:
+            return f"HTTP_{status_val}"
+    resp_status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(resp_status, int) and not isinstance(resp_status, bool):
+        return f"HTTP_{resp_status}"
+    return None
+
+
+def extract_safe_error_meta(
+    exc: BaseException,
+    *,
+    context_wrapper_types: tuple[type[BaseException], ...] = (),
+) -> tuple[str, str]:
+    """Walk explicit __cause__ chain for DB/HTTP error type and code without chasing unrelated __context__."""
+    seen: set[int] = set()
+    curr: BaseException | None = exc
+    best_exc: BaseException = exc
+    while curr is not None and id(curr) not in seen:
+        seen.add(id(curr))
+        code = extract_safe_error_code(curr)
+        if code is not None:
+            return type(curr).__name__, code
+        best_exc = curr
+        if curr.__cause__ is not None:
+            curr = curr.__cause__
+        elif (
+            context_wrapper_types
+            and not curr.__suppress_context__
+            and curr.__context__ is not None
+            and isinstance(curr, context_wrapper_types)
+        ):
+            curr = curr.__context__
+        else:
+            break
+    return type(best_exc).__name__, "unknown"
+
+
+def summarize_log_id(value: str | None) -> str:
+    """Return a fixed-format, control-char-free digest summary for untrusted identifiers."""
+    if not value:
+        return "-"
+    digest = hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()[:12]
+    return f"sha256:{digest}(len={len(value)})"
+
+
+def sanitize_log_label(value: str) -> str:
+    """Return value if it is a safe short token, otherwise its deterministic digest summary."""
+    return value if SAFE_ERROR_CODE_RE.match(value) else summarize_log_id(value)
+
+
+def build_safe_exc_info(
+    exc: BaseException,
+    *,
+    summary: str,
+    exc_cls: type[Exception] = SafeDiagnosticError,
+) -> tuple[type[BaseException], BaseException, Any]:
+    """Build a chain-free, raw-message-free exc_info tuple preserving the original traceback."""
+    safe_exc = exc_cls(summary)
+    safe_exc.__cause__ = None
+    safe_exc.__context__ = None
+    safe_exc.__suppress_context__ = True
+    return (exc_cls, safe_exc, exc.__traceback__)
 
 
 # Pre-configured loggers for different components
@@ -323,4 +368,11 @@ __all__ = [
     "embedding_logger",
     "NoOpSpan",
     "LOGFIRE_AVAILABLE",
+    "SAFE_ERROR_CODE_RE",
+    "SafeDiagnosticError",
+    "extract_safe_error_code",
+    "extract_safe_error_meta",
+    "summarize_log_id",
+    "sanitize_log_label",
+    "build_safe_exc_info",
 ]

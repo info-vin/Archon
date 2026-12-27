@@ -29,6 +29,26 @@ if TYPE_CHECKING:
 logger = logging.getLogger("grok_vm_lead_harvester")
 
 
+class ReceiptProbeError(RuntimeError):
+    """Base fail-fast error raised when /internal/leads/receipt-status protocol probe fails."""
+
+
+class ReceiptProbeUnavailableError(ReceiptProbeError):
+    """Raised when the receipt store or backend returns 503/5xx during the protocol probe."""
+
+
+class ReceiptProbeAuthError(ReceiptProbeError):
+    """Raised when internal token authentication/permission fails (401/403) during the probe."""
+
+
+class ReceiptProbeRateLimitError(ReceiptProbeError):
+    """Raised when the receipt protocol probe is rate-limited (HTTP 429)."""
+
+
+class ReceiptProbeProtocolError(ReceiptProbeError):
+    """Raised when the backend lacks or violates the lead-receipts-v1 protocol contract."""
+
+
 def _is_retryable_http_error(exc: Exception) -> bool:
     """Return True for transient gateway errors (502/503/504) or connection drops."""
     if isinstance(exc, httpx.HTTPStatusError):
@@ -298,9 +318,28 @@ async def verify_receipt_protocol(
 
     async def _probe(client: httpx.AsyncClient) -> None:
         resp = await client.post(endpoint, json=probe, headers=headers)
+        if resp.status_code in (401, 403):
+            raise ReceiptProbeAuthError(
+                f"Receipt protocol probe authentication/permission failed (HTTP {resp.status_code})"
+            )
+        if resp.status_code == 429:
+            raise ReceiptProbeRateLimitError(
+                "Receipt protocol probe rate-limited by backend (HTTP 429)"
+            )
+        if resp.status_code == 503 or 500 <= resp.status_code < 600:
+            raise ReceiptProbeUnavailableError(
+                f"Receipt store or backend unavailable during protocol probe (HTTP {resp.status_code})"
+            )
         if resp.status_code != 200:
-            raise RuntimeError(f"Backend does not support {RECEIPT_PROTOCOL_VERSION} protocol (HTTP {resp.status_code})")
-        body = resp.json()
+            raise ReceiptProbeProtocolError(
+                f"Backend does not support {RECEIPT_PROTOCOL_VERSION} protocol (HTTP {resp.status_code})"
+            )
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise ReceiptProbeProtocolError(
+                f"Backend does not support {RECEIPT_PROTOCOL_VERSION} protocol (invalid JSON)"
+            ) from exc
         if (
             not isinstance(body, dict)
             or body.get("protocol_version") != RECEIPT_PROTOCOL_VERSION
@@ -310,7 +349,7 @@ async def verify_receipt_protocol(
             or body.get("status") != "not_found"
             or body.get("response") is not None
         ):
-            raise RuntimeError(f"Backend does not support {RECEIPT_PROTOCOL_VERSION} protocol")
+            raise ReceiptProbeProtocolError(f"Backend does not support {RECEIPT_PROTOCOL_VERSION} protocol")
 
     if http_client is not None:
         await _probe(http_client)

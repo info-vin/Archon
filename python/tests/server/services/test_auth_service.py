@@ -1,6 +1,8 @@
+import logging
 from unittest.mock import MagicMock
 
 import pytest
+from postgrest.exceptions import APIError
 
 from src.server.services.auth_service import AuthService, UserProfileUpdateDTO
 
@@ -79,6 +81,76 @@ def test_create_user_by_admin_auth_failed(auth_service, mock_supabase):
             password="secretpassword",
             name="Fail User",
         )
+
+
+def test_create_user_by_admin_profile_upsert_false_raises_and_logs_safely(auth_service, mock_supabase, caplog):
+    mock_user = MagicMock()
+    mock_user.id = "new-user-id"
+    mock_supabase.auth.admin.create_user.return_value = MagicMock(user=mock_user)
+    mock_supabase.table.return_value.upsert.return_value = MagicMock()
+    auth_service.execute_query = MagicMock(return_value=(False, {"error": "raw-profile-secret-111"}))
+
+    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="Failed to persist admin user profile"):
+        auth_service.create_user_by_admin(
+            email="test@example.com",
+            password="secretpassword",
+            name="Test User",
+        )
+
+    assert "raw-profile-secret-111" not in caplog.text
+    assert any(
+        "Admin user creation failed" in r.getMessage()
+        and r.exc_info is not None
+        and r.exc_info[1].__cause__ is None
+        and r.exc_info[2] is not None
+        for r in caplog.records
+    )
+
+
+def test_create_user_by_admin_real_execute_query_error_raises_without_logging_raw_secret(
+    auth_service, mock_supabase, caplog
+):
+    mock_user = MagicMock()
+    mock_user.id = "new-user-id"
+    mock_supabase.auth.admin.create_user.return_value = MagicMock(user=mock_user)
+    mock_supabase.table.return_value.upsert.return_value.execute.side_effect = APIError(
+        {"code": "42501", "message": "raw-db-secret-token-222"}
+    )
+
+    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="Failed to persist admin user profile"):
+        auth_service.create_user_by_admin(
+            email="test@example.com",
+            password="secretpassword",
+            name="Test User",
+        )
+
+    assert "raw-db-secret-token-222" not in caplog.text
+    repo_records = [r for r in caplog.records if "Repository query failed" in r.getMessage()]
+    assert len(repo_records) == 1
+    assert "error_type=APIError" in repo_records[0].getMessage()
+    assert "error_code=42501" in repo_records[0].getMessage()
+    assert repo_records[0].exc_info is not None and repo_records[0].exc_info[2] is not None
+
+
+def test_create_user_by_admin_auth_exception_logs_safely(auth_service, mock_supabase, caplog):
+    mock_supabase.auth.admin.create_user.side_effect = RuntimeError("raw-auth-secret-333")
+
+    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError):
+        auth_service.create_user_by_admin(
+            email="fail@example.com",
+            password="secretpassword",
+            name="Fail User",
+        )
+
+    assert "raw-auth-secret-333" not in caplog.text
+    assert any(
+        "Admin user creation failed" in r.getMessage()
+        and "error_type=RuntimeError" in r.getMessage()
+        and r.exc_info is not None
+        and r.exc_info[1].__cause__ is None
+        and r.exc_info[2] is not None
+        for r in caplog.records
+    )
 
 
 def test_register_user(auth_service):

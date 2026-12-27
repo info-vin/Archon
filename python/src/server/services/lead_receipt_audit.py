@@ -10,7 +10,6 @@ from fastapi import HTTPException
 
 from ..auth.internal_auth import TERMINAL_RECEIPT_ITEM_STATUSES
 from ..repositories.lead_receipt_repository import (
-    LeadReceiptUnavailableError,
     list_receipt_items,
     list_run_receipts,
     list_run_token_usage,
@@ -25,7 +24,7 @@ from .lead_receipt_validation import (
     validate_failed_items_contract,
     validate_model_usage_summary,
 )
-from .lead_receipts import compute_payload_hash
+from .lead_receipts import compute_payload_hash, log_receipt_store_failure
 from .token_usage_service import ReceiptUsageTracker
 
 _PRE_LLM_STAGES = frozenset(("dedup_existing_url", "layer1_5_hard_filter"))
@@ -307,12 +306,17 @@ async def build_run_reconciliation_report(
     run_id: str,
 ) -> dict[str, Any]:
     """Read-only reconciliation report aggregating receipts, items, downstream count, and token usage."""
+    op = "supabase_factory"
     try:
         supabase = supabase_factory()
+        op = "list_run_receipts"
         receipts = await asyncio.to_thread(list_run_receipts, supabase, run_id)
+        op = "list_receipt_items"
         items = await asyncio.to_thread(list_receipt_items, supabase, "ingest", run_id, None)
+        op = "list_run_token_usage"
         usage_rows = await asyncio.to_thread(list_run_token_usage, supabase, run_id)
-    except LeadReceiptUnavailableError as exc:
+    except Exception as exc:
+        log_receipt_store_failure(operation=op, action="run-audit", run_id=run_id, exc=exc)
         raise HTTPException(status_code=503, detail="Lead receipt store unavailable") from exc
 
     ingest_receipts = [r for r in receipts if r.get("action") == "ingest"]

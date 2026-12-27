@@ -2,8 +2,13 @@ from typing import Any
 
 from supabase import Client
 
-from ..config.logfire_config import get_logger
-from ..services.client_manager import get_supabase_client
+from ..config.logfire_config import (
+    build_safe_exc_info,
+    extract_safe_error_meta,
+    get_logger,
+    summarize_log_id,
+)
+from ..services.client_manager import create_supabase_auth_client, get_supabase_client
 
 logger = get_logger(__name__)
 
@@ -12,14 +17,19 @@ class BaseRepository:
     def __init__(self, supabase_client: Client | None = None):
         self.supabase_client = supabase_client or get_supabase_client()
         self._token: str | None = None
+        self._has_isolated_user_client = False
 
     def set_user_context(self, token: str) -> "BaseRepository":
         """
         注入使用者的 JWT Token，確保後續查詢能觸發資料庫層的 RLS。
+        首次切換身分一律改用獨立不快取 Client，避免污染共用或外部傳入的 service_role Client。
         """
         if token:
             self._token = token
-            # 物理加固：更新 Supabase Client 的 Authorization 標頭
+            if not getattr(self, "_has_isolated_user_client", False):
+                self.supabase_client = create_supabase_auth_client()
+                self._has_isolated_user_client = True
+            # 物理加固：更新獨立 Supabase Client 的 Authorization 標頭
             self.supabase_client.postgrest.auth(token)
         return self
 
@@ -80,5 +90,16 @@ class BaseRepository:
                     continue
                 break
 
-        logger.error(f"{error_context}: {str(last_exception)}")
+        if last_exception is not None:
+            error_type, error_code = extract_safe_error_meta(last_exception)
+            logger.error(
+                "Repository query failed: context=%s error_type=%s error_code=%s",
+                summarize_log_id(error_context),
+                error_type,
+                error_code,
+                exc_info=build_safe_exc_info(
+                    last_exception,
+                    summary=f"operation=execute_query error_type={error_type} error_code={error_code}",
+                ),
+            )
         return False, {"error": f"{error_context}: {str(last_exception)}"}
