@@ -57,7 +57,7 @@
   - **HF 部署**：run `51747110176`（`62408ea4`）`/health` 回傳 `ready=true`、`schema_valid=true`。
   - **Mac mini 部署**：`trial-62408ea4` 四檔 SHA256 一致、真實 `verify_receipt_protocol`（`not_found`）通過；備份於 `~/archon-harvester/backups/20261225T072945Z`；LaunchAgent 為 `waiting`（`07:21`、`HARVESTER_MAX_TOTAL_JOBS=50`、`HARVESTER_AUTO_REPLAY=true`），未手跑採集。
 
-## P2.1-C　12/26 事件復盤、逐筆持久化、失敗結案與跨日續跑（離線已驗，待套用 SQL 與部署）
+## P2.1-C　12/26 事件復盤、逐筆持久化、失敗結案與跨日續跑（12/26 階段紀錄）
 
 - **12/26 第 3 批問題定位**：第 3 批 10 筆中有 9 筆業務淘汰、1 筆 Judge 技術失敗，服務端依 G13 回傳 HTTP `503`，但 `lead_receipts` 停留在 `status='pending'`，且無逐筆狀態表與失敗結案機制，導致後續 20 筆未送且跨日/重啟持續遭 `pending` 與 `replay_blocked=1` 阻擋。
 - **本輪實作範圍（HEAD `8ec68fe2` 工作樹）**：
@@ -77,9 +77,9 @@
     - `mypy src --ignore-missing-imports`：**`Success: no issues found in 321 source files`（`MYPY4B_EXIT=0`）**。
     - `phase_audit.py --offline`：**通過（`PHASE_AUDIT4B_EXIT=0`）**。
   - **Codex 隔離實庫驗證紀錄（本機 `127.0.0.1:54321`，非正式環境）**：於 4b 前由 Codex 對本機隔離 Supabase 實測重跑 `20261226_lead_receipt_items_and_usage_correlation.sql` migration 兩次（冪等無誤）並執行 `PYTHONPATH=python python/.venv/bin/python -m scripts.verify_lead_receipts` `PASS`、五表（`lead_receipts`、`lead_receipt_items`、`token_usage`、`leads`、`archon_logs`）資料清零；該隔離庫僅建置該 5 張表（無 `archon_agents`），且腳本內針對 `agent_registry.get_agent_config`、`JobBoardService._fetch_excluded_companies`/`_get_crawler_config`、`decisions_client.classify_choice`、`LeadEvaluator.generate_llm_response`、`embedding_service.create_embedding`、`StatsService.add_agent_action_log` 及 `scheduler_service` 皆使用離線／記憶體服務替身，**不等同於正式環境驗收**。
-- **未驗缺口（正式未驗故維持未勾選）**：尚未執行正式 Supabase SQL migration、尚未執行正式環境 HF 部署與 Mac mini 實機續跑／對帳觀察，且離線測試主要使用 `_InMemorySupabase`、`_FakeSupabase`、SQLite、`httpx.ASGITransport` 及上述服務替身。
+- **12/26 當輪未驗項目，後續進度見下方 12/27 紀錄**：尚未執行正式 Supabase SQL migration、尚未執行正式環境 HF 部署與 Mac mini 實機續跑／對帳觀察，且離線測試主要使用 `_InMemorySupabase`、`_FakeSupabase`、SQLite、`httpx.ASGITransport` 及上述服務替身。
 
-## P2.1-D　舊 `pending` 顯式人工隔離與既存未送 items 安全續跑（`fix/p2-pending-isolation` 離線已驗，待實機副本驗收）
+## P2.1-D　舊 `pending` 顯式人工隔離與既存未送 items 安全續跑（12/26 階段紀錄）
 
 - **背景與前置事實**：PR #691（`64290830aaf8e6770b8ae64bc42a9df59648bf8a`）已合併至 `dev/twins` 並由正式端完成 Supabase SQL migration 與 HF `64290830` `/health` + `run-audit`／`receipt-status` 驗證；Mac mini 已部署 `trial-64290830`（`waiting`、`07:21`）。惟既有 `harvest.sqlite3` 中原 12/26 第 3 批仍為 `status='pending'`、`response=NULL`，在禁止盲重送的前提下會阻擋同 run 剩餘未送 items 及隔日採集。
 - **本輪實作範圍（`fix/p2-pending-isolation` 工作樹，不改後端或雲端 Schema）**：
@@ -91,9 +91,9 @@
   - **5c 離線門禁與實測（`/private/tmp/archon-p2.8Mte3w/*5c.{log,exit}`）**：
     - `pytest`（15 檔含 `test_p2_pending_isolation.py` 5b/5c 反例：普通排程 `run_harvester` 進入已隔離 run 中斷 `not_found` 時 `0` 重送）：詳見 `pytest5c.{log,exit}`。
     - `ruff check`、`mypy src`、`grok_vm_lead_harvester.py --help`、`mac_run_harvester.py --plist`、`phase_audit.py --offline`：詳見 `ruff5c` / `mypy5c` / `cli5c` / `phase_audit5c.{log,exit}`。
-- **未驗缺口（正式未驗故維持未勾選）**：尚未正式部署 `fix/p2-pending-isolation` 至 Mac mini，亦未在線上實際執行隔離與續送入庫／對帳結案。
+- **12/26 當輪未驗項目，後續進度見下方 12/27 紀錄**：尚未正式部署 `fix/p2-pending-isolation` 至 Mac mini，亦未在線上實際執行隔離與續送入庫／對帳結案。
 
-## P2.1-E　P2 總結性審查收尾（`fix/p2-review-closure` Round 6b 離線已驗，待隔離實庫與部署審查）
+## P2.1-E　P2 總結性審查收尾（12/26 階段紀錄）
 
 - **TDD RED 基線（改動實作前實測）**：於 `/private/tmp/archon-p2.8Mte3w/pytest6_red.{log,exit}` 留存四組回歸測試 RED 實測：**`6 failed, 2 passed, 2 warnings in 0.49s`（`PYTEST6_RED_EXIT=1`）**。
 - **本輪實作範圍（`fix/p2-review-closure`，基底 `de76abb8`，Round 6b 合併前複查修正）**：
@@ -108,14 +108,14 @@
     - 完整 16 檔回歸 `pytest`：**`270 passed, 6 warnings in 26.47s`（exit `0`）**。
     - `ruff check --no-cache`：**`All checks passed!`（exit `0`）**；`mypy --cache-dir=/dev/null src --ignore-missing-imports`：**`Success: no issues found in 322 source files`（exit `0`）**；`git diff --check`：通過（exit `0`）。
     - 本機隔離 Supabase（`127.0.0.1:54321`）`python -m scripts.verify_lead_receipts`：**`PASS`（exit `0`）**；五表（`lead_receipts`、`lead_receipt_items`、`token_usage`、`leads`、`archon_logs`）皆驗 `0` 筆。
-- **未驗缺口（正式未驗故維持未勾選）**：待 GitHub CI、PR 合併與正式 HF / Mac mini 部署驗證；隔離腳本內非目標 `archon_agents` 與外部 LLM/embedding/排程仍使用替身；12/27 自然跨日排程與完整 ROI 仍待實測。
+- **12/26 當輪未驗項目，後續進度見下方 12/27 紀錄**：待 GitHub CI、PR 合併與正式 HF / Mac mini 部署驗證；隔離腳本內非目標 `archon_agents` 與外部 LLM/embedding/排程仍使用替身；12/27 自然跨日排程與完整 ROI 仍待實測。
 
-## 2026-12-27　`#695` 正式部署現況與本機工作樹更新（P2.1 維持未勾選）
+## 2026-12-27　正式回執與下游對帳（P2.1 待驗）
 
-- **正式環境已部署與實查事實（`58d925c0`）**：
+- **前版基準與排程調查**
   - PR `#695` 已合併至 `dev/twins`（`58d925c0`），CI run `52042876236` 通過；HF 部署 run `52043509312` 與 Mac mini 24 檔已完成部署；正式端 `/internal/leads/receipt-status` 與 `/internal/leads/run-audit` 均回傳 HTTP `200`。
   - 12/26 舊 `pending` 批次**尚未結案**。
   - `2026-12-27` `hf-restart.yml` schedule run `52045553999` 排定 `07:21` CST，`10:38:42` 建立、`10:38:50` 開跑、`10:38:51` restart API 成功、`10:38:52` 完成。建立前延遲 3 小時 17 分 42 秒，建立至 job 啟動 8 秒。workflow 未測 `/health` ready，且不能宣稱 ~3h 延遲全為 runner 排隊。
-- **本機工作樹實作（未部署，隔離測試已驗）**：
-  - 新增 `scripts/harvester_schedule_ssot.py`（純標準庫共用 `07:21` cron 解析與 `900s`/`1200s`/`12:50` SSOT，`python -IB` 可執行）與 `scripts/harvester_hf_wait.py`，並接線 `scripts/mac_run_harvester.py`、`scripts/grok_vm_lead_harvester.py`、`scripts/harvester_config.py`：針對排程 `--run` 強制落實（禁 `.env`/參數繞過 `900s`、禁 `NaN`/`inf`）「當日 `hf-restart.yml` schedule `Perform Action` 成功 → 實際 `/health` (`ready=True` 且 `schema_valid=True`) + `receipt-status` 協議成功起計滿 900s → 每次探測前後與返回前以最新 wall clock 截止、過長休眠/未檢查重計 900s、權限/協議錯立停 → mini 12:50 關機前安全界線不睡過關機」，手動對帳（`--isolate-pending`、`--resume-unsent`、`--close-isolated-batch`）不受影響；未改 HF cron 亦未啟用 Pause。
+- **正式部署**　版本與啟動條件見 [P0.3](Phase_7.3.0_P0_Regression_and_Harvest.md)。`ec7a9941` 的回執探測回 HTTP 200、`lead-receipts-v1`、`not_found`。稽核 `run-2026-12-26-9d1c06e8-e84a-4f74-ac10-0f8acae3516e` 回 HTTP 200，部署前後均為 `pending`，唯一已存名單 1 筆、下游觸發 1 次。未重送或變更舊批次。
+  - 已驗證排程等待與手動對帳入口分離，隔離測試不計為自然採集。
 - **正式未驗缺口**：12/26 舊 `pending` 結案、新版等待就緒機制部署至 mini 後之自然跨日實跑、DB/下游/用量對帳與 ROI 實測均未完成，故 `P2.1` 與上方未驗清單維持 `[ ]`。

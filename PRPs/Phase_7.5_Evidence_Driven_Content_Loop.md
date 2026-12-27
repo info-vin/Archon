@@ -1,6 +1,6 @@
 # Phase 7.5: 證據驅動內容閉環（Evidence-Driven Content Loop）PRP
 
-**Status**: In Progress — Wave 1–3 核心與 3 篇人工發布已完成；12/26 證據門禁／Token 計量／`generation_metadata` 追溯缺口已於本機工作樹修復（未部署，2 天零無證據生成尚未於正式環境驗證）
+**Status**: In Progress — HF 已部署證據門禁、Token 計量與來源追溯，3 篇歷史人工發布已驗，正式新版仍待兩天觀察。
 **Date**: 2026-12-27（原案 2026-12-25）
 **Related SSOT**: 延續 [Phase_7.4_Unified_Report_Quality_Gates.md](./Phase_7.4_Unified_Report_Quality_Gates.md)（不重複定義報告門禁，直接復用 `Keep-Better`、`layer2_used` 與 `quality_audit` 契約）  
 **Evidence Base**: 雲端 Supabase（`blog_posts` 最新 10 篇、`archon_sources` 10 筆、`archon_crawled_pages` 32 筆、`token_usage` 近 30 天 4,789 筆）× 本機 `git log`（153 commits → 22 個高訊號候選）× `GuardrailService` 實測
@@ -151,16 +151,18 @@ flowchart LR
 
 ---
 
-## 10. 2026-12-27 正式稽核與本機修復紀錄（分開本機／正式，維持未結案）
+## 10. 2026-12-27 正式稽核與部署紀錄
 
 - **正式環境已查事實**：
   - 3 篇人工發布文章（`f94317ba...`、`70caf16f...`、`f29b810e...`）與 3 組 `git-case-*` 及 `case-*` embedding 已實查確認存在。
   - `2026-12-26` 實查 `6178a6b4`（`draft`、`43` 分）其 `generation_metadata` 僅含 `quality_audit`，缺乏來源引用、task／lead 與 Token 用量關聯，無法倒推無證據或零花費；原 `has_grounded_evidence_pack` 亦會誤接受空 `[RAG]:`、裸 `git-case-`、不存在 `source_id` 與任意 metadata。
+  - 12/27 15:36 台北時間唯讀對帳，當天 `blog_posts` 新增及更新各 0 筆，行銷任務 0 筆。`archon_logs` 最近一次 `bob_market_report` 完成於 12/26 11:59:59。今日 `token_usage` 僅見 NexusOracle、TTS，沒有可對帳的新版文章樣本。這段期間不列為證據門禁通過。
+  - `scheduler_service.trigger_lead_downstream_events` 觸發 Bob，`leads_patrol.run_market_report` 依合格名單建立文章任務。16:18 的 Daily Executive Summary 獨立排程，無法代替文章驗收。
   - 連續 2 天正式觀察期「無證據零起稿／零生成 Token」**尚未驗證**。
-- **本機工作樹修復與隔離測試（未 commit／未部署）**：
+- **已部署的修復與隔離測試**　PR #696 合併後，HF 已升至 #697（`ec7a9941`）。
   - **嚴格證據門禁（`blog_evidence.py`、`blog_research_audit.py`、`blog_generator.py`、`dispatcher.py`）**：`has_grounded_evidence_pack` 改以真實查得之非空可追溯 RAG／DB 來源或有效官網摘要驗證，拒收空 `[RAG]:`、裸 `git-case-`、不存在 `source_id`、任意 metadata 與風格約束（`style-lesson-*`、`editorial_constraint`、`[BRAND VOICE CONSTRAINTS]`）；覆蓋 `DailyMarketReportStrategy`、`DraftFromLeadsStrategy` 與候選 fallback，無證據時 0 起稿／0 重寫／0 Judge／0 建草稿，dispatcher 兩入口僅送增量 `evidence_skip_reasons` 交由 `update_logic.py` 集中合併並檢查 `update_task` 回傳，失敗／跳過不獎勵 XP。
   - **單次精確計量（`blog_usage_metadata.py`、`blog_generator.py`）**：沿用 `TokenUsageService.log_usage` 與 `receipt_usage_scope`，由 `_invoke_gemini_json` 統一於每次有回應呼叫計量一次（覆蓋 `draft_blog`、日報起稿、重寫、E-E-A-T Judge、`draft_from_leads` 與退件修訂），須有匹配之真實 `ReceiptUsageRecord` 始為 `usage_confirmed=True`，按階段關聯並記錄實際模型（禁猜 `DEFAULT_TEXT`），缺 `usage_metadata`、缺匹配紀錄、缺定價或寫入失敗一律標為 `usage_confirmed=False`、`cost_usd=None`（絕不偽造 `$0`）。
   - **完整 `generation_metadata` 追溯**：保留來源引用（`evidence_sources`）、`task_id`／`lead_id`／`company_name`、`quality_audit`、`token_usage` 階段關聯與跳過原因；`revise_rejected_blog_post` 改稿保留既有溯源與 `audit_history`／`token_usage` 歷程，並維持 Keep-Better、`unscored` 與人工核准邊界（不自動 `published`）。
-- **正式未驗缺口**：本機工作樹尚未合併與部署至 HF，正式環境連續 2 天零無證據生成尚未驗證，故 Wave 3 結案硬指標維持 `[ ]`。
+- **待驗**　逐篇核對來源 ID、素材、task／lead、品質判定及初稿、重寫、Judge 的用量紀錄，確認無重複計費。缺紀錄時費用未知。連續兩天無證據零起稿及零生成 Token 仍待實證，Wave 3 保持開放。
 
 > **邊界共識**：`Internal BMC`（內部商務決策畫布）、`Swiss SCQA`（對外 1-on-1 提案：Trigger Event → Industry Benchmark → Proof Point）與 `Warm Editorial Blog`（對外品牌長文）三者用途與內容結構完全分離；僅視覺版型共用樣式系統，禁止靜默塞入萬用套版文案。
