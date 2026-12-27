@@ -6,6 +6,13 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.harvester_schedule_ssot import (
+    DEFAULT_HF_READY_SETTLE_SECS,
+    DEFAULT_SHUTDOWN_CUTOFF_TAIPEI,
+    DEFAULT_SHUTDOWN_SAFETY_MARGIN_SECS,
+    parse_hhmm,
+    validate_finite_nonneg_float,
+)
 from src.server.schemas.settings import CrawlerJobConfig
 
 MAX_INGEST_BATCH_SIZE = 100
@@ -57,11 +64,17 @@ class HarvesterConfig:
     dry_run: bool
     log_file: str | None = None
     auto_replay: bool = False
+    require_hf_restart: bool = False
+    hf_ready_settle_secs: float = 0.0
+    shutdown_cutoff_taipei: str | None = None
+    shutdown_safety_margin_secs: float = DEFAULT_SHUTDOWN_SAFETY_MARGIN_SECS
 
 
 def env_float(name: str, default: float) -> float:
     raw = (os.getenv(name) or "").strip()
-    return float(raw) if raw else default
+    if not raw:
+        return default
+    return validate_finite_nonneg_float(name, float(raw))
 
 
 def env_bool(name: str, default: bool) -> bool:
@@ -128,7 +141,7 @@ def load_harvester_config(
         if ingest_timeout_secs is not None
         else env_float("HARVESTER_INGEST_TIMEOUT_SECS", DEFAULT_INGEST_TIMEOUT_SECS)
     )
-    if eff_ingest_timeout <= 0:
+    if validate_finite_nonneg_float("ingest_timeout_secs", eff_ingest_timeout) <= 0:
         raise ValueError("ingest_timeout_secs must be > 0")
 
     area_codes = (
@@ -142,11 +155,35 @@ def load_harvester_config(
     eff_delay_max = (
         delay_max if delay_max is not None else env_float("CRAWLER_WAF_DELAY_MAX", ssot.crawler_waf_delay_max)
     )
-    if eff_delay_min < 0 or eff_delay_max < eff_delay_min:
+    validate_finite_nonneg_float("delay_min", eff_delay_min)
+    validate_finite_nonneg_float("delay_max", eff_delay_max)
+    if eff_delay_max < eff_delay_min:
         raise ValueError("delay_min must be >= 0 and delay_max must be >= delay_min")
 
     derived_max_total = len(keywords) * max(1, eff_limit) * max(1, eff_max_pages)
     eff_max_total = max_total if max_total is not None else env_int("HARVESTER_MAX_TOTAL_JOBS", derived_max_total)
+
+    require_hf_restart = env_bool("HARVESTER_REQUIRE_HF_RESTART", False)
+    hf_ready_settle_secs = validate_finite_nonneg_float(
+        "HARVESTER_HF_READY_SETTLE_SECS",
+        env_float("HARVESTER_HF_READY_SETTLE_SECS", DEFAULT_HF_READY_SETTLE_SECS if require_hf_restart else 0.0),
+    )
+    if require_hf_restart and hf_ready_settle_secs < DEFAULT_HF_READY_SETTLE_SECS:
+        raise ValueError(
+            f"HARVESTER_HF_READY_SETTLE_SECS must be >= {DEFAULT_HF_READY_SETTLE_SECS:.0f} when HARVESTER_REQUIRE_HF_RESTART is enabled"
+        )
+    raw_cutoff = (os.getenv("HARVESTER_SHUTDOWN_CUTOFF_TAIPEI") or "").strip()
+    shutdown_cutoff_taipei = (
+        raw_cutoff
+        if raw_cutoff
+        else (DEFAULT_SHUTDOWN_CUTOFF_TAIPEI if (require_hf_restart or hf_ready_settle_secs > 0) else None)
+    )
+    if shutdown_cutoff_taipei is not None:
+        parse_hhmm(shutdown_cutoff_taipei)
+    shutdown_safety_margin_secs = validate_finite_nonneg_float(
+        "HARVESTER_SHUTDOWN_SAFETY_MARGIN_SECS",
+        env_float("HARVESTER_SHUTDOWN_SAFETY_MARGIN_SECS", DEFAULT_SHUTDOWN_SAFETY_MARGIN_SECS),
+    )
 
     return HarvesterConfig(
         api_url=api_url,
@@ -163,4 +200,8 @@ def load_harvester_config(
         dry_run=dry_run,
         log_file=log_file,
         auto_replay=env_bool("HARVESTER_AUTO_REPLAY", False),
+        require_hf_restart=require_hf_restart,
+        hf_ready_settle_secs=hf_ready_settle_secs,
+        shutdown_cutoff_taipei=shutdown_cutoff_taipei,
+        shutdown_safety_margin_secs=shutdown_safety_margin_secs,
     )

@@ -29,6 +29,7 @@ class TaskUpdateFieldsDTO(TypedDict):
     schedule_config: NotRequired[dict[str, Any]]
     completed_at: NotRequired[Any]
     retry_count: NotRequired[int]
+    metadata: NotRequired[dict[str, Any]]
 
 class TaskUpdateResponseDTO(TypedDict):
     task: NotRequired[dict[str, Any]]
@@ -91,6 +92,15 @@ def _build_update_payload(
     for dt_field in ("due_date", "completed_at"):
         if dt_field in update_fields:
             update_data[dt_field] = _serialize_datetime_field(update_fields[dt_field])
+
+    if "metadata" in update_fields:
+        incoming_meta = update_fields["metadata"]
+        if not isinstance(incoming_meta, dict):
+            return False, {}, "Metadata must be a dictionary"
+        existing_meta = current_task.get("metadata")
+        merged_meta: dict[str, Any] = dict(existing_meta) if isinstance(existing_meta, dict) else {}
+        merged_meta.update(incoming_meta)
+        update_data["metadata"] = merged_meta
 
     return True, update_data, None
 

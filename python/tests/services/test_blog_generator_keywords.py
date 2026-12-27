@@ -53,6 +53,94 @@ async def test_draft_blog_passes_industry_and_keywords_to_gemini() -> None:
 
 
 @pytest.mark.asyncio
+async def test_draft_blog_logs_exact_grounding_model_once_without_guessing() -> None:
+    """Item C: draft_blog logs token usage once via real TokenUsageService using actual grounding model."""
+    from src.server.config.model_ssot import SYSTEM_MODELS
+
+    mock_sb = MagicMock()
+    generator = BlogGenerator(mock_sb)
+    fake_response = SimpleNamespace(
+        text='{"title": "AI Audit Guide", "content": "Generated body", "excerpt": "Short summary"}',
+        usage_metadata=SimpleNamespace(prompt_token_count=123, candidates_token_count=456),
+    )
+    inserted_usage: list[dict] = []
+    token_sb = MagicMock()
+
+    def _table(name: str) -> MagicMock:
+        t = MagicMock()
+        if name == "token_usage":
+            def _ins(payload: dict) -> MagicMock:
+                inserted_usage.append(dict(payload))
+                q = MagicMock()
+                q.execute.return_value = MagicMock(data=[{"id": "tu-1", **payload}])
+                return q
+            t.insert.side_effect = _ins
+        else:
+            t.select.return_value.eq.return_value.execute.return_value = MagicMock(data=[])
+        return t
+
+    token_sb.table.side_effect = _table
+    with (
+        patch.object(generator, "_get_expert_style_context", new=AsyncMock(return_value="ctx")),
+        patch("src.server.services.llm.gemini_client.get_gemini_api_keys", new=AsyncMock(return_value=["fake-key"])),
+        patch("src.server.services.llm.gemini_client.generate_content_with_fallback", new=AsyncMock(return_value=fake_response)),
+        patch("src.server.services.marketing.blog_generator.prompt_service.get_prompt", return_value="SYS PROMPT"),
+        patch("src.server.services.marketing.blog_generator.GuardrailService.validate_input", return_value=(True, "")),
+        patch("src.server.services.marketing.blog_generator.GuardrailService.audit_output", return_value=(True, "")),
+        patch("src.server.services.token_usage_service.get_supabase_client", return_value=token_sb),
+        patch.object(generator, "execute_query", return_value=(True, {"data": [{}]})),
+    ):
+        ok, _ = await generator.draft_blog("AI Audit", ["Tech"], "keywords", preview_only=False)
+
+    assert ok is True
+    assert len(inserted_usage) == 1
+    assert inserted_usage[0]["model"] == SYSTEM_MODELS["GROUNDING_TEXT"]
+    assert inserted_usage[0]["input_tokens"] == 123
+    assert inserted_usage[0]["output_tokens"] == 456
+    assert "draft_blog" in str(inserted_usage[0]["context_type"])
+
+
+@pytest.mark.asyncio
+async def test_blog_usage_tracker_marks_log_failure_and_missing_pricing_unconfirmed() -> None:
+    """Item C: real TokenUsageService.log_usage DB write failure and missing pricing mark usage_confirmed=False, cost=None."""
+    from src.server.services.marketing.blog_usage_metadata import BlogUsageTracker
+
+    failing_sb = MagicMock()
+    failing_sb.table.return_value.insert.return_value.execute.side_effect = RuntimeError("db insert timeout")
+    tracker = BlogUsageTracker(correlation_id="blog:test-fail")
+    resp = SimpleNamespace(
+        model_version="gpt-4o",
+        usage_metadata=SimpleNamespace(prompt_token_count=200, candidates_token_count=100),
+    )
+    with patch("src.server.services.token_usage_service.get_supabase_client", return_value=failing_sb):
+        entry = await tracker.log_response(resp, requested_model="gpt-4o", context_label="BlogGenerator.eeat_judge")
+
+    assert entry["stage"] == "eeat_judge"
+    assert entry["usage_confirmed"] is False
+    assert entry["cost_usd"] is None
+    assert entry["status"] == "log_failed"
+    summary = tracker.to_metadata()
+    assert summary["usage_confirmed"] is False
+    assert summary["known_cost_usd"] is None
+    assert summary["unconfirmed_reasons"]
+
+    ok_sb = MagicMock()
+    ok_sb.table.return_value.insert.return_value.execute.return_value = MagicMock(data=[{"id": "tu-1"}])
+    tracker_unpriced = BlogUsageTracker(correlation_id="blog:test-unpriced")
+    resp_unpriced = SimpleNamespace(
+        model_version="unpriced-custom-model",
+        usage_metadata=SimpleNamespace(prompt_token_count=50, candidates_token_count=25),
+    )
+    with patch("src.server.services.token_usage_service.get_supabase_client", return_value=ok_sb):
+        entry2 = await tracker_unpriced.log_response(
+            resp_unpriced, requested_model="unpriced-custom-model", context_label="BlogGenerator.draft_blog"
+        )
+    assert entry2["usage_confirmed"] is False
+    assert entry2["cost_usd"] is None
+    assert entry2["status"] == "missing_pricing"
+
+
+@pytest.mark.asyncio
 async def test_draft_blog_preview_only_skips_db_insert() -> None:
     mock_sb = MagicMock()
     generator = BlogGenerator(mock_sb)
@@ -102,15 +190,16 @@ async def test_draft_daily_market_report_physical_returns_failed_on_db_error() -
         text='{"title": "Market Daily", "content": "### Insight", "excerpt": "Summary"}'
     )
 
+    rag_hit = (True, {"results": [{"id": "c-1", "content": "實測紀錄", "metadata": {"source_id": "git-case-err01"}}]})
     with (
+        patch("src.server.services.search.rag_service.RAGService.perform_rag_query", AsyncMock(return_value=rag_hit)),
+        patch("src.server.services.librarian_service.LibrarianService.get_style_constraints", AsyncMock(return_value="")),
         patch("src.server.services.llm.gemini_client.generate_content_with_fallback", new=AsyncMock(return_value=fake_response)),
         patch("src.server.services.marketing.blog_generator.prompt_service.get_prompt", return_value="SYS"),
         patch.object(generator, "_evaluate_eeat_judge", new=AsyncMock(return_value=(88, []))),
         patch.object(generator, "execute_query", side_effect=[(True, {"data": []}), (False, {"error": "DB down"})]),
     ):
-        res = await generator.draft_daily_market_report_physical(
-            "task-1", {"description": "Leads", "metadata": {"evidence_pack": ["verified source"]}}
-        )
+        res = await generator.draft_daily_market_report_physical("task-1", {"description": "Leads"})
 
     assert res.startswith("Failed to insert")
 
@@ -138,16 +227,17 @@ async def test_draft_daily_market_report_physical_sends_telegram_card_on_success
     )
     mock_send_card = AsyncMock(return_value=True)
 
+    rag_hit = (True, {"results": [{"id": "c-2", "content": "生技跨系統實測紀錄", "metadata": {"source_id": "git-case-ok02"}}]})
     with (
+        patch("src.server.services.search.rag_service.RAGService.perform_rag_query", AsyncMock(return_value=rag_hit)),
+        patch("src.server.services.librarian_service.LibrarianService.get_style_constraints", AsyncMock(return_value="")),
         patch("src.server.services.llm.gemini_client.generate_content_with_fallback", new=AsyncMock(return_value=fake_response)),
         patch("src.server.services.marketing.blog_generator.prompt_service.get_prompt", return_value="SYS"),
         patch.object(generator, "_evaluate_eeat_judge", new=AsyncMock(return_value=(88, []))),
         patch.object(generator, "execute_query", side_effect=[(True, {"data": []}), (True, {"data": [{"id": "post-uuid-1"}]})]),
         patch("src.server.services.system.telegram_bot_gateway.telegram_bot_gateway.send_blog_approval_card", mock_send_card),
     ):
-        res = await generator.draft_daily_market_report_physical(
-            "task-1", {"description": "Leads", "metadata": {"evidence_pack": ["verified source"]}}
-        )
+        res = await generator.draft_daily_market_report_physical("task-1", {"description": "Leads"})
 
     assert res.startswith("Successfully")
     mock_send_card.assert_awaited_once()

@@ -9,6 +9,10 @@ from .shared_constants import TaskFeatureEnum
 AwardXpFn = Callable[[str, dict[str, Any], str], Awaitable[None]]
 
 
+class _TaskPersistError(RuntimeError):
+    """Raised when persisting a finished workflow task fails; must not trigger fallback Telegram."""
+
+
 def format_fallback_header(err_msg: str) -> str:
     """Format a user-facing warning header for fallback Daily summaries."""
     clean_err = " ".join(str(err_msg or "Unknown error").split())[:160]
@@ -47,16 +51,22 @@ async def handle_workflow_success(
         gated_daily, passed, audit = await report_service.enforce_daily_quality_gate_with_audit(
             str(final_result), str(task_data.get("description", ""))
         )
-        raw_meta = task_data.get("metadata")
-        existing_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
-        await task_service.update_task(
+        upd_ok, upd_res = await task_service.update_task(
             task_id,
             {
                 "description": gated_daily,
                 "status": "done" if passed else "review",
-                "metadata": {**existing_meta, "quality_audit": audit, "held_for_review": not passed},
+                "metadata": {"quality_audit": audit, "held_for_review": not passed},
             },
         )
+        if not upd_ok:
+            err_detail = upd_res.get("error", "Unknown error") if isinstance(upd_res, dict) else upd_res
+            logger.error(
+                "ReportService: Failed to persist Daily quality audit for task %s (%s); skipping Telegram dispatch.",
+                task_id,
+                err_detail,
+            )
+            raise _TaskPersistError(f"Failed to persist Daily report task {task_id}: {err_detail}")
         if passed:
             await report_service.send_summary_telegram(
                 title_prefix="Daily", content=gated_daily, task_id=task_id
@@ -66,7 +76,11 @@ async def handle_workflow_success(
     else:
         from .system.telegram_bot_gateway import telegram_bot_gateway
 
-        await task_service.update_task(task_id, {"status": "done"})
+        upd_ok, upd_res = await task_service.update_task(task_id, {"status": "done"})
+        if not upd_ok:
+            err_detail = upd_res.get("error", "Unknown error") if isinstance(upd_res, dict) else upd_res
+            logger.error("WorkflowEngine: Failed to persist completion status for task %s (%s).", task_id, err_detail)
+            raise _TaskPersistError(f"Failed to persist task {task_id}: {err_detail}")
         await telegram_bot_gateway.notify_task_completion(
             task_id=task_id, task_title=task_title, content=str(final_result), success=True
         )
@@ -188,6 +202,8 @@ async def run_workflow_engine_task(
                 log_label="In-process WorkflowEngine failed for Daily Summary",
                 fallback_header=format_fallback_header(str(err_msg)),
             )
+        except _TaskPersistError:
+            raise
         except Exception as in_proc_err:
             logger.error(f"In-process WorkflowEngine execution failed: {in_proc_err}")
             await handle_workflow_failure(
@@ -195,6 +211,8 @@ async def run_workflow_engine_task(
                 log_label="In-process WorkflowEngine exception",
                 fallback_header="⚠️ **【注意】多 Agent 服務執行異常 (Fallback 降級報告)**",
             )
+    except _TaskPersistError:
+        raise
     except Exception as e:
         logger.error(f"Unexpected error in WorkflowEngine execution: {e}")
         await handle_workflow_failure(

@@ -206,6 +206,10 @@ class DefaultLLMStrategy(BaseAgentStrategy):
 
 
 
+class _DispatcherPersistError(RuntimeError):
+    """Raised when task_service.update_task fails inside a strategy; must not report success or award XP."""
+
+
 class DailyMarketReportStrategy(BaseAgentStrategy):
     """Phase 5.1.5: Executes the Daily Market Intelligence blog drafting pipeline."""
 
@@ -217,21 +221,34 @@ class DailyMarketReportStrategy(BaseAgentStrategy):
 
             handler = ContentHandler(get_supabase_client())
             output_msg = await handler.blog_generator.draft_daily_market_report_physical(task_id, task_data)
+            skip_reasons = getattr(handler.blog_generator, "last_skip_reasons", None)
+            has_skip_reasons = isinstance(skip_reasons, list) and bool(skip_reasons)
+            is_failed = output_msg.startswith("Failed")
+            is_skipped = output_msg.startswith("Skipped")
 
             from src.server.services.projects.task_service import task_service
-            if output_msg.startswith("Failed"):
-                await task_service.update_task(task_id, {"status": "failed"})
-                await task_service.save_agent_output(task_id, {"content": output_msg}, agent_id)
-                return
+            update_fields: dict[str, Any] = {"status": "failed" if is_failed else "done"}
+            if has_skip_reasons:
+                update_fields["metadata"] = {"evidence_skip_reasons": skip_reasons}
 
-            await task_service.update_task(task_id, {"status": "done"})
+            upd_ok, upd_res = await task_service.update_task(task_id, update_fields)
+            if not upd_ok:
+                err_detail = upd_res.get("error", "Unknown error") if isinstance(upd_res, dict) else upd_res
+                logger.error("DailyMarketReportStrategy: Failed to update task %s (%s); skipping XP.", task_id, err_detail)
+                raise _DispatcherPersistError(f"Failed to persist DailyMarketReportStrategy task {task_id}: {err_detail}")
+
             await task_service.save_agent_output(task_id, {"content": output_msg}, agent_id)
+            if is_failed or is_skipped:
+                return
             await agent_service._award_agent_xp(agent_id, task_data, output_msg)
 
+        except _DispatcherPersistError:
+            raise
         except Exception as e:
             logger.error(f"Error executing DailyMarketReportStrategy: {e}", exc_info=True)
             from src.server.services.projects.task_service import task_service
             await task_service.update_task(task_id, {"status": "failed"})
+
 
 class DraftFromLeadsStrategy(BaseAgentStrategy):
     """Phase 5.1.1: Executes the blog drafting pipeline from lead parameters."""
@@ -257,11 +274,25 @@ class DraftFromLeadsStrategy(BaseAgentStrategy):
             handler = ContentHandler(get_supabase_client())
 
             output_msg = await handler.draft_from_leads_physical(task_id, lead_ids)
+            skip_reasons = getattr(handler.blog_generator, "last_skip_reasons", None)
+            is_failed = output_msg.startswith("Failed")
+            is_skipped = output_msg.startswith("Skipped") or output_msg == "No leads found for enrichment."
+            update_fields: dict[str, Any] = {"status": "failed" if is_failed else "done"}
+            if isinstance(skip_reasons, list) and skip_reasons:
+                update_fields["metadata"] = {"evidence_skip_reasons": skip_reasons}
 
             # 3. Update task
-            await task_service.update_task(task_id, {"status": "done"})
+            upd_ok, upd_res = await task_service.update_task(task_id, update_fields)
+            if not upd_ok:
+                err_detail = upd_res.get("error", "Unknown error") if isinstance(upd_res, dict) else upd_res
+                logger.error("DraftFromLeadsStrategy: Failed to update task %s (%s); skipping XP.", task_id, err_detail)
+                raise _DispatcherPersistError(f"Failed to persist DraftFromLeadsStrategy task {task_id}: {err_detail}")
+            if is_failed or is_skipped:
+                return
             await agent_service._award_agent_xp(agent_id, task_data, output_msg)
 
+        except _DispatcherPersistError:
+            raise
         except Exception as e:
             logger.error(f"DraftFromLeadsStrategy failed: {e}")
             await task_service.update_task(task_id, {"status": "failed"})
@@ -283,6 +314,7 @@ class AgentDispatcher:
                 and (
                     "Daily Market Intelligence" in t_data.get("title", "")
                     or "Market Intelligence" in t_data.get("title", "")
+                    or t_data.get("feature") == "content_marketing"
                 )
             ),
             DailyMarketReportStrategy(),

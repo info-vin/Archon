@@ -38,11 +38,14 @@ from scripts.harvester_cli import (  # noqa: E402
     run_locked_journal_op,
 )
 from scripts.harvester_client import (  # noqa: E402
+    ReceiptProbeAuthError,
+    ReceiptProbeProtocolError,
     push_leads_to_archon,
     trigger_lead_downstream,
     verify_receipt_protocol,
     wait_for_api_ready,
 )
+from scripts.harvester_hf_wait import wait_for_hf_ready_and_settle  # noqa: E402
 from scripts.harvester_closure import close_isolated_batch  # noqa: E402
 from scripts.harvester_config import (  # noqa: E402
     DEFAULT_HEALTH_WAIT_TIMEOUT_SECS,
@@ -88,11 +91,22 @@ async def run_harvester(
 
     should_wait = (http_client is None and not config.dry_run) if wait_for_ready is None else wait_for_ready
     if should_wait:
-        await wait_for_api_ready(
-            config.api_url,
-            timeout_secs=env_float("HARVESTER_HEALTH_WAIT_TIMEOUT_SECS", DEFAULT_HEALTH_WAIT_TIMEOUT_SECS),
-            http_client=http_client,
-        )
+        if config.require_hf_restart or config.hf_ready_settle_secs > 0:
+            await wait_for_hf_ready_and_settle(
+                config.api_url,
+                config.internal_token,
+                require_today_restart=config.require_hf_restart,
+                settle_secs=config.hf_ready_settle_secs,
+                shutdown_cutoff_taipei=config.shutdown_cutoff_taipei,
+                shutdown_safety_margin_secs=config.shutdown_safety_margin_secs,
+                http_client=http_client,
+            )
+        else:
+            await wait_for_api_ready(
+                config.api_url,
+                timeout_secs=env_float("HARVESTER_HEALTH_WAIT_TIMEOUT_SECS", DEFAULT_HEALTH_WAIT_TIMEOUT_SECS),
+                http_client=http_client,
+            )
 
     has_iso = False
     if journal:
@@ -334,6 +348,9 @@ def main() -> int:
         except CrawlerBlockedException as exc:
             logger.error("Stopped immediately due to 104 WAF/Rate-Limit block: %s", exc)
             return 2
+        except (ReceiptProbeAuthError, ReceiptProbeProtocolError) as exc:
+            logger.error("Stopped due to receipt auth/protocol contract error: %s", exc)
+            return 8
         except TimeoutError as exc:
             logger.error("Stopped because backend did not become ready in time: %s", exc)
             return 3

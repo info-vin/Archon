@@ -194,6 +194,7 @@ async def run_market_report() -> bool:
 
                     candidates = [
                         {
+                            "lead_id": str(lead.get("id") or "") or None,
                             "company_name": str(lead.get("company_name") or "目標企業"),
                             "description": prompt_tpl.format(lead_count=1, lead_summary=format_lead_summary([lead])),
                         }

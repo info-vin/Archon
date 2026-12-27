@@ -3,14 +3,20 @@
 import argparse
 import fcntl
 import os
+import plistlib
+import re
 import stat
 import sys
 from pathlib import Path
 
-import plistlib
-import re
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
+_RELEASE_ROOT = Path(__file__).resolve().parents[1]
+if str(_RELEASE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_RELEASE_ROOT))
+
+from scripts.harvester_schedule_ssot import (  # noqa: E402
+    parse_hf_restart_schedule_taipei,
+    scheduled_run_env_overrides,
+)
 
 FIXED_BATCH_SIZE = "10"
 FIXED_INGEST_TIMEOUT = "180"
@@ -22,6 +28,11 @@ ALLOWED_ENV_KEYS = {
     "HARVESTER_MAX_TOTAL_JOBS",
     "HARVESTER_AUTO_REPLAY",
 }
+
+
+def scheduled_run_env_defaults(argv: list[str]) -> dict[str, str]:
+    """Return mandatory scheduled HF wait settings ONLY for LaunchAgent --run (never manual admin ops)."""
+    return scheduled_run_env_overrides(argv)
 
 
 def build_child_args(argv: list[str]) -> list[str]:
@@ -106,18 +117,12 @@ def build_child_args(argv: list[str]) -> list[str]:
 
 
 base = Path.home() / "archon-harvester"
-release = Path(__file__).resolve().parents[1]
+release = _RELEASE_ROOT
 if __name__ == "__main__":
     os.chdir(release)
     os.umask(0o077)
     if sys.argv[1:] == ["--plist"]:
-        workflow = (release / ".github/workflows/hf-restart.yml").read_text()
-        [(minute, hour)] = re.findall(
-            r"""^\s*- cron: ['"](\d+) (\d+) [*] [*] [*]['"]""", workflow, re.M
-        )
-        local = datetime(
-            2026, 1, 1, int(hour), int(minute), tzinfo=timezone.utc
-        ).astimezone(ZoneInfo("Asia/Taipei"))
+        sched_hour, sched_minute = parse_hf_restart_schedule_taipei(release)
         label = "local.archon.harvester"
         plistlib.dump(
             {
@@ -128,7 +133,7 @@ if __name__ == "__main__":
                     str(Path(__file__).resolve()),
                     "--run",
                 ],
-                "StartCalendarInterval": {"Hour": local.hour, "Minute": local.minute},
+                "StartCalendarInterval": {"Hour": sched_hour, "Minute": sched_minute},
                 "StandardOutPath": str(base / "logs/launchd.log"),
                 "StandardErrorPath": str(base / "logs/launchd.err"),
             },
@@ -169,6 +174,8 @@ if __name__ == "__main__":
         max_total_jobs = os.environ["HARVESTER_MAX_TOTAL_JOBS"]
         if not re.fullmatch(r"[0-9]+", max_total_jobs) or int(max_total_jobs) <= 0:
             raise SystemExit("HARVESTER_MAX_TOTAL_JOBS must be a positive integer")
+    for env_key, env_val in scheduled_run_env_defaults(sys.argv[1:]).items():
+        os.environ[env_key] = env_val
     os.environ["HARVESTER_STATE_DIR"] = str(state)
     os.execl(
         sys.executable,

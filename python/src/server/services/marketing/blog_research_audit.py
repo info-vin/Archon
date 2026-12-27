@@ -9,6 +9,32 @@ from src.server.schemas.blog_quality_settings import BlogQualityConfig, extract_
 from src.server.services.guardrail_service import GuardrailService
 from src.server.services.librarian_service import LibrarianService
 
+from .blog_evidence import (
+    BlogUsageTracker,
+    blog_usage_scope,
+    build_blog_generation_metadata,
+    collect_grounded_research_evidence,
+    has_grounded_evidence_pack,
+    merge_revision_generation_metadata,
+)
+
+__all__ = [
+    "BlogUsageTracker",
+    "blog_usage_scope",
+    "build_blog_generation_metadata",
+    "build_daily_failure_telegram_html",
+    "build_daily_research_context",
+    "collect_grounded_research_evidence",
+    "evaluate_eeat_judge",
+    "fetch_expert_style_context",
+    "has_grounded_evidence_pack",
+    "merge_revision_generation_metadata",
+    "resolve_daily_candidate_entries",
+    "resolve_daily_candidates",
+    "revise_rejected_blog_post",
+    "score_and_rewrite_draft",
+]
+
 logger = get_logger(__name__)
 
 GenerateJsonFn = Callable[[str, str, str], Awaitable[tuple[str, dict[str, Any]]]]
@@ -67,19 +93,6 @@ async def evaluate_eeat_judge(
     except Exception as judge_err:
         logger.warning("BlogGenerator: Layer 2 E-E-A-T judge skipped (%s); using Layer 1 score.", judge_err)
         return None
-
-
-def has_grounded_evidence_pack(task_data: dict[str, Any], full_context: str) -> bool:
-    """Return True only when task metadata or context carries verified first-party/RAG/site evidence."""
-    meta = task_data.get("metadata") if isinstance(task_data.get("metadata"), dict) else {}
-    if isinstance(meta, dict):
-        if meta.get("evidence_pack"):
-            return True
-        src_id = str(meta.get("source_id") or "")
-        if src_id.startswith("git-case-"):
-            return True
-    ctx = full_context or ""
-    return any(marker in ctx for marker in ("[RAG]:", "[官網實證摘要]:", "git-case-"))
 
 
 async def score_and_rewrite_draft(
@@ -156,19 +169,46 @@ async def score_and_rewrite_draft(
     return best_result, ft, fc, fs, freasons
 
 
-def resolve_daily_candidates(task_data: dict[str, Any], default_title: str) -> list[tuple[str, str]]:
-    """Return [(company_label, description)] from task metadata.candidate_leads or single fallback."""
-    meta = task_data.get("metadata") if isinstance(task_data.get("metadata"), dict) else {}
-    raw_cands = meta.get("candidate_leads") if isinstance(meta, dict) else None
+def resolve_daily_candidate_entries(task_data: dict[str, Any], default_title: str) -> list[dict[str, Any]]:
+    """Return structured candidate entries preserving lead_id and per-candidate metadata."""
+    raw_meta = task_data.get("metadata")
+    meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+    raw_cands = meta.get("candidate_leads")
     if isinstance(raw_cands, list):
-        resolved = [
-            (str(c.get("company_name") or default_title), str(c.get("description") or ""))
-            for c in raw_cands
-            if isinstance(c, dict) and str(c.get("description") or "").strip()
-        ]
+        resolved: list[dict[str, Any]] = []
+        for c in raw_cands:
+            if not isinstance(c, dict) or not str(c.get("description") or "").strip():
+                continue
+            cand_meta = dict(meta)
+            for key in ("source_id", "evidence_pack", "lead_id"):
+                if key in c:
+                    cand_meta[key] = c[key]
+            resolved.append(
+                {
+                    "company_name": str(c.get("company_name") or default_title),
+                    "description": str(c.get("description") or ""),
+                    "lead_id": str(c.get("lead_id") or "") or None,
+                    "metadata": cand_meta,
+                }
+            )
         if resolved:
             return resolved
-    return [(default_title, str(task_data.get("description", "")))]
+    return [
+        {
+            "company_name": default_title,
+            "description": str(task_data.get("description", "")),
+            "lead_id": str(meta.get("lead_id") or "") or None if isinstance(meta, dict) else None,
+            "metadata": dict(meta) if isinstance(meta, dict) else {},
+        }
+    ]
+
+
+def resolve_daily_candidates(task_data: dict[str, Any], default_title: str) -> list[tuple[str, str]]:
+    """Return [(company_label, description)] from task metadata.candidate_leads or single fallback."""
+    return [
+        (str(entry["company_name"]), str(entry["description"]))
+        for entry in resolve_daily_candidate_entries(task_data, default_title)
+    ]
 
 
 def build_daily_failure_telegram_html(attempts: list[tuple[str, int, list[str]]], min_score: int) -> str:
@@ -248,26 +288,28 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
     async def _gen_rev(p: str, s: str, lbl: str) -> tuple[str, dict[str, Any]]:
         return await gen._generate_json_with_prompt(p, s, lbl, candidate_keys, tools=search_tools)
 
-    raw_text, draft_obj = await _gen_rev(
-        f"Revise this rejected B2B article according to the reviewer feedback:\n\n{revision_context}",
-        sys_prompt,
-        "BlogGenerator.revise_rejected_blog",
-    )
-    if not raw_text:
-        return False
-    audit_payload: dict[str, Any] = {}
-    result, final_title, final_content, final_score, final_reasons = await score_and_rewrite_draft(
-        draft_obj,
-        raw_text,
-        revision_context,
-        sys_prompt,
-        orig_title,
-        blog_cfg,
-        generate_json_fn=_gen_rev,
-        evaluate_judge_fn=gen._evaluate_eeat_judge,
-        audit_out=audit_payload,
-        data_shape=data_shape,
-    )
+    usage_tracker = BlogUsageTracker(correlation_id=f"blog:post:{post_id}")
+    with blog_usage_scope(usage_tracker):
+        raw_text, draft_obj = await _gen_rev(
+            f"Revise this rejected B2B article according to the reviewer feedback:\n\n{revision_context}",
+            sys_prompt,
+            "BlogGenerator.revise_rejected_blog",
+        )
+        if not raw_text:
+            return False
+        audit_payload: dict[str, Any] = {}
+        result, final_title, final_content, final_score, final_reasons = await score_and_rewrite_draft(
+            draft_obj,
+            raw_text,
+            revision_context,
+            sys_prompt,
+            orig_title,
+            blog_cfg,
+            generate_json_fn=_gen_rev,
+            evaluate_judge_fn=gen._evaluate_eeat_judge,
+            audit_out=audit_payload,
+            data_shape=data_shape,
+        )
     passes = bool(audit_payload.get("passed", final_score >= blog_cfg.blog_min_send_score))
     from ..shared_constants import BlogStatusEnum
     from .blog_lifecycle_service import BlogLifecycleService
@@ -280,12 +322,13 @@ async def revise_rejected_blog_post(supabase_client: Any, post_id: str, review_n
         "status": BlogStatusEnum.REVIEW.value if passes else BlogStatusEnum.DRAFT.value,
         "ai_score": final_score,
         "image_url": cover_url,
-        "generation_metadata": {
-            **meta,
-            "revision_count": rev_count + 1,
-            "last_revision_notes": effective_notes[:240],
-            "quality_audit": audit_payload,
-        },
+        "generation_metadata": merge_revision_generation_metadata(
+            meta,
+            revision_count=rev_count + 1,
+            revision_notes=effective_notes,
+            quality_audit=audit_payload,
+            usage_tracker=usage_tracker,
+        ),
     }
     upd_ok, _ = BlogLifecycleService(supabase_client).apply_revision_result(post_id, payload=updated_post)
     if not upd_ok:

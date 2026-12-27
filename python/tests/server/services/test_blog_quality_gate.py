@@ -250,7 +250,10 @@ async def test_draft_daily_market_report_gates_low_score_and_self_heals_on_rewri
     )
 
     mock_tg = AsyncMock()
+    weili_rag = (True, {"results": [{"id": "c-weili", "content": "衛利生技跨系統實測紀錄", "metadata": {"source_id": "git-case-weili01"}}]})
     with (
+        patch("src.server.services.search.rag_service.RAGService.perform_rag_query", AsyncMock(return_value=weili_rag)),
+        patch("src.server.services.librarian_service.LibrarianService.get_style_constraints", AsyncMock(return_value="")),
         patch(
             "src.server.services.llm.gemini_client.generate_content_with_fallback",
             AsyncMock(side_effect=[MagicMock(text=low_json), MagicMock(text=high_json)]),
@@ -274,6 +277,8 @@ async def test_draft_daily_market_report_gates_low_score_and_self_heals_on_rewri
     # Now verify: if rewrite STILL fails < 85, status is 'draft' and Telegram is NOT called
     mock_tg_blocked = AsyncMock()
     with (
+        patch("src.server.services.search.rag_service.RAGService.perform_rag_query", AsyncMock(return_value=weili_rag)),
+        patch("src.server.services.librarian_service.LibrarianService.get_style_constraints", AsyncMock(return_value="")),
         patch(
             "src.server.services.llm.gemini_client.generate_content_with_fallback",
             AsyncMock(side_effect=[MagicMock(text=low_json), MagicMock(text=low_json)]),
@@ -374,7 +379,10 @@ async def test_daily_market_report_candidate_fallback_and_short_circuit() -> Non
         },
     }
     mock_tg_card = AsyncMock()
+    logistics_rag = (True, {"results": [{"id": "c-logi", "content": "物流跨系統整合實測紀錄", "metadata": {"source_id": "git-case-logi01"}}]})
     with (
+        patch("src.server.services.search.rag_service.RAGService.perform_rag_query", AsyncMock(return_value=logistics_rag)),
+        patch("src.server.services.librarian_service.LibrarianService.get_style_constraints", AsyncMock(return_value="")),
         patch(
             "src.server.services.llm.gemini_client.generate_content_with_fallback",
             AsyncMock(side_effect=[MagicMock(text=low_json), MagicMock(text=low_json), MagicMock(text=high_json)]),
@@ -414,7 +422,10 @@ async def test_daily_market_report_all_candidates_fail_sends_telegram_summary() 
     }
     mock_tg_card = AsyncMock()
     mock_tg_msg = AsyncMock(return_value=True)
+    grounded_rag = (True, {"results": [{"id": "c-fail-case", "content": "跨系統同步實測紀錄", "metadata": {"source_id": "git-case-fail01"}}]})
     with (
+        patch("src.server.services.search.rag_service.RAGService.perform_rag_query", AsyncMock(return_value=grounded_rag)),
+        patch("src.server.services.librarian_service.LibrarianService.get_style_constraints", AsyncMock(return_value="")),
         patch(
             "src.server.services.llm.gemini_client.generate_content_with_fallback",
             AsyncMock(side_effect=[MagicMock(text=low_json), MagicMock(text=low_json), MagicMock(text=low_json), MagicMock(text=low_json)]),
@@ -567,15 +578,16 @@ def test_score_b2b_article_separates_technical_and_editorial_modes() -> None:
 
 
 def test_has_grounded_evidence_pack_blocks_empty_and_allows_verified_sources() -> None:
-    """Evidence gate stops ungrounded cold-drafting (0 LLM tokens) and allows git-case/RAG/site."""
+    """Evidence gate stops ungrounded cold-drafting and allows only verified DB/RAG/official-site evidence."""
     from src.server.services.marketing.blog_research_audit import has_grounded_evidence_pack
 
-    assert has_grounded_evidence_pack({}, "陌生公司簡介") is False
-    assert has_grounded_evidence_pack({"metadata": {}}, "") is False
-    assert has_grounded_evidence_pack({"metadata": {"source_id": "git-case-2e942564"}}, "") is True
-    assert has_grounded_evidence_pack({"metadata": {"evidence_pack": {"sha": "abc"}}}, "") is True
-    assert has_grounded_evidence_pack({}, "公司背景\n[RAG]: 實測紀錄") is True
-    assert has_grounded_evidence_pack({}, "公司背景\n[官網實證摘要]: 官方資訊") is True
+    assert has_grounded_evidence_pack({}, "陌生公司簡介") is False and has_grounded_evidence_pack({"metadata": {}}, "") is False
+    assert has_grounded_evidence_pack({"metadata": {"source_id": "git-case-2e942564"}}, "") is False
+    assert has_grounded_evidence_pack({"metadata": {"evidence_pack": {"sha": "abc"}}}, "") is False
+    assert has_grounded_evidence_pack({}, "公司背景\n[RAG]: 實測紀錄") is False
+    assert has_grounded_evidence_pack({}, "公司背景\n[官網實證摘要]: 官方資訊") is False
+    assert has_grounded_evidence_pack({}, "", evidence_bundle={"rag_sources": [{"source_id": "git-case-2e942564", "content": "實測紀錄"}]}) is True
+    assert has_grounded_evidence_pack({}, "", evidence_bundle={"website_summary": {"url": "https://example.com", "snippet": "官方產品與服務資訊"}}) is True
 
 
 @pytest.mark.asyncio
@@ -631,10 +643,14 @@ async def test_draft_daily_market_report_skips_llm_when_no_evidence_pack() -> No
     mock_llm = AsyncMock()
     mock_tg_msg = AsyncMock(return_value=True)
     with (
+        patch("src.server.services.search.rag_service.RAGService.perform_rag_query", AsyncMock(return_value=(True, {"results": []}))),
+        patch("src.server.services.librarian_service.LibrarianService.get_style_constraints", AsyncMock(return_value="Rule: keep concise")),
         patch("src.server.services.llm.gemini_client.generate_content_with_fallback", mock_llm),
         patch("src.server.services.system.telegram_service.telegram_service.send_message", mock_tg_msg),
     ):
         msg = await gen.draft_daily_market_report_physical("task-no-ev", {"description": "陌生公司名稱"})
-    assert "held 1 draft(s)" in msg
+    assert "Skipped Daily Market Intelligence" in msg
+    assert len(gen.last_skip_reasons) == 1
+    assert gen.last_skip_reasons[0]["reason"] == "no_verified_rag_source_or_official_website_summary"
     mock_llm.assert_not_awaited()
     mock_sb.table.return_value.insert.assert_not_called()

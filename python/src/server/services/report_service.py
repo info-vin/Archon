@@ -129,7 +129,12 @@ class ReportService(BaseRepository):
                 update_payload["status"] = "review"
             if update_payload:
                 await asyncio.sleep(0)
-                await task_service.update_task(task_id, update_payload)
+                upd_ok, upd_res = await task_service.update_task(task_id, update_payload)
+                if not upd_ok:
+                    err_detail = upd_res.get("error", "Unknown error") if isinstance(upd_res, dict) else upd_res
+                    error_msg = f"ReportService: Failed to update {title_prefix} summary task {task_id}: {err_detail}"
+                    logger.error(f"❌ {error_msg}")
+                    raise RuntimeError(error_msg)
             logger.info(f"✅ ReportService: Created {title_prefix} Executive Summary task {task_id}.")
             details_out = dict(cast(dict[str, Any], log_details))
             if quality_audit is not None:

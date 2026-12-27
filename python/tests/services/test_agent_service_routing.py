@@ -55,6 +55,7 @@ async def test_workflow_engine_dispatches_telegram_on_daily_summary_completion(
         "feature": TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY,
     }
     mock_daily_gate.return_value = ("Charlie's complete summary", True, {"final_score": 92, "passed": True})
+    mock_task_service.update_task.return_value = (True, {"task": {"id": task_id, "status": "done"}})
 
     resp = MagicMock()
     resp.status_code = 200
@@ -152,6 +153,7 @@ async def test_workflow_engine_in_process_fallback_on_network_error(
         True,
         {"final_score": 90, "passed": True},
     )
+    mock_task_service.update_task.return_value = (True, {"task": {"id": task_id, "status": "done"}})
 
     # Simulate HTTP network error to 8052
     mock_post.side_effect = httpx.ConnectError("Connection refused to archon-agents:8052")
