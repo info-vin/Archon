@@ -80,6 +80,12 @@ class WorkflowStatusEnum(StrEnum):
     FAILED = "FAILED"
 
 
+class GoTrueCredentialErrorCode(StrEnum):
+    INVALID_CREDENTIALS = "invalid_credentials"
+    INVALID_GRANT = "invalid_grant"
+    USER_NOT_FOUND = "user_not_found"
+
+
 class PromptNameEnum(StrEnum):
     MAP_REDUCE_ALICE_PROMPT = "MAP_REDUCE_ALICE_PROMPT"
     MAP_REDUCE_BOB_PROMPT = "MAP_REDUCE_BOB_PROMPT"

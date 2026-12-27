@@ -15,12 +15,11 @@ from ..config.logfire_config import (
 )
 from ..services.auth_service import AuthService
 from ..services.client_manager import create_supabase_auth_client
+from ..services.shared_constants import GoTrueCredentialErrorCode
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["auth"])
-
-_INVALID_CREDENTIAL_CODES = frozenset({"invalid_credentials", "invalid_grant", "user_not_found"})
 
 
 class DevTokenDiagnosticError(SafeDiagnosticError):
@@ -54,12 +53,14 @@ def _is_invalid_credentials_error(exc: BaseException) -> bool:
         return True
     if isinstance(exc, AuthApiError):
         code = str(getattr(exc, "code", "") or "").strip().lower()
-        if code in _INVALID_CREDENTIAL_CODES:
+        if code in GoTrueCredentialErrorCode:
             return True
         status = getattr(exc, "status", None)
         msg = str(getattr(exc, "message", "") or "").strip().lower()
         if status == 400 and (
-            "invalid login credentials" in msg or "invalid_grant" in msg or "user not found" in msg
+            "invalid login credentials" in msg
+            or GoTrueCredentialErrorCode.INVALID_GRANT in msg
+            or "user not found" in msg
         ):
             return True
     return False
