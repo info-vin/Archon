@@ -52,15 +52,19 @@ async def execute_rag_pipeline(
             if enable_web_research:
                 try:
                     web_content, source_id = await rag_service.perform_web_research(query)
-                    if web_content:
-                        web_research_results.append(
-                            {
-                                "id": source_id,
-                                "content": web_content,
-                                "metadata": {"type": "web_research", "source_id": source_id},
-                                "similarity": 1.0,  # Artificially high score to ensure visibility
-                            }
-                        )
+                    if isinstance(web_content, str) and web_content.strip():
+                        web_meta: dict[str, Any] = {"type": "web_research"}
+                        web_item: dict[str, Any] = {
+                            "id": source_id,
+                            "content": web_content,
+                            "metadata": web_meta,
+                            "similarity": 1.0,  # Artificially high score to ensure visibility
+                        }
+                        if isinstance(source_id, str) and source_id.strip():
+                            clean_web_sid = source_id.strip()
+                            web_item["source_id"] = clean_web_sid
+                            web_meta["source_id"] = clean_web_sid
+                        web_research_results.append(web_item)
                         logger.info(f"Web research successful: {source_id}")
                 except Exception as e:
                     logger.warning(f"Web research failed: {e}")
@@ -86,23 +90,35 @@ async def execute_rag_pipeline(
             formatted_results = []
             for i, result in enumerate(results):
                 try:
-                    res_metadata = result.get("metadata", {})
+                    raw_meta = result.get("metadata")
+                    res_metadata: dict[str, Any] = dict(raw_meta) if isinstance(raw_meta, dict) else {}
                     if "source" not in res_metadata and result.get("url"):
                         res_metadata = {**res_metadata, "source": result.get("url")}
                     base_score = float(result.get("similarity") or 0.0)
 
                     # Policy Boosting
-                    if "policy" in res_metadata.get("tags", []):
+                    raw_tags = res_metadata.get("tags")
+                    if isinstance(raw_tags, list) and "policy" in raw_tags:
                         boosted_score = min(1.0, base_score + 0.15)
                         logger.info(f"RAG: Applying Policy Boost | score {base_score:.3f} -> {boosted_score:.3f}")
                         base_score = boosted_score
 
-                    formatted_result = {
+                    raw_content = result.get("content")
+                    formatted_result: dict[str, Any] = {
                         "id": result.get("id", f"result_{i}"),
-                        "content": result.get("content", "")[:1000],
+                        "content": raw_content[:1000] if isinstance(raw_content, str) else "",
                         "metadata": res_metadata,
                         "similarity_score": base_score,
                     }
+                    if result.get("url") is not None:
+                        formatted_result["url"] = result.get("url")
+                    if "source_id" in result and result.get("source_id") is not None:
+                        raw_source_id = result["source_id"]
+                        formatted_result["source_id"] = (
+                            raw_source_id.strip() if isinstance(raw_source_id, str) else raw_source_id
+                        )
+                    elif isinstance(res_metadata.get("source_id"), str) and res_metadata["source_id"].strip():
+                        formatted_result["source_id"] = res_metadata["source_id"].strip()
                     formatted_results.append(formatted_result)
                 except Exception as format_error:
                     logger.warning(f"Failed to format result {i}: {format_error}")

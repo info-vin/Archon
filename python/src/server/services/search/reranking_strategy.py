@@ -96,7 +96,8 @@ class RerankingStrategy:
         pairs = []
         valid_indices = []
         for i, res in enumerate(results):
-            text = res.get(content_key, "").strip()
+            raw_text = res.get(content_key)
+            text = raw_text.strip() if isinstance(raw_text, str) else ""
             if text:
                 pairs.append((query, text))
                 valid_indices.append(i)
@@ -117,8 +118,8 @@ class RerankingStrategy:
 
         scored_results = []
 
-        # Keep items that weren't scored with a score of 0
-        unscored_results = [r for i, r in enumerate(results) if i not in valid_indices]
+        # Keep items that weren't scored with a score of 0 without mutating caller dicts
+        unscored_results = [dict(r) for i, r in enumerate(results) if i not in valid_indices]
         for r in unscored_results:
             r["relevance_score"] = 0.0
             scored_results.append(r)
@@ -136,13 +137,13 @@ class RerankingStrategy:
         return scored_results[:top_k] if top_k else scored_results
 
     def _sync_rerank(
-        self, query: str, results: list[dict[str, Any]], top_k: int | None = None
+        self, query: str, results: list[dict[str, Any]], top_k: int | None = None, content_key: str = "content"
     ) -> list[dict[str, Any]]:
         """Synchronous internal method for inference."""
         if not self.is_available() or not results:
             return results[:top_k] if top_k else results
 
-        pairs, valid_indices = self.build_query_document_pairs(query, results)
+        pairs, valid_indices = self.build_query_document_pairs(query, results, content_key=content_key)
         if not pairs:
             return results[:top_k] if top_k else results
 
@@ -174,8 +175,9 @@ class RerankingStrategy:
         self, query: str, results: list[dict[str, Any]], top_k: int | None = None, **kwargs: Any
     ) -> list[dict[str, Any]]:
         """Async interface for reranking strategy."""
+        content_key = str(kwargs.get("content_key") or "content")
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, self._sync_rerank, query, results, top_k)
+        return await loop.run_in_executor(None, self._sync_rerank, query, results, top_k, content_key)
 
     async def rerank_results_async(
         self, query: str, results: list[dict[str, Any]], top_k: int | None = None

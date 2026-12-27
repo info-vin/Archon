@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ...config.logfire_config import get_logger
@@ -21,8 +22,19 @@ from .blog_usage_metadata import (
 logger = get_logger(__name__)
 
 _STYLE_SOURCE_PREFIXES: tuple[str, ...] = ("style-lesson-",)
-_STYLE_KNOWLEDGE_TYPES: frozenset[str] = frozenset({"editorial_constraint"})
 _STYLE_TAGS: frozenset[str] = frozenset({"brand_voice_constraint", "style_lesson"})  # 合法
+_STYLE_KNOWLEDGE_TYPES: frozenset[str] = _STYLE_TAGS | frozenset({"editorial_constraint"})
+_SYNTHETIC_SOURCE_ID_RE = re.compile(
+    r"^(?:result[_-]\d+|(?:git-case|case|web|source)-+|unknown|none|null|n/a|na|placeholder|dummy|mock|synthetic|untitled|temp|tmp)$",
+    re.IGNORECASE,
+)
+
+
+def _non_empty_str(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped if stripped else None
 
 __all__ = [
     "BlogUsageTracker",
@@ -59,13 +71,31 @@ def is_style_constraint_entry(source_id: str | None, metadata: Any = None) -> bo
 
 
 def is_valid_traceable_source_id(source_id: Any) -> bool:
-    """Return True only for a concrete, non-empty, non-style-constraint source_id (rejects bare 'git-case-')."""
-    if not isinstance(source_id, str):
-        return False
-    sid = source_id.strip()
-    if not sid or sid.lower() == "git-case-" or is_style_constraint_entry(sid):
+    """Return True only for a concrete, non-empty, non-placeholder, non-style-constraint source_id."""
+    sid = _non_empty_str(source_id)
+    if sid is None or _SYNTHETIC_SOURCE_ID_RE.fullmatch(sid) or is_style_constraint_entry(sid):
         return False
     return True
+
+
+def _resolve_item_source_id(item: dict[str, Any], item_meta: dict[str, Any] | None = None) -> str | None:
+    """Resolve real source_id strictly from top-level and/or metadata, rejecting conflicts and never using item['id']."""
+    raw_meta = item.get("metadata") if item_meta is None else item_meta
+    meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+    has_top = "source_id" in item and item.get("source_id") is not None
+    has_meta = "source_id" in meta and meta.get("source_id") is not None
+    if not has_top and not has_meta:
+        return None
+    top_sid = _non_empty_str(item.get("source_id")) if has_top else None
+    meta_sid = _non_empty_str(meta.get("source_id")) if has_meta else None
+    if (has_top and top_sid is None) or (has_meta and meta_sid is None):
+        return None
+    if top_sid is not None and meta_sid is not None and top_sid != meta_sid:
+        return None
+    resolved = top_sid or meta_sid
+    if resolved is None or not is_valid_traceable_source_id(resolved) or is_style_constraint_entry(resolved, meta):
+        return None
+    return resolved
 
 
 def extract_candidate_source_ids(task_data: dict[str, Any] | None) -> list[str]:
@@ -109,12 +139,12 @@ def verify_source_ids_in_db(supabase_client: Any, source_ids: list[str]) -> list
     for row in rows:
         if not isinstance(row, dict):
             continue
-        sid = str(row.get("source_id") or "").strip()
-        if not is_valid_traceable_source_id(sid) or is_style_constraint_entry(sid, row.get("metadata")):
+        sid = _resolve_item_source_id(row)
+        if sid is None:
             continue
-        summary = str(row.get("summary") or "").strip()
+        summary = _non_empty_str(row.get("summary"))
         if summary:
-            verified.append({"source_id": sid, "title": str(row.get("title") or "").strip(), "summary": summary, "url": str(row.get("source_url") or "") or None})
+            verified.append({"source_id": sid, "title": _non_empty_str(row.get("title")) or "", "summary": summary, "url": _non_empty_str(row.get("source_url"))})
         else:
             missing_summary_ids.append(sid)
 
@@ -133,35 +163,35 @@ def verify_source_ids_in_db(supabase_client: Any, source_ids: list[str]) -> list
         for prow in p_rows:
             if not isinstance(prow, dict):
                 continue
-            sid = str(prow.get("source_id") or "").strip()
-            content = str(prow.get("content") or "").strip()
-            if sid in seen_sids or not content or not is_valid_traceable_source_id(sid) or is_style_constraint_entry(sid, prow.get("metadata")):
+            sid = _resolve_item_source_id(prow)
+            content = _non_empty_str(prow.get("content"))
+            if sid is None or sid in seen_sids or content is None:
                 continue
             seen_sids.add(sid)
-            verified.append({"source_id": sid, "title": "", "summary": content[:500], "url": str(prow.get("url") or "") or None})
+            verified.append({"source_id": sid, "title": "", "summary": content[:500], "url": _non_empty_str(prow.get("url"))})
     return verified
 
 
 def extract_verified_rag_sources(rag_response: Any) -> list[dict[str, Any]]:
-    """Filter raw RAG results to non-empty factual chunks with traceable non-style source_ids."""
+    """Filter raw RAG results to non-empty string factual chunks with traceable, non-conflicting source_ids (never item['id'])."""
     if not isinstance(rag_response, dict) or not isinstance(rag_response.get("results"), list):
         return []
     verified: list[dict[str, Any]] = []
     for item in rag_response["results"]:
         if not isinstance(item, dict):
             continue
-        content = str(item.get("content") or "").strip()
-        if not content:
+        content = _non_empty_str(item.get("content"))
+        if content is None:
             continue
         raw_item_meta = item.get("metadata")
         item_meta: dict[str, Any] = raw_item_meta if isinstance(raw_item_meta, dict) else {}
-        source_id = item.get("source_id") or item_meta.get("source_id") or item.get("id")
-        if not is_valid_traceable_source_id(source_id) or is_style_constraint_entry(str(source_id), item_meta):
+        source_id = _resolve_item_source_id(item, item_meta)
+        if source_id is None:
             continue
         verified.append({
-            "source_id": str(source_id).strip(),
+            "source_id": source_id,
             "content": content,
-            "url": str(item_meta.get("source") or item.get("url") or "") or None,
+            "url": _non_empty_str(item_meta.get("source")) or _non_empty_str(item.get("url")),
             "similarity_score": item.get("similarity_score"),
         })
     return verified
@@ -172,9 +202,9 @@ def _is_valid_website_summary(website_summary: Any) -> bool:
 
     if not isinstance(website_summary, dict):
         return False
-    url = str(website_summary.get("url") or "").strip()
-    snippet = str(website_summary.get("snippet") or "").strip()
-    return bool(snippet) and is_official_company_website(url)
+    url = _non_empty_str(website_summary.get("url"))
+    snippet = _non_empty_str(website_summary.get("snippet"))
+    return url is not None and snippet is not None and is_official_company_website(url)
 
 
 def has_grounded_evidence_pack(
@@ -188,11 +218,13 @@ def has_grounded_evidence_pack(
     _ = full_context
     if isinstance(evidence_bundle, dict):
         for hit in evidence_bundle.get("rag_sources") or []:
-            if isinstance(hit, dict) and str(hit.get("content") or "").strip() and is_valid_traceable_source_id(hit.get("source_id")) and not is_style_constraint_entry(hit.get("source_id"), hit.get("metadata")):
-                return True
+            if isinstance(hit, dict) and _non_empty_str(hit.get("content")) is not None:
+                if _resolve_item_source_id(hit) is not None:
+                    return True
         for src in evidence_bundle.get("verified_sources") or []:
-            if isinstance(src, dict) and str(src.get("summary") or src.get("content") or "").strip() and is_valid_traceable_source_id(src.get("source_id")) and not is_style_constraint_entry(src.get("source_id"), src.get("metadata")):
-                return True
+            if isinstance(src, dict) and (_non_empty_str(src.get("summary")) is not None or _non_empty_str(src.get("content")) is not None):
+                if _resolve_item_source_id(src) is not None:
+                    return True
         return _is_valid_website_summary(evidence_bundle.get("website_summary"))
 
     if supabase_client is not None:
