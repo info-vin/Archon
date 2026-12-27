@@ -158,6 +158,7 @@ flowchart LR
   - `2026-12-26` 實查 `6178a6b4`（`draft`、`43` 分）其 `generation_metadata` 僅含 `quality_audit`，缺乏來源引用、task／lead 與 Token 用量關聯，無法倒推無證據或零花費；原 `has_grounded_evidence_pack` 亦會誤接受空 `[RAG]:`、裸 `git-case-`、不存在 `source_id` 與任意 metadata。
   - 12/27 15:36 台北時間唯讀對帳，當天 `blog_posts` 新增及更新各 0 筆，行銷任務 0 筆。`archon_logs` 最近一次 `bob_market_report` 完成於 12/26 11:59:59。今日 `token_usage` 僅見 NexusOracle、TTS，沒有可對帳的新版文章樣本。這段期間不列為證據門禁通過。
   - `scheduler_service.trigger_lead_downstream_events` 觸發 Bob，`leads_patrol.run_market_report` 依合格名單建立文章任務。16:18 的 Daily Executive Summary 獨立排程，無法代替文章驗收。
+  - **來源 ID 契約回歸**　以正式庫的 38 筆片段唯讀重播，替換搜尋輸入，實跑 `execute_rag_pipeline` 與 `extract_verified_rag_sources`。基準 `ec7a9941` 格式化後 15 筆遺失頂層來源，23 筆通過。修復後 38 筆保留來源，36 筆通過、2 筆風格素材排除。片段 ID、合成序號不作為來源。此測試未呼叫生成模型，未建立文章。
   - 連續 2 天正式觀察期「無證據零起稿／零生成 Token」**尚未驗證**。
 - **已部署的修復與隔離測試**　PR #696 合併後，HF 已升至 #697（`ec7a9941`）。
   - **嚴格證據門禁（`blog_evidence.py`、`blog_research_audit.py`、`blog_generator.py`、`dispatcher.py`）**：`has_grounded_evidence_pack` 改以真實查得之非空可追溯 RAG／DB 來源或有效官網摘要驗證，拒收空 `[RAG]:`、裸 `git-case-`、不存在 `source_id`、任意 metadata 與風格約束（`style-lesson-*`、`editorial_constraint`、`[BRAND VOICE CONSTRAINTS]`）；覆蓋 `DailyMarketReportStrategy`、`DraftFromLeadsStrategy` 與候選 fallback，無證據時 0 起稿／0 重寫／0 Judge／0 建草稿，dispatcher 兩入口僅送增量 `evidence_skip_reasons` 交由 `update_logic.py` 集中合併並檢查 `update_task` 回傳，失敗／跳過不獎勵 XP。
