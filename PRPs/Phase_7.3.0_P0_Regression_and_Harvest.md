@@ -49,7 +49,7 @@ mini 的 LaunchAgent 退出 0，07:21 啟動，07:25:12 完成。兩批各收到
 
 - **正式環境已查事實（`58d925c0`）**：
   - PR `#695` 合併至 `dev/twins`（`58d925c0`），CI run `52042876236` 通過；HF 部署 run `52043509312` 與 Mac mini 24 檔已部署；正式端 `/internal/leads/receipt-status` 與 `/internal/leads/run-audit` 皆回傳 HTTP `200`；12/26 舊 `pending` 批次仍未結案。
-  - `2026-12-27` `hf-restart.yml` schedule run `52045553999` 排定台北時間 `07:21`，實測於 `10:38:42` 建立、`10:50` 開跑、`10:51` restart API（`Perform Action`）成功、`10:52` 完成；該 workflow 未驗證 `/health` ready，且現有證據不能宣稱約 3 小時延遲全為 runner 排隊。
+  - `2026-12-27` `hf-restart.yml` schedule run `52045553999` 排定台北時間 `07:21`，實測於 `10:38:42` 建立、`10:38:50` 開跑、`10:38:51` restart API（`Perform Action`）成功、`10:38:52` 完成。建立前延遲 3 小時 17 分 42 秒，建立至 job 啟動 8 秒。該 workflow 未驗證 `/health` ready，且現有證據不能宣稱約 3 小時延遲全為 runner 排隊。
   - `hf-pause.yml` 為手動停用狀態，HF 舊實例在當日重啟前可能持續回 `200`。
 - **本機工作樹實作與隔離測試（未 commit／未部署）**：
   - 依使用者明訂規格「mini 等當日 HF 實際就緒後 15 分鐘才採集」，保留單一 `07:21` LaunchAgent（啟動等待，非固定 `07:36`）、`harvester.lock` 互斥、SQLite journal 與人工對帳模式，不改 HF cron 亦不啟用 Pause。
