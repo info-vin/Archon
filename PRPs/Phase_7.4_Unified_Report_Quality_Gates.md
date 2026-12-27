@@ -1,6 +1,6 @@
 # Phase 7.4: 統一報告品質門禁（Unified Two-Layer Report Quality Gates）與分數落盤 PRP
 
-**Status**: In Progress — HF 已部署，Weekly 已驗證，Daily、Monthly 待驗。
+**Status**: In Progress — Daily、Weekly 的正文與品質稽核已落庫，Monthly 待驗。兩份報告均有內容缺口，詳見第 6 節。
 **Date**: 2026-12-27（原案 2026-12-22）
 **Evidence Base**: `git log`（`e552dc4f`, `e97859f9`, `62b71875`, `c68699e1`）× Cloud Supabase `archon_tasks`（`194f21ef`, `a7d65587`, `6d5968f0`）× 程式碼實體（`report_guardrail.py`, `report_service.py`, `agent_service.py`, `blog_research_audit.py`, `wbr_settings.py`）
 
@@ -83,7 +83,7 @@ flowchart LR
 - [x] **大型檔案瘦身（`40dfb4ca`）**：`report_service.py`（`396L→319L`）、`report_guardrail.py`（`359L`）、`agent_service.py`（`395L→232L`）、`agent_workflow_runner.py`（`204L`），全數低於 `360L` 預警線。
 - [x] **Code Review**：已完成 `40dfb4ca` 唯讀 `code-review`（無 Blocker / Medium，LGTM）。
 - [x] **Weekly**　正式任務已寫入正文、品質稽核及送審狀態，見第 6 節。
-- [ ] **Daily**　待核對自然排程寫入的正文、品質稽核及送審狀態。
+- [x] **Daily**　自然排程已寫入正文、品質稽核及送審狀態，內容另列缺口。
 - [ ] **Monthly**　待核對每月 1 日 09:00 自然排程結果。
 
 ---
@@ -93,9 +93,30 @@ flowchart LR
 - **正式環境實查事實（`2026-12-22`–`12-26`）**：
   - 正式環境 Daily 5/5 皆有回寫正文，但 **0/5 持久化 `metadata.quality_audit`**。
   - 根因定位：`python/src/server/services/projects/tasks/update_logic.py` 之 `TaskUpdateFieldsDTO` 與欄位白名單漏掉 `metadata`，導致 `agent_workflow_runner.py` 與 `report_service.py` 傳入之 `metadata` 在更新層被靜默丟棄；且兩處呼叫端未檢查 `task_service.update_task` 失敗回傳。
-- **已部署的修復與隔離測試**　PR #696 合併後，HF 已升至 #697（`ec7a9941`）。
+- **已部署的修復與隔離測試**　PR #696 合併後，Weekly 在 #697（`ec7a9941`）、Daily 在 #699（`4d7ca31a`）驗證。
   - `python/src/server/services/projects/tasks/update_logic.py`：`TaskUpdateFieldsDTO` 與 `_build_update_payload` 補齊 `metadata`（型別校驗為 `dict` 並與 `current_task.metadata` 合併保留舊鍵）；外部 API `UpdateTaskRequest` 維持不暴露 `metadata`，未放寬外部任意覆寫。
   - `python/src/server/services/agent_workflow_runner.py` 與 `python/src/server/services/report_service.py`：Daily／Weekly／Monthly 皆僅送新增 `metadata` 鍵（`quality_audit`、`held_for_review`），由 `update_logic.py` 集中與當前 DB `metadata` 合併以避免記憶體舊值覆寫 DB；`update_task` 失敗時 fail-fast 拋錯，不得報成功或發送 Telegram（含不觸發 Daily Fallback）；保留原 `done`／`review` 狀態規則。
   - 隔離單元測試已實測到實際 `archon_tasks` update payload（涵蓋 `done`、`review`、舊 metadata 保留、寫入失敗阻斷發送與外部 `UpdateTaskRequest` 隔離）。
 - **Weekly 正式驗證**　15:18:59（台北）建立 `a8cb33ed-6807-42b4-8b3c-55e718410fc5`。唯讀查詢 `archon_tasks`，正文 1,188 字元，`status=review`、`metadata.held_for_review=true`。稽核版本 `ec7a9941`，初始與最終分數皆 85，門檻 95，已重寫並保留，`passed=false`。
-  - 最終扣分理由為未點名具體待推進或滯留企業。`report_guardrail.run_two_layer_report_gate` 先檢查 L1，低於門檻即跳過 L2。兩次均低於門檻，`layer2_used=false` 符合規則。離線對照 85 與 95 分，L2 分別呼叫 0 與 1 次。
+  - 評分器回報「未點名具體待推進或滯留企業名稱」，但正文實際提到南山人壽和玉山銀行。`report_guardrail.run_two_layer_report_gate` 先檢查 L1，低於門檻即跳過 L2。兩次均低於門檻，`layer2_used=false` 符合規則。離線對照 85 與 95 分，L2 分別呼叫 0 與 1 次。
+
+### 12/27 Weekly 正文與資料對帳
+
+以下用 15:18:04 台北時間為近似切點，按七日區間查正式庫。未保存當時完整提示與初稿，無法還原名單排序或逐字比對重寫前內容。
+
+| 檢查 | 結果 |
+|---|---|
+| 公司名稱 | 兩家公司在正式庫皆為 qualified。用正式名稱與正文離線重算，`extract_short_company_names` 漏掉以括號開頭的名稱，且把底線連接的銀行別名串在一起，重現 85 分。這是可重現的漏判情境，無法證明當次提示包含這兩筆。 |
+| 初篩與外聯 | 本期 24 筆 qualified、22 個不同公司名稱，前期 1 筆。+2300% 是筆數增幅，不能寫成 24 家。1 筆 contacted 是本期新增名單的狀態，無法推論所有外聯活動。 |
+| 成本與任務 | 已記帳成本由 USD 0.503464 降至 0.438899，初篩決策 0.222367，約占 51%。依 updated_at，本期 23 筆任務中失敗 0 筆，前期 213 筆中失敗 2 筆。 |
+| 403 因果 | 12/23 11:13:38 有 104 WAF／限流紀錄。兩家公司當日 00:41:20 已入庫，此後至週報切點仍新增 12 筆 qualified。無法據此推論請求過頻、特定企業被阻擋、外聯或成本變化由 403 所致。 |
+| 送審與用量 | 任務與 report-service 日誌的品質稽核一致。摘要發送條件未滿足，未取得 Telegram 端回執。送審前已生成 Podcast。報告日誌列輸入 14,981、輸出 833，15:18–15:20 的 token_usage 僅見 NexusOracle 與 TTS，無法逐筆核對生成及重寫費用。 |
+
+落庫通過僅證明保存了結果。公司名稱辨識、計數單位、因果佐證與生成用量對帳仍待處理。保留原始週報及稽核結果。
+
+### 12/27 Daily 正文與資料對帳
+
+16:18:05 台北時間 HF 自然觸發，16:18:15 建立 `beacf7dc-38c0-4d3c-9cc0-65b0dfc727cc`。正式庫正文 582 字元，初始及最終 100 分，門檻 85，`layer2_used=true`、未重寫、`held_for_review=false`、`status=done`。HF 有 Telegram 派送日誌，未核對收件端。另有儲存代理輸出的授權警告，仍須獨立核對該寫入路徑。
+
+- 當日新增 0 筆、10 篇草稿、8 篇已發布、前 24 小時記帳 USD 0.011916，與正文四捨五入結果相符。
+- `report_context.fetch_leads_context` 只列前 5 筆樣本。正文卻寫庫存 5 家，正式庫實有 26 筆 qualified、24 個不同公司名稱。L2 未攔下此錯誤，100 分不能作為內容正確的證明。
