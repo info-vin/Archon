@@ -295,44 +295,64 @@ class TestAuthApiRoutes:
         monkeypatch.setattr("src.server.auth.dependencies.get_current_user", lambda: UserProfileDTO(id="u1", email="u@x.com", role=role))
         return TestClient(app)
 
-    def test_dev_token_forbidden_and_success_and_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_dev_token_forbidden_and_success_and_error(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        from gotrue.errors import AuthApiError
+
         client = self._app_client(monkeypatch)
         settings_inst = MagicMock()
         settings_inst.get_setting.side_effect = lambda key, default=None: "top-secret" if key == "ADMIN_SECRET" else "false"
         monkeypatch.setattr("src.server.services.settings_service.SettingsService", lambda: settings_inst)
 
-        res_403 = client.post("/auth/dev-token", headers={"X-Admin-Secret": "wrong"})
-        assert res_403.status_code == 403
+        assert client.post("/auth/dev-token", headers={"X-Admin-Secret": "wrong"}).status_code == 403
+
+        # CR02: PROD enabled with missing/blank ADMIN_SECRET must fail closed (403), even when header omitted
+        settings_inst.get_setting.side_effect = lambda key, default=None: None if key == "ADMIN_SECRET" else "true"
+        assert client.post("/auth/dev-token").status_code == 403
+        assert client.post("/auth/dev-token", headers={"X-Admin-Secret": ""}).status_code == 403
+        settings_inst.get_setting.side_effect = lambda key, default=None: "top-secret" if key == "ADMIN_SECRET" else "false"
 
         supa = MagicMock()
         supa.auth.sign_in_with_password.return_value = SimpleNamespace(
-            session=SimpleNamespace(access_token="tok-1"),
-            user=SimpleNamespace(id="u-admin", email="admin@archon.com"),
+            session=SimpleNamespace(access_token="tok-1"), user=SimpleNamespace(id="u-admin", email="admin@archon.com")
         )
-        monkeypatch.setattr("src.server.api_routes.auth_api.get_supabase_client", lambda: supa)
-
+        monkeypatch.setattr("src.server.api_routes.auth_api.create_supabase_auth_client", lambda: supa)
         res_ok = client.post("/auth/dev-token", headers={"X-Admin-Secret": "top-secret"})
-        assert res_ok.status_code == 200
-        assert res_ok.json()["access_token"] == "tok-1"
+        assert res_ok.status_code == 200 and res_ok.json()["access_token"] == "tok-1"
 
-        # First sign_in fails, create_user_by_admin + second sign_in succeeds
-        supa.auth.sign_in_with_password.side_effect = [
-            RuntimeError("not found"),
-            SimpleNamespace(
-                session=SimpleNamespace(access_token="tok-2"),
-                user=SimpleNamespace(id="u-admin", email="admin@archon.com"),
-            ),
-        ]
+        # CR01: explicit GoTrue invalid credentials enters bootstrap -> create_user_by_admin -> second sign_in
         auth_svc_inst = MagicMock()
         monkeypatch.setattr("src.server.api_routes.auth_api.AuthService", lambda: auth_svc_inst)
+        supa.auth.sign_in_with_password.side_effect = [
+            AuthApiError("Invalid login credentials", 400, "invalid_credentials"),
+            SimpleNamespace(session=SimpleNamespace(access_token="tok-2"), user=SimpleNamespace(id="u-admin", email="admin@archon.com")),
+        ]
         res_created = client.post("/auth/dev-token", headers={"X-Admin-Secret": "top-secret"})
-        assert res_created.status_code == 200
-        assert res_created.json()["access_token"] == "tok-2"
+        assert res_created.status_code == 200 and res_created.json()["access_token"] == "tok-2"
+        auth_svc_inst.create_user_by_admin.assert_called_once()
 
-        # All sign_in attempts fail -> 500
-        supa.auth.sign_in_with_password.side_effect = [RuntimeError("err1"), SimpleNamespace(session=None, user=None)]
-        res_500 = client.post("/auth/dev-token", headers={"X-Admin-Secret": "top-secret"})
-        assert res_500.status_code == 500
+        # CR01 + CR02: non-credential/network error must NOT bootstrap; 500/log leak no raw error or traceback
+        auth_svc_inst.reset_mock()
+        supa.auth.sign_in_with_password.side_effect = RuntimeError("network-secret-xyz")
+        with caplog.at_level(logging.ERROR):
+            res_net = client.post("/auth/dev-token", headers={"X-Admin-Secret": "top-secret"})
+        assert res_net.status_code == 500 and "network-secret-xyz" not in res_net.text and "traceback" not in res_net.text.lower()
+        assert "network-secret-xyz" not in caplog.text and auth_svc_inst.create_user_by_admin.call_count == 0
+        assert any(r.exc_info is not None and r.exc_info[1].__cause__ is None and r.exc_info[2] is not None for r in caplog.records if "Dev token failure" in r.getMessage())
+
+        # CR01: factory error must NOT bootstrap; bootstrap creation error must NOT be swallowed
+        monkeypatch.setattr("src.server.api_routes.auth_api.create_supabase_auth_client", MagicMock(side_effect=ValueError("factory-secret-999")))
+        res_fac = client.post("/auth/dev-token", headers={"X-Admin-Secret": "top-secret"})
+        assert res_fac.status_code == 500 and "factory-secret-999" not in res_fac.text and auth_svc_inst.create_user_by_admin.call_count == 0
+        monkeypatch.setattr("src.server.api_routes.auth_api.create_supabase_auth_client", lambda: supa)
+        supa.auth.sign_in_with_password.reset_mock()
+        supa.auth.sign_in_with_password.side_effect = [AuthApiError("Invalid login credentials", 400, "invalid_credentials"), SimpleNamespace(session=None, user=None)]
+        auth_svc_inst.create_user_by_admin.side_effect = RuntimeError("create-fail-secret")
+        res_create_err = client.post("/auth/dev-token", headers={"X-Admin-Secret": "top-secret"})
+        assert res_create_err.status_code == 500 and "create-fail-secret" not in res_create_err.text and supa.auth.sign_in_with_password.call_count == 1
 
     def test_list_permissions_and_admin_create_user(self, monkeypatch: pytest.MonkeyPatch) -> None:
         admin_client = self._app_client(monkeypatch, role="admin")

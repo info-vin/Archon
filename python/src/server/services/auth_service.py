@@ -4,7 +4,11 @@ from supabase import Client
 
 from src.server.repositories.base_repository import BaseRepository
 
-from ..config.logfire_config import get_logger
+from ..config.logfire_config import (
+    build_safe_exc_info,
+    extract_safe_error_meta,
+    get_logger,
+)
 from ..utils import get_supabase_client
 
 logger = get_logger(__name__)
@@ -95,11 +99,22 @@ class AuthService(BaseRepository):
             }
 
             query = self.supabase_client.table("profiles").upsert(profile_data)  # 合法
-            self.execute_query(query, f"Error creating profile for {user_id}", require_data=False)
+            success, _ = self.execute_query(query, f"Error creating profile for {user_id}", require_data=False)
+            if not success:
+                raise RuntimeError("Failed to persist admin user profile")
             return profile_data
-        except Exception as e:
-            logger.error(f"Admin user creation error: {e}")
-            raise e
+        except Exception as exc:
+            error_type, error_code = extract_safe_error_meta(exc)
+            logger.error(
+                "Admin user creation failed: error_type=%s error_code=%s",
+                error_type,
+                error_code,
+                exc_info=build_safe_exc_info(
+                    exc,
+                    summary=f"operation=create_user_by_admin error_type={error_type} error_code={error_code}",
+                ),
+            )
+            raise
 
     def update_user_email(self, user_id: str, new_email: str) -> None:
         """

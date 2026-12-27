@@ -17,7 +17,14 @@ from ..auth.internal_auth import (
 from ..auth.internal_auth import (
     RECEIPT_PROTOCOL_VERSION,
 )
-from ..config.logfire_config import get_logger
+from ..config.logfire_config import (
+    SafeDiagnosticError,
+    build_safe_exc_info,
+    extract_safe_error_meta,
+    get_logger,
+    sanitize_log_label,
+    summarize_log_id,
+)
 from ..repositories.lead_receipt_repository import (
     LeadReceiptConflictError,
     LeadReceiptUnavailableError,
@@ -29,6 +36,43 @@ from ..repositories.lead_receipt_repository import (
 )
 
 logger = get_logger(__name__)
+
+
+class ReceiptStoreDiagnosticError(SafeDiagnosticError):
+    """Sanitized chain-free diagnostic exception carrying no raw upstream message or payload."""
+
+
+def log_receipt_store_failure(
+    *,
+    operation: str,
+    action: str,
+    run_id: str | None,
+    exc: BaseException,
+    batch_id: str | None = None,
+    level: str = "error",
+) -> None:
+    """Log structured receipt-store failure diagnostics with safe exc_info without leaking secrets or payload."""
+    error_type, error_code = extract_safe_error_meta(
+        exc,
+        context_wrapper_types=(LeadReceiptUnavailableError,),
+    )
+    safe_op = sanitize_log_label(operation)
+    safe_action = sanitize_log_label(action)
+    log_fn = logger.warning if level == "warning" else logger.error
+    log_fn(
+        "Lead receipt store failure: operation=%s action=%s run_id=%s batch_id=%s error_type=%s error_code=%s",
+        safe_op,
+        safe_action,
+        summarize_log_id(run_id),
+        summarize_log_id(batch_id),
+        error_type,
+        error_code,
+        exc_info=build_safe_exc_info(
+            exc,
+            summary=f"operation={safe_op} error_type={error_type} error_code={error_code}",
+            exc_cls=ReceiptStoreDiagnosticError,
+        ),
+    )
 
 
 class LeadBatchFailureHTTPException(HTTPException):
@@ -64,14 +108,21 @@ async def execute_with_receipt[TResponse: BaseModel](
         return await work_fn()
 
     payload_hash = compute_payload_hash(payload_obj)
+    operation = "supabase_factory"
     try:
         supabase = supabase_factory()
+        operation = "claim_receipt"
         cached = await asyncio.to_thread(claim_receipt, supabase, action, run_id, batch_id, payload_hash)
     except LeadReceiptConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except LeadReceiptUnavailableError as exc:
-        raise HTTPException(status_code=503, detail="Lead receipt store unavailable") from exc
     except Exception as exc:
+        log_receipt_store_failure(
+            operation=operation,
+            action=action,
+            run_id=run_id,
+            batch_id=batch_id,
+            exc=exc,
+        )
         raise HTTPException(status_code=503, detail="Lead receipt store unavailable") from exc
 
     if cached is not None:
@@ -82,13 +133,27 @@ async def execute_with_receipt[TResponse: BaseModel](
     except LeadBatchFailureHTTPException as exc:
         try:
             await asyncio.to_thread(fail_receipt, supabase, action, run_id, batch_id, exc.failure_receipt)
-        except LeadReceiptUnavailableError as close_err:
-            logger.warning("Failed to close failed lead receipt (%s/%s): %s", run_id, batch_id, close_err)
+        except Exception as close_err:
+            log_receipt_store_failure(
+                operation="fail_receipt",
+                action=action,
+                run_id=run_id,
+                batch_id=batch_id,
+                exc=close_err,
+                level="warning",
+            )
         raise
 
     try:
         await asyncio.to_thread(complete_receipt, supabase, action, run_id, batch_id, response.model_dump())
     except LeadReceiptUnavailableError as exc:
+        log_receipt_store_failure(
+            operation="complete_receipt",
+            action=action,
+            run_id=run_id,
+            batch_id=batch_id,
+            exc=exc,
+        )
         raise HTTPException(status_code=503, detail="Failed to persist lead receipt") from exc
     return response
 
@@ -102,12 +167,19 @@ async def query_receipt_status(
 ) -> dict[str, Any]:
     """Read-only receipt status check with server-side payload_hash verification."""
     payload_hash = compute_payload_hash(payload_obj)
+    operation = "supabase_factory"
     try:
         supabase = supabase_factory()
+        operation = "get_receipt"
         row = await asyncio.to_thread(get_receipt, supabase, action, run_id, batch_id)
-    except LeadReceiptUnavailableError as exc:
-        raise HTTPException(status_code=503, detail="Lead receipt store unavailable") from exc
     except Exception as exc:
+        log_receipt_store_failure(
+            operation=operation,
+            action=action,
+            run_id=run_id,
+            batch_id=batch_id,
+            exc=exc,
+        )
         raise HTTPException(status_code=503, detail="Lead receipt store unavailable") from exc
 
     if row is None:
@@ -128,7 +200,14 @@ async def query_receipt_status(
     if action == "ingest" and status in ("completed", "failed", "pending"):
         try:
             loaded_items = await asyncio.to_thread(list_receipt_items, supabase, action, run_id, batch_id)
-        except LeadReceiptUnavailableError as exc:
+        except Exception as exc:
+            log_receipt_store_failure(
+                operation="list_receipt_items",
+                action=action,
+                run_id=run_id,
+                batch_id=batch_id,
+                exc=exc,
+            )
             raise HTTPException(status_code=503, detail="Lead receipt item store unavailable") from exc
         items = loaded_items or None
 
