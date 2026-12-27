@@ -1,6 +1,6 @@
 # Phase 7.4: 統一報告品質門禁（Unified Two-Layer Report Quality Gates）與分數落盤 PRP
 
-**Status**: In Progress — Wave 1 & Wave 2 已落地，12/22–26 正式 Daily `quality_audit` 落盤缺口已於本機工作樹修復（未部署，待正式實跑驗證）
+**Status**: In Progress — HF 已部署，Weekly 已驗證，Daily、Monthly 待驗。
 **Date**: 2026-12-27（原案 2026-12-22）
 **Evidence Base**: `git log`（`e552dc4f`, `e97859f9`, `62b71875`, `c68699e1`）× Cloud Supabase `archon_tasks`（`194f21ef`, `a7d65587`, `6d5968f0`）× 程式碼實體（`report_guardrail.py`, `report_service.py`, `agent_service.py`, `blog_research_audit.py`, `wbr_settings.py`）
 
@@ -82,17 +82,20 @@ flowchart LR
 - [x] **確定性門禁**：`ruff check src/ tests/`、`mypy src`（317 檔 0 錯）、`test_wbr_report_context.py` + `test_agent_service_routing.py`（**`12 passed`**）、循環依賴實跑 `ALL_IMPORTS_OK`。
 - [x] **大型檔案瘦身（`40dfb4ca`）**：`report_service.py`（`396L→319L`）、`report_guardrail.py`（`359L`）、`agent_service.py`（`395L→232L`）、`agent_workflow_runner.py`（`204L`），全數低於 `360L` 預警線。
 - [x] **Code Review**：已完成 `40dfb4ca` 唯讀 `code-review`（無 Blocker / Medium，LGTM）。
-- [ ] **Daily 回寫／Weekly 實跑驗證**：待觀察部署後正式 Daily／Weekly／Monthly 實際寫回 `archon_tasks.description` 與 `metadata.quality_audit`。
+- [x] **Weekly**　正式任務已寫入正文、品質稽核及送審狀態，見第 6 節。
+- [ ] **Daily**　待核對自然排程寫入的正文、品質稽核及送審狀態。
+- [ ] **Monthly**　待核對每月 1 日 09:00 自然排程結果。
 
 ---
 
-## 6. 2026-12-27 正式稽核與本機修復紀錄（分開本機／正式，維持未結案）
+## 6. 2026-12-27 正式稽核與部署紀錄
 
 - **正式環境實查事實（`2026-12-22`–`12-26`）**：
   - 正式環境 Daily 5/5 皆有回寫正文，但 **0/5 持久化 `metadata.quality_audit`**。
   - 根因定位：`python/src/server/services/projects/tasks/update_logic.py` 之 `TaskUpdateFieldsDTO` 與欄位白名單漏掉 `metadata`，導致 `agent_workflow_runner.py` 與 `report_service.py` 傳入之 `metadata` 在更新層被靜默丟棄；且兩處呼叫端未檢查 `task_service.update_task` 失敗回傳。
-- **本機工作樹修復與隔離測試（未 commit／未部署）**：
+- **已部署的修復與隔離測試**　PR #696 合併後，HF 已升至 #697（`ec7a9941`）。
   - `python/src/server/services/projects/tasks/update_logic.py`：`TaskUpdateFieldsDTO` 與 `_build_update_payload` 補齊 `metadata`（型別校驗為 `dict` 並與 `current_task.metadata` 合併保留舊鍵）；外部 API `UpdateTaskRequest` 維持不暴露 `metadata`，未放寬外部任意覆寫。
   - `python/src/server/services/agent_workflow_runner.py` 與 `python/src/server/services/report_service.py`：Daily／Weekly／Monthly 皆僅送新增 `metadata` 鍵（`quality_audit`、`held_for_review`），由 `update_logic.py` 集中與當前 DB `metadata` 合併以避免記憶體舊值覆寫 DB；`update_task` 失敗時 fail-fast 拋錯，不得報成功或發送 Telegram（含不觸發 Daily Fallback）；保留原 `done`／`review` 狀態規則。
   - 隔離單元測試已實測到實際 `archon_tasks` update payload（涵蓋 `done`、`review`、舊 metadata 保留、寫入失敗阻斷發送與外部 `UpdateTaskRequest` 隔離）。
-- **正式未驗缺口**：尚未合併與部署至 HF，正式環境 Daily／Weekly／Monthly 落盤仍待驗證，故上方驗收項維持 `[ ]`。
+- **Weekly 正式驗證**　15:18:59（台北）建立 `a8cb33ed-6807-42b4-8b3c-55e718410fc5`。唯讀查詢 `archon_tasks`，正文 1,188 字元，`status=review`、`metadata.held_for_review=true`。稽核版本 `ec7a9941`，初始與最終分數皆 85，門檻 95，已重寫並保留，`passed=false`。
+  - 最終扣分理由為未點名具體待推進或滯留企業。`report_guardrail.run_two_layer_report_gate` 先檢查 L1，低於門檻即跳過 L2。兩次均低於門檻，`layer2_used=false` 符合規則。離線對照 85 與 95 分，L2 分別呼叫 0 與 1 次。
