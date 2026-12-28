@@ -119,3 +119,10 @@
 - **正式部署**　版本與啟動條件見 [P0.3](Phase_7.3.0_P0_Regression_and_Harvest.md)。`ec7a9941` 的回執探測回 HTTP 200、`lead-receipts-v1`、`not_found`。稽核 `run-2026-12-26-9d1c06e8-e84a-4f74-ac10-0f8acae3516e` 回 HTTP 200，部署前後均為 `pending`，唯一已存名單 1 筆、下游觸發 1 次。未重送或變更舊批次。
   - 已驗證排程等待與手動對帳入口分離，隔離測試不計為自然採集。
 - **正式未驗缺口**：12/26 舊 `pending` 結案、新版等待就緒機制部署至 mini 後之自然跨日實跑、DB/下游/用量對帳與 ROI 實測均未完成，故 `P2.1` 與上方未驗清單維持 `[ ]`。
+
+## 2026-12-28　P2.1 自然採集對帳（未結案）
+
+- `run-2026-12-28-1e817a66-4ef6-4bae-b9c9-7c7d25b7b887` 在 mini 與 Supabase 的 50 個 URL、5 個批次 ID 集合相符。HF 日誌 5 次 ingest HTTP 200，回執 5 筆 completed，run-audit 為 completed。
+- 50 筆 rejected。規模 16、薪資 10 + 1、行業 3、相似度 6、雙軌篩選 11、Judge 3。無未知副作用標記。新增 0 筆，按 saved > 0 才觸發的規則，下游 0 次。
+- 逐筆 model_calls 與關聯 token_usage 數量無差異。14 次決策、3 次 Judge，另有 4 次批次 HYDE 基準。21 筆 request_id 均不同，39,423 tokens，記帳 USD 0.010430。只確認資料庫記帳，未比對供應商帳單。
+- 12/26 第三批回執仍 pending，該 run 已存 1 筆、下游 1 次。未重送或改寫。今日無新增名單，不能驗證正向下游防重，亦無人工時薪與節省工時等 ROI 依據。
