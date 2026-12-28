@@ -32,13 +32,24 @@ async def run_workflow(request: WorkflowRequest) -> AgentResponse:
             return AgentResponse(
                 success=True,
                 result=result["final_result"],
-                metadata={"step_count": result["step_count"], "messages": result["messages"]},
+                metadata={
+                    "step_count": result["step_count"],
+                    "messages": result["messages"],
+                    "usage_unconfirmed_reasons": result.get("usage_unconfirmed_reasons", []),
+                    "usage_events_count": result.get("usage_events_count", 0),
+                    "reported_usage_events": result.get("reported_usage_events", 0),
+                    "reported_cost_usd": result.get("reported_cost_usd"),
+                },
             )
         else:
             return AgentResponse(
                 success=False,
                 error=result.get("error", "Unknown error in workflow"),
-                metadata={"step_count": result["step_count"]},
+                metadata={
+                    "step_count": result["step_count"],
+                    "usage_unconfirmed_reasons": result.get("usage_unconfirmed_reasons", []),
+                    "usage_events_count": result.get("usage_events_count", 0),
+                },
             )
     except Exception as e:
         logger.error(f"Error in workflow endpoint: {e}")

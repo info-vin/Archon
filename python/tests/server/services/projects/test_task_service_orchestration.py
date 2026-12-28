@@ -84,7 +84,8 @@ async def test_save_agent_output_success_empty_attachments(test_task_service, mo
 
     test_task = {
         "id": test_task_id,
-        "assignee": test_agent_id,
+        "assignee": "AI Researcher",
+        "assignee_id": test_agent_id,
         "status": "processing",
         "attachments": [],  # Empty attachments
     }
@@ -130,7 +131,8 @@ async def test_save_agent_output_success_existing_attachments(test_task_service,
 
     test_task = {
         "id": test_task_id,
-        "assignee": test_agent_id,
+        "assignee": "AI Researcher",
+        "assignee_id": test_agent_id,
         "status": "processing",
         "attachments": [existing_attachment],  # Existing attachments
     }
@@ -177,7 +179,13 @@ async def test_save_agent_output_unauthorized(test_task_service, mock_supabase_c
     unauthorized_agent_id = "ai-qa-agent-2"
     test_output = {"error": "Access denied"}
 
-    test_task = {"id": test_task_id, "assignee": assigned_agent_id, "status": "processing", "attachments": []}
+    test_task = {
+        "id": test_task_id,
+        "assignee": "AI Researcher",
+        "assignee_id": assigned_agent_id,
+        "status": "processing",
+        "attachments": [],
+    }
     test_task_service.get_task = AsyncMock(return_value=(True, {"task": test_task}))
     test_task_service.update_task = AsyncMock()  # Should not be called
 

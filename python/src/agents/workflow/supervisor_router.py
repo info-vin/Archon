@@ -89,5 +89,8 @@ async def route_supervisor_step(
     result = await resolved_run_fn(
         router_agent, f"History:\n{history_text}\n\nDecide next step.", ctx_state, model_name
     )
-    resolved_accumulate(ctx_state, result, model_name)
+    if accumulate_usage_fn is None or accumulate_usage_fn is _accumulate_usage:
+        _accumulate_usage(ctx_state, result, model_name, stage="supervisor_routing")
+    else:
+        resolved_accumulate(ctx_state, result, model_name)
     return cast(SupervisorDecision, resolved_get_output(result))

@@ -57,6 +57,11 @@ class TriggerCronResponse(BaseModel):
 
 class TokenUsageResponse(BaseModel):
     success: bool = Field(True, description="Indicates whether token usage was logged successfully")
+    request_id: str | None = Field(None, description="Correlated request_id persisted in token_usage")
+    usage_confirmed: bool = Field(True, description="True only when DB persist and model pricing both succeeded")
+    cost_status: str = Field("confirmed", description="confirmed or unknown")
+    cost_usd: float | None = Field(None, description="Confirmed USD cost, or None when unconfirmed")
+    unconfirmed_reasons: list[str] = Field(default_factory=list, description="Reasons when usage_confirmed is False")
 
 class AgentCredentialsResponse(BaseModel):
     OPENAI_API_KEY: str | None = Field(None, description="OpenAI API key")
@@ -82,6 +87,8 @@ class TokenUsagePayload(BaseModel):
     input_tokens: int
     output_tokens: int
     context_type: str = "agentic_workflow"
+    request_id: str | None = None
+    run_id: str | None = None
 
 
 @router.post("/stats/token-usage", response_model=TokenUsageResponse)
@@ -96,17 +103,46 @@ async def log_token_usage(payload: TokenUsagePayload, request: Request) -> Token
         raise HTTPException(status_code=403, detail="Access forbidden")
 
     try:
-        from ..services.token_usage_service import TokenUsageService
+        from ..services.token_usage_service import ReceiptUsageTracker, TokenUsageService, receipt_usage_scope
 
-        await TokenUsageService.log_usage(
-            request_id=str(uuid.uuid4()),
-            model=payload.model,
-            provider=payload.provider,
-            input_tokens=payload.input_tokens,
-            output_tokens=payload.output_tokens,
-            context_type=payload.context_type,
+        req_id = payload.request_id or str(uuid.uuid4())
+        tracker = ReceiptUsageTracker()
+        with receipt_usage_scope(run_id=payload.run_id, batch_id=None, tracker=tracker):
+            await TokenUsageService.log_usage(
+                request_id=req_id,
+                model=payload.model,
+                provider=payload.provider,
+                input_tokens=payload.input_tokens,
+                output_tokens=payload.output_tokens,
+                context_type=payload.context_type,
+                run_id=payload.run_id,
+            )
+        summary = tracker.summary()
+        persisted = req_id in tracker.seen_request_ids
+        raw_reasons = summary.get("unconfirmed_reasons")
+        reasons = [str(r) for r in raw_reasons] if isinstance(raw_reasons, list) else []
+        if not persisted:
+            raise HTTPException(
+                status_code=500,
+                detail={
+                    "error": "Failed to persist token usage",
+                    "request_id": req_id,
+                    "unconfirmed_reasons": reasons or ["token_usage_persist_failed"],
+                },
+            )
+        confirmed = bool(summary.get("usage_confirmed"))
+        raw_cost = summary.get("cost_usd")
+        cost_usd = float(raw_cost) if confirmed and isinstance(raw_cost, (int, float)) else None
+        return TokenUsageResponse(
+            success=True,
+            request_id=req_id,
+            usage_confirmed=confirmed,
+            cost_status="confirmed" if confirmed else "unknown",
+            cost_usd=cost_usd,
+            unconfirmed_reasons=reasons,
         )
-        return TokenUsageResponse(success=True)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error logging token usage: {e}")
         raise HTTPException(status_code=500, detail="Failed to log token usage") from e

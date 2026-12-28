@@ -55,6 +55,7 @@ async def test_workflow_engine_dispatches_telegram_on_daily_summary_completion(
         "feature": TaskFeatureEnum.DAILY_EXECUTIVE_SUMMARY,
     }
     mock_daily_gate.return_value = ("Charlie's complete summary", True, {"final_score": 92, "passed": True})
+    mock_task_service.save_agent_output.return_value = (True, {})
     mock_task_service.update_task.return_value = (True, {"task": {"id": task_id, "status": "done"}})
 
     resp = MagicMock()
@@ -71,14 +72,13 @@ async def test_workflow_engine_dispatches_telegram_on_daily_summary_completion(
     await agent_service._run_workflow_engine_task(task_id, mock_task_data, agent_id)
 
     mock_daily_gate.assert_awaited_once()
-    mock_task_service.update_task.assert_awaited_with(
-        task_id,
-        {
-            "description": "Charlie's complete summary",
-            "status": "done",
-            "metadata": {"quality_audit": {"final_score": 92, "passed": True}, "held_for_review": False},
-        },
-    )
+    upd_id, upd_payload = mock_task_service.update_task.await_args.args
+    assert upd_id == task_id
+    assert upd_payload["description"] == "Charlie's complete summary"
+    assert upd_payload["status"] == "done"
+    assert upd_payload["metadata"]["quality_audit"] == {"final_score": 92, "passed": True}
+    assert upd_payload["metadata"]["held_for_review"] is False
+    assert "usage_audit" in upd_payload["metadata"]
     mock_send_telegram.assert_awaited_once_with(
         title_prefix="Daily",
         content="Charlie's complete summary",
@@ -153,6 +153,7 @@ async def test_workflow_engine_in_process_fallback_on_network_error(
         True,
         {"final_score": 90, "passed": True},
     )
+    mock_task_service.save_agent_output.return_value = (True, {})
     mock_task_service.update_task.return_value = (True, {"task": {"id": task_id, "status": "done"}})
 
     # Simulate HTTP network error to 8052
@@ -173,14 +174,13 @@ async def test_workflow_engine_in_process_fallback_on_network_error(
     mock_inproc_run.assert_awaited_once()
 
     # Task must be updated with final gated summary and audit metadata
-    mock_task_service.update_task.assert_awaited_with(
-        task_id,
-        {
-            "description": "Markdown table executive summary via in-process fallback",
-            "status": "done",
-            "metadata": {"quality_audit": {"final_score": 90, "passed": True}, "held_for_review": False},
-        },
-    )
+    upd_id, upd_payload = mock_task_service.update_task.await_args.args
+    assert upd_id == task_id
+    assert upd_payload["description"] == "Markdown table executive summary via in-process fallback"
+    assert upd_payload["status"] == "done"
+    assert upd_payload["metadata"]["quality_audit"] == {"final_score": 90, "passed": True}
+    assert upd_payload["metadata"]["held_for_review"] is False
+    assert "usage_audit" in upd_payload["metadata"]
 
     # Telegram must be sent with success output
     mock_send_telegram.assert_awaited_once_with(

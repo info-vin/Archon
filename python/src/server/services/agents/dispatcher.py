@@ -185,12 +185,17 @@ class DefaultLLMStrategy(BaseAgentStrategy):
                     else:
                         final_output = f"已完成任務：{task_data.get('title', task_id)}"
 
-                # Save output & update status
-                await task_service.update_task(task_id, {"status": "done"})
-
-                # Phase 5.0.2 DB Compatibility: wrap in object
+                # Save output first, then mark done & award XP only if persistence succeeds
                 save_payload = {"content": final_output}
-                await task_service.save_agent_output(task_id, save_payload, agent_id)
+                save_ok, save_res = await task_service.save_agent_output(task_id, save_payload, agent_id)
+                if not save_ok:
+                    err_detail = save_res.get("error", "Unknown error") if isinstance(save_res, dict) else save_res
+                    raise _DispatcherPersistError(f"Failed to save agent output for task {task_id}: {err_detail}")
+
+                upd_ok, upd_res = await task_service.update_task(task_id, {"status": "done"})
+                if not upd_ok:
+                    err_detail = upd_res.get("error", "Unknown error") if isinstance(upd_res, dict) else upd_res
+                    raise _DispatcherPersistError(f"Failed to update DefaultLLMStrategy task {task_id}: {err_detail}")
 
                 await agent_service._award_agent_xp(agent_id, task_data, final_output)
 
@@ -200,6 +205,8 @@ class DefaultLLMStrategy(BaseAgentStrategy):
                     task_id=task_id, task_title=str(task_data.get("title", "")), content=str(final_output), success=True
                 )
 
+        except _DispatcherPersistError:
+            raise
         except Exception as e:
             logger.error(f"Error executing DefaultLLMStrategy: {e}", exc_info=True)
             await task_service.update_task(task_id, {"status": "failed"})
@@ -237,7 +244,11 @@ class DailyMarketReportStrategy(BaseAgentStrategy):
                 logger.error("DailyMarketReportStrategy: Failed to update task %s (%s); skipping XP.", task_id, err_detail)
                 raise _DispatcherPersistError(f"Failed to persist DailyMarketReportStrategy task {task_id}: {err_detail}")
 
-            await task_service.save_agent_output(task_id, {"content": output_msg}, agent_id)
+            save_ok, save_res = await task_service.save_agent_output(task_id, {"content": output_msg}, agent_id)
+            if not save_ok:
+                err_detail = save_res.get("error", "Unknown error") if isinstance(save_res, dict) else save_res
+                logger.error("DailyMarketReportStrategy: Failed to save agent output for task %s (%s); skipping XP.", task_id, err_detail)
+                raise _DispatcherPersistError(f"Failed to save DailyMarketReportStrategy output for task {task_id}: {err_detail}")
             if is_failed or is_skipped:
                 return
             await agent_service._award_agent_xp(agent_id, task_data, output_msg)

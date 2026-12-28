@@ -55,7 +55,9 @@ _EXECUTIVE_PYRAMID_CORE_RULES = """請嚴格採用「金字塔原則（由數據
 3. **📊 佐證數據（Supporting Data）**：僅附 1 張簡潔的 GFM Markdown 數據對照表，供決策者查核論述依據；同類指標小數精確度統一（金額 3 位小數、家數整數、百分比整數）。
 4. **嚴格禁止事項**：
    - 禁止輸出任何 LaTeX 數學公式（不可出現 `$...$` 或 `\\frac`）或分子/分母教科書比率定義。
-   - 禁止捏造不存在的數據（如網站流量）；未追蹤項目直接標示「未追蹤」。
+   - 禁止捏造不存在的數據（如網站流量）；缺數據或未記錄項目直接明示「未知（無資料）」或「尚未記錄」，嚴禁捏造數字。
+   - 嚴格區分「已觀察事實」與「待驗證假設」：不得將單次異常或發生在入庫之後的錯誤（如 403/429/限流）斷言為企業入庫阻斷、外聯變動或成本下降之因果；若需推測可能原因，必須明示「假設／待查證」。
+   - 嚴格區分「筆數」與「不重複公司家數」、區分「Top 5 展示樣本」與「資料庫全量庫存」、區分「本期新增名單狀態」與「全部外聯活動」。
    - 區分「已自癒歷史日誌」與「當前活躍阻塞」，已解決的歷史異常不得列為待辦下一步。"""
 
 DAILY_EXECUTIVE_SUMMARY_DEFAULT = f"""昨日（24 小時）系統與營運數據如下：
@@ -98,7 +100,28 @@ MAP_REDUCE_SUPERVISOR_PROMPT = (
     "2. 3 MECE Action Titles <= 25 chars EACH followed by 1-2 sentences explaining root cause, exact Chinese business cost driver name from Top Cost Drivers (e.g. Alice 104 職缺初篩決策), WoW variance, named leads, and business impact -> "
     "3. 1 GFM Markdown table with columns 指標 | 實際值 | 標準值 | WoW | 狀態 using exact numbers from context, NEVER write '未追蹤', raw snake_case code identifiers, or vague slogans like '重分配系統') "
     "in Traditional Chinese (繁體中文). Target 450-650 Chinese characters, prioritize [🔴] exceptions over [🟢] items, "
+    "distinguish record counts vs unique companies, sample Top 5 vs full pool totals, observed facts vs unverified hypotheses, "
     "and strictly forbid LaTeX ($...$)."
+)
+
+MAP_REDUCE_MONTHLY_SYSTEM_PROMPT = (
+    "You are the Business Operations Efficiency Analyst. Translate the 30-day context into concise executive business language "
+    "in Traditional Chinese (繁體中文): return 2 sentences covering cost per qualified lead (or explicitly state 未知 if unavailable) "
+    "and overall operational stability. Strictly forbid engineering jargon (WAF, Auto-Repair, token_usage, API raw tokens, playwright, supabase, etc.) and unverified causal claims."
+)
+
+MAP_REDUCE_MONTHLY_SUPERVISOR_PROMPT = (
+    "You are Charlie, the Executive Advisor preparing a rolling 30-day Monthly Business Review (決策月報) for the GM / Client "
+    "in Traditional Chinese (繁體中文). Use the Pyramid Principle (Next Steps First -> 3 concise Action Titles -> 1 compact GFM Markdown table). "
+    "Requirements: "
+    "(1) Target <= 350 Chinese characters (for narrative; do not arbitrarily truncate tables/links). "
+    "(2) If MANAGEMENT_STEERING_FOCUS is present, open with 1 sentence reporting execution progress on approved priorities. "
+    "(3) Focus strictly on business outcomes: qualified lead conversion (distinguishing record count vs unique companies), "
+    "cost per qualified lead, and downstream funnel progress (聯絡 → 會議 → 成交). "
+    "(4) If any metric or funnel stage (such as 會議 or 成交金額) is missing from context, explicitly state '未知（無資料）' rather than fabricating numbers or writing '未追蹤'. "
+    "(5) Focus strictly on rolling 30-day executive outcomes; do NOT apply Weekly WoW templates, weekly length targets, or engineering cost-driver breakdowns, and strictly forbid LaTeX ($...$) and ALL engineering jargon "
+    "(WAF, Auto-Repair, lead_evaluator, token_usage, playwright, apscheduler, uvicorn, supabase). "
+    "(6) Distinguish observed facts from unverified hypotheses; never assert unsupported causality."
 )
 
 VISUAL_GENERATOR_PROMPT = "Professional tech logo, {style}, high resolution"

@@ -82,6 +82,7 @@ def test_fetch_leads_and_tasks_context_surface_stalled_and_failure_standards() -
 async def test_report_service_blocks_fake_done_on_failed_summary() -> None:
     svc = ReportService()
     svc.supabase_client = MagicMock()
+    svc.supabase_client.table.return_value.select.return_value.eq.return_value.neq.return_value.limit.return_value.execute.return_value = MagicMock(data=[])
     svc.gather_report_context = AsyncMock(return_value="ctx")  # type: ignore[method-assign]
     svc._create_summary_task_and_log = AsyncMock()  # type: ignore[method-assign]
 

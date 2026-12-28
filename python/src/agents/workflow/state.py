@@ -16,6 +16,10 @@ class SharedState(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
     model_used: str | None = None
+    last_call_model: str | None = None
+    report_period: str | None = None
+    usage_events: list[dict[str, Any]] = Field(default_factory=list)
+    usage_unconfirmed_reasons: list[str] = Field(default_factory=list)
     task_type: str = TaskFeatureEnum.GENERAL.value  # Phase 5.0.2: Dynamic Prompt Governance
     conversation_id: str | None = None
     handoff_history: list[dict[str, str]] = Field(default_factory=list)
