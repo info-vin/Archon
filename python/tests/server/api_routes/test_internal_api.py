@@ -1,4 +1,5 @@
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -6,8 +7,18 @@ from src.server.main import app
 
 client = TestClient(app)
 
+
 def test_log_token_usage_success():
-    with patch("src.server.services.token_usage_service.TokenUsageService.log_usage", new_callable=AsyncMock):
+    mock_supabase = MagicMock()
+    mock_supabase.table.return_value.insert.return_value.execute.return_value = MagicMock(
+        data=[{"request_id": "persisted"}]
+    )
+    mock_config = SimpleNamespace(token_pricing={"gpt-4o": {"input": 2.50, "output": 10.00}})
+
+    with (
+        patch("src.server.services.token_usage_service.get_config", return_value=mock_config),
+        patch("src.server.services.token_usage_service.get_supabase_client", return_value=mock_supabase),
+    ):
         response = client.post(
             "/internal/stats/token-usage",
             json={
@@ -19,8 +30,21 @@ def test_log_token_usage_success():
             },
             headers={"X-Internal-Key": "test_key"},
         )
-        assert response.status_code == 200
-        assert response.json() == {"success": True}
+
+    assert response.status_code == 200
+    body = response.json()
+    inserted_payload = mock_supabase.table.return_value.insert.call_args.args[0]
+    assert isinstance(body["request_id"], str) and body["request_id"]
+    assert body == {
+        "success": True,
+        "request_id": inserted_payload["request_id"],
+        "usage_confirmed": True,
+        "cost_status": "confirmed",
+        "cost_usd": 0.00075,
+        "unconfirmed_reasons": [],
+    }
+    mock_supabase.table.assert_called_with("token_usage")
+    mock_supabase.table.return_value.insert.return_value.execute.assert_called_once()
 
 def test_get_agent_credentials_forbidden():
     with patch("src.server.api_routes.internal_api.is_internal_request", return_value=False):

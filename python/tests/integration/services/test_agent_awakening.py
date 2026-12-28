@@ -7,6 +7,9 @@ from src.server.prompts import MARKETBOT_SYSTEM_PROMPT
 from src.server.services.agent_registry import get_agent_config
 from src.server.services.agent_service import AgentService
 from src.server.services.projects.task_service import task_service as real_task_service
+from src.server.services.shared_constants import AgentUUIDs
+from src.server.services.stats import stats_service as real_stats_service
+from src.server.services.system.telegram_bot_gateway import telegram_bot_gateway as real_telegram_gateway
 
 
 @pytest.mark.asyncio
@@ -59,11 +62,50 @@ class TestAgentAwakening:
         mock_response.choices[0].message.tool_calls = None
         mock_client_instance.chat.completions.create.return_value = mock_response
 
-        with patch.object(real_task_service, 'get_task', new_callable=AsyncMock, return_value=(True, {"task": {"title": "Write a blog", "description": "About AI"}})) as mock_get_task, \
-             patch.object(real_task_service, 'update_task', new_callable=AsyncMock, return_value=(True, {})):
+        with (
+            patch.object(
+                real_task_service,
+                "get_task",
+                new_callable=AsyncMock,
+                return_value=(
+                    True,
+                    {
+                        "task": {
+                            "id": "task_123",
+                            "title": "Write a blog",
+                            "description": "About AI",
+                            "assignee_id": AgentUUIDs.MARKET_BOT,
+                        }
+                    },
+                ),
+            ) as mock_get_task,
+            patch.object(
+                real_task_service,
+                "update_task",
+                new_callable=AsyncMock,
+                return_value=(True, {}),
+            ) as mock_update_task,
+            patch.object(
+                real_task_service,
+                "save_agent_output",
+                new_callable=AsyncMock,
+                wraps=real_task_service.save_agent_output,
+            ) as spy_save_output,
+            patch.object(
+                real_stats_service,
+                "add_agent_action_log",
+                new_callable=AsyncMock,
+            ) as mock_action_log,
+            patch.object(
+                real_telegram_gateway,
+                "notify_task_completion",
+                new_callable=AsyncMock,
+                return_value=True,
+            ) as mock_notify,
+        ):
             mock_cred_service.get_credential = AsyncMock(return_value="fake_key")
             # Execute Run (MarketBot) - Phase 5.1.0: Use immediate=True to run synchronously in test
-            await service.run_agent_task(task_id="task_123", agent_id="market-bot", immediate=True)
+            await service.run_agent_task(task_id="task_123", agent_id=AgentUUIDs.MARKET_BOT, immediate=True)
 
         # Verify:
         # 1. Task was fetched
@@ -86,3 +128,17 @@ class TestAgentAwakening:
         tool_names = [t["function"]["name"] for t in tools]
         assert "search_job_market" in tool_names
         assert "search_code_examples" not in tool_names  # DevBot tool should NOT be here
+
+        # 4. Real save_agent_output authorization succeeded and persisted output + completion
+        spy_save_output.assert_awaited_once_with("task_123", {"content": "Blog Draft Content"}, AgentUUIDs.MARKET_BOT)
+        attachment_calls = [
+            call.args[1]["attachments"]
+            for call in mock_update_task.call_args_list
+            if call.args[0] == "task_123" and "attachments" in call.args[1]
+        ]
+        assert len(attachment_calls) == 1
+        assert attachment_calls[0][-1]["agent_id"] == AgentUUIDs.MARKET_BOT
+        assert attachment_calls[0][-1]["output"] == {"content": "Blog Draft Content"}
+        mock_update_task.assert_any_call("task_123", {"status": "done"})
+        mock_action_log.assert_awaited_once()
+        mock_notify.assert_awaited_once()
