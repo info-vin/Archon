@@ -2,6 +2,8 @@
 
 [返回 Phase 7.3 索引](Phase_7.3_Four_Node_Workflow_and_Regression_Gates.md) · [歷史紀錄](archive/Phase_7.3_History_20261224.md)
 
+**P0.3 更新**　2026-12-29。mini 已切至 `2398c857`，隔離恢復與回歸通過。修復版自然採集尚未執行，12/26 舊批次未結清。詳見下方 12/29 紀錄。
+
 **狀態**　2026-12-27。P0.1（免費範圍）、P0.2、P0.4 已結案。付費多代理模型仍未授權。P0.3 已部署至 HF 與 mini（`ec7a9941`），12/26 舊批次待結案，新版自然排程及三日觀察待驗。12/23 手動補採不計入三日。
 
 | 待辦 | 實作位置與邊界 | A 必須達成 | B 必須保留或拒絕 |
@@ -58,6 +60,35 @@ mini 的 LaunchAgent 退出 0，07:21 啟動，07:25:12 完成。兩批各收到
   - 依使用者明訂規格「mini 等當日 HF 實際就緒後 15 分鐘才採集」，保留單一 `07:21` LaunchAgent（啟動等待，非固定 `07:36`）、`harvester.lock` 互斥、SQLite journal 與人工對帳模式，不改 HF cron 亦不啟用 Pause。
   - 新增 `scripts/harvester_schedule_ssot.py`（純標準庫共用 `hf-restart.yml` cron 解析與 `900s`／`1200s`／`12:50` SSOT，維持 `python -IB` 可執行）與 `scripts/harvester_hf_wait.py`，並接線 `scripts/mac_run_harvester.py`、`scripts/grok_vm_lead_harvester.py` 與 `scripts/harvester_config.py`：僅於排程 `--run` 強制啟用（禁止 `.env` 或排程參數繞過 `900s`、拒收 `NaN`/`inf`），先免憑證查詢公開 repo `info-vin/Archon` 當日 `hf-restart.yml` `schedule` run 之 `Perform Action` 步驟成功（含限速退避、跨 UTC／台北日比對、排除舊／手動／重複 run），再以實際 `/health`（`ready=True` 且 `schema_valid=True`）與 `receipt-status` 協議成功起計滿 `900s`、探測前後與返回前皆以最新 wall clock 嚴格截止、過長未檢查或休眠跳時重計 `900s`、401/403／協議錯立即停止，並嚴守 mini `12:50` 關機前安全界線（絕不睡過關機、超時不發送）；手動對帳模式不受影響。
 - **待驗**　12/26 舊批次結案、新版跨日自然採集、12:30 安全截止與三日觀察。
+
+### 2026-12-29　P0.3 採集保全與跨層回歸（台北時間）
+
+**正式觀察**　12/28 既有版本完成 50 筆、5 批，依 `7a734cc9` 原始對帳紀錄。12/29 mini 07:21:07 首次查詢，12:15:00 停止等待，當日 SQLite 0 批。[Actions 52450399209](https://github.com/info-vin/Archon/actions/runs/52450399209) 12:39:49 建立，12:39:57 完成 Restart，HF `4d7ca31a` 12:40:27 啟動。建立前延遲原因未明。12/29 無成功採集，連續三日條件尚未達成。排程若遲於安全窗口仍須停止。mini 電源設定為 12:50 關機、17:50 喚醒，12/26–29 系統紀錄在 13:00 重啟，原因待查。
+
+**範圍與基準**　`git diff --name-status 71776cda 2398c857` 與 `git grep -l -E 'Job104Crawler|wait_for_hf_ready_and_settle|HARVESTER_REQUIRE_HF_RESTART|increment_retry'` 核對 Python、scripts、兩站 UI 與 workflows。採集端共用 Job104Crawler 的新參數為選填，只有具日誌的採集傳入，另驗 enrichment、JobBoard、Marketing API、Telegram。兩站 UI、MCP、Agent 與資料庫契約沒有直接變更。GitHub cron 和 HF 未部署變更。暫時部署的 `4b84de9a` 接受舊實例，隔離比對於 900 秒誤放行，已撤換，該版自然執行 0 次。
+
+| P0.3 案例 | 基準與修正 | 隔離副本撤掉保護後的結果 |
+|---|---|---|
+| 新實例 | 保留 #696、#697 要求的當日成功 Restart 和 started_at 下限。相同 SHA 換程序也重計 900 秒 | 移除下限，old 失敗。移除程序比對，switch、switch_at_end、revert、late_switch 失敗 |
+| 權限與截止 | health 401、403 立即停止。12:30 整不再放行 | 移除拒絕判斷，401 和 403 失敗。截止改回小於，exact 失敗 |
+| 持久化與恢復 | 沿用同一截止時間，已送請求照實記錄，停止開新批次、重試、查詳情與存活檢查 | 分別撤除批次守門、詳情回呼、入口傳遞，對應三項恢復或禁止啟動測試均失敗 |
+
+**測試紀錄**　隔離工作樹 `fix/p03-harvest-guard`，使用既有 Python 3.12 環境。首批 11 案在 `71776cda` 失敗 8、通過 3。增加詳情與入口測試後，7 次獨立變異均退出 1 且命中預期案例，復原後 13/13 通過。以下候選版各命令均退出 0。251 項含新增 13 項，另 6 項 enrichment，無跳過。未推送，無遠端 CI 結論。
+
+```bash
+git diff --check 71776cda 2398c857
+ruff check $(git diff --name-only 71776cda 2398c857)
+cd python
+uv run --offline --no-sync mypy src/server/services/crawling/clients/job104_client.py
+uv run --offline --no-sync pytest -q --tb=short tests/server/test_{harvest*,pi_runner*,lead_receipt*,lead_replay*,phase_7_2*,phase_7_3_2*,p2_*,phase_5_23_leads_ingest}.py tests/server/services/test_job_board_service.py tests/server/api_routes/test_marketing_jobs_api.py tests/services/test_telegram_lead_closed_loop.py
+uv run --offline --no-sync pytest -q tests/server/services/test_enrichment_service.py --tb=short
+```
+
+**mini 實機隔離演練**　以 `env/bin/python -IB` 在臨時 SQLite 分三程序執行。首程序持久化一筆並記錄未完成頁 ConnectError 後退出 23。第二程序只續取餘下兩筆，MockTransport 第一批成功、第二批丟失回應，退出 24。第三程序以 inspect_journal 核對 3 個唯一項，已回應、未知、未送各 1，未完成頁 0，兩批僅一個回應，重啟拒絕重送，退出 0。此為程序中斷演練，未對正式主機斷電或中斷正式網路。
+
+**部署與邊界**　15:44 備份 `pre-2398c857-20261229-154452.plist` 後換版。用 `shasum -a 256 -c`、`plutil -lint`、`launchctl print`、`PRAGMA quick_check` 驗證 26 檔一致、07:21 唯一排程 waiting、runs=0、SQLite ok。實連 GitHub 和 HF 健康、Schema、協議，使用模擬時鐘通過 900 秒。未手動採集或寫入業務資料。12/30 至 1/1 安排唯讀觀察，實際結果待記錄。
+
+**12/26 舊批次**　用 SQLite mode=ro、HF run-audit 與 Supabase 唯讀查詢比對 `254a8a3f-26ca-489f-bcca-0b82536546ef`。10 個不同 URL，逐一查 leads 均 0 筆，07:21–07:30 triage 日誌 9 筆，按原 payload 順序第 2 筆無對應日誌。該批 lead_receipt_items 與按 run_id、batch_id 可關聯的 token_usage 各 0 筆，無法據此認定零成本。回執 pending、response NULL、replay_blocked=1，整輪有 1 筆保存、1 次下游。禁止補造終態或重送，待取得原始逐筆與用量證據後依 P2.1 核對。
 
 ## 104 交接與回切
 
