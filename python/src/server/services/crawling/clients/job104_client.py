@@ -311,6 +311,7 @@ class Job104Crawler:
         load_listing: Callable[[Callable[[], list[JobData]]], list[JobData]] | None = None,
         on_detail: Callable[[JobData], None] | None = None,
         remaining: int | None = None,
+        before_request: Callable[[], None] | None = None,
     ) -> list[JobData]:
         logger.info(f"Searching jobs (Sync-Thru Mode) | keyword={keyword}")
 
@@ -325,6 +326,8 @@ class Job104Crawler:
 
                 if self._skip_urls_fn:
                     candidate_urls = [j.url for j in jobs if j.url]
+                    if before_request:
+                        before_request()
                     existing_urls = self._skip_urls_fn(candidate_urls) if candidate_urls else set()
                     if existing_urls:
                         before_count = len(jobs)
@@ -342,6 +345,8 @@ class Job104Crawler:
                         if i > 0:
                             import time
                             time.sleep(random.uniform(3.0, 7.0)) # Increased jitter
+                        if before_request:
+                            before_request()
                         payload = self._fetch_job_detail_payload_sync(session, job.real_id, job.url, raise_on_block=True)
                         if on_detail and not payload:
                             raise ValueError("Incomplete 104 detail response")

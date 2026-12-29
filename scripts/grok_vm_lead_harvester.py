@@ -92,7 +92,7 @@ async def run_harvester(
     should_wait = (http_client is None and not config.dry_run) if wait_for_ready is None else wait_for_ready
     if should_wait:
         if config.require_hf_restart or config.hf_ready_settle_secs > 0:
-            await wait_for_hf_ready_and_settle(
+            readiness = await wait_for_hf_ready_and_settle(
                 config.api_url,
                 config.internal_token,
                 require_today_restart=config.require_hf_restart,
@@ -101,6 +101,9 @@ async def run_harvester(
                 shutdown_safety_margin_secs=config.shutdown_safety_margin_secs,
                 http_client=http_client,
             )
+            if journal:
+                journal.deadline = readiness["deadline"]
+                journal.check_deadline()
         else:
             await wait_for_api_ready(
                 config.api_url,
@@ -298,7 +301,7 @@ def _run_cli_journal_mode(args: Any, timeout_secs: float) -> int | None:
     try:
         result = run_locked_journal_op(args.journal, op)
     except TimeoutError as exc:
-        logger.error("Stopped because backend did not become ready in time: %s", exc)
+        logger.error("Harvest timed out or reached cutoff: %s", exc, exc_info=True)
         return 3
     logger.info("%s: %s", label, result)
     if args.isolate_pending:
@@ -349,10 +352,10 @@ def main() -> int:
             logger.error("Stopped immediately due to 104 WAF/Rate-Limit block: %s", exc)
             return 2
         except (ReceiptProbeAuthError, ReceiptProbeProtocolError) as exc:
-            logger.error("Stopped due to receipt auth/protocol contract error: %s", exc)
+            logger.error("Stopped due to HF auth/protocol error: %s", exc, exc_info=True)
             return 8
         except TimeoutError as exc:
-            logger.error("Stopped because backend did not become ready in time: %s", exc)
+            logger.error("Harvest timed out or reached cutoff: %s", exc, exc_info=True)
             return 3
         finally:
             if journal:

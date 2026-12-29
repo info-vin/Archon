@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -176,43 +177,45 @@ async def _find_today_restart_success(
 
 async def _check_hf_fully_ready(
     client: httpx.AsyncClient, api_url: str, internal_token: str, *, min_started_at: datetime | None = None
-) -> tuple[bool, str]:
+) -> tuple[datetime | None, str | None]:
     health_url = f"{api_url.rstrip('/')}/health"
     try:
         resp = await client.get(health_url, timeout=10.0)
     except httpx.HTTPError as exc:
-        return False, f"health {type(exc).__name__}: {exc}"
+        return None, f"health {type(exc).__name__}: {exc}"
+    if resp.status_code in (401, 403):
+        raise ReceiptProbeAuthError(f"HF health denied (HTTP {resp.status_code})")
     if resp.status_code != 200:
-        return False, f"health HTTP {resp.status_code}"
+        return None, f"health HTTP {resp.status_code}"
     try:
         payload = resp.json()
     except ValueError:
-        return False, "health invalid JSON"
+        return None, "health invalid JSON"
     if not isinstance(payload, dict) or payload.get("ready") is not True or payload.get("schema_valid") is not True:
-        return False, (
+        return None, (
             f"health not ready (ready={payload.get('ready') if isinstance(payload, dict) else None}, "
             f"schema_valid={payload.get('schema_valid') if isinstance(payload, dict) else None})"
         )
+    started_at = _parse_iso_utc(payload.get("started_at"), require_tz=True)
     if min_started_at is not None:
-        started_at = _parse_iso_utc(payload.get("started_at"), require_tz=True)
         if started_at is None:
-            return False, "health missing, invalid, or timezone-naive started_at"
+            return None, "health missing, invalid, or timezone-naive started_at"
         if started_at < min_started_at:
-            return False, f"health stale instance (started_at={started_at.isoformat()} < {min_started_at.isoformat()})"
+            return None, f"health stale instance (started_at={started_at.isoformat()} < {min_started_at.isoformat()})"
     try:
         await verify_receipt_protocol(api_url, internal_token, http_client=client)
     except (ReceiptProbeAuthError, ReceiptProbeProtocolError):
         raise
     except (ReceiptProbeUnavailableError, ReceiptProbeRateLimitError, httpx.HTTPError, ValueError) as exc:
-        return False, f"receipt probe not ready: {exc}"
-    return True, "ready"
+        return None, f"receipt probe not ready: {exc}"
+    return started_at, None
 
 
 def _assert_deadline_allows(hard_deadline_wall: datetime | None, now_wall: datetime, needed_secs: float, context: str) -> float | None:
     if hard_deadline_wall is None:
         return None
     remaining = (hard_deadline_wall - now_wall).total_seconds()
-    if remaining < needed_secs or (needed_secs == 0.0 and remaining < 0.0) or (needed_secs > 0.0 and remaining <= 0.0):
+    if remaining <= needed_secs:
         raise TimeoutError(
             f"Cannot finish HF wait/settle ({needed_secs:.0f}s needed, {remaining:.0f}s left) "
             f"before cutoff deadline {hard_deadline_wall.astimezone(TAIPEI_TZ).isoformat()} ({context})"
@@ -317,6 +320,7 @@ async def wait_for_hf_ready_and_settle(
         if restart_info is not None and min_started_at is None:
             raise ValueError("restart_info missing valid timezone-aware restart_completed_at")
 
+        instance: datetime | None = None
         ready_since: float | None = None
         last_ok_mono: float | None = None
         last_ok_wall: datetime | None = None
@@ -331,18 +335,18 @@ async def wait_for_hf_ready_and_settle(
                     logger.warning("Unverified sleep/probe gap (wall=%.1fs mono=%.1fs max=%.1fs); resetting %.0fs timer.", wall_gap, mono_gap, max_gap, settle_secs)
                     ready_since = last_ok_mono = last_ok_wall = None
 
-            ok, reason = await _check_hf_fully_ready(hf_c, api_url, internal_token, min_started_at=min_started_at)
+            started_at, probe_error = await _check_hf_fully_ready(hf_c, api_url, internal_token, min_started_at=min_started_at)
             post_wall, post_mono = now_wall().astimezone(UTC), now_mono()
             _assert_deadline_allows(hard_deadline_wall, post_wall, 0.0, "after HF readiness probe")
 
-            if not ok:
+            if probe_error is not None:
                 if ready_since is not None:
-                    logger.warning("HF readiness lost during settle (%s); resetting %.0fs timer.", reason, settle_secs)
+                    logger.warning("HF readiness lost during settle (%s); resetting %.0fs timer.", probe_error, settle_secs)
                 ready_since = last_ok_mono = last_ok_wall = None
-                remaining = _assert_deadline_allows(hard_deadline_wall, post_wall, settle_secs, reason)
+                remaining = _assert_deadline_allows(hard_deadline_wall, post_wall, settle_secs, probe_error)
                 sleep_dur = min(ready_poll_delay_secs, (remaining - settle_secs) if remaining is not None else ready_poll_delay_secs)
                 if sleep_dur <= 0:
-                    raise TimeoutError(f"Cutoff deadline reached while waiting for HF readiness ({reason})")
+                    raise TimeoutError(f"Cutoff deadline reached while waiting for HF readiness ({probe_error})")
                 last_requested_sleep = sleep_dur
                 await do_sleep(sleep_dur)
                 continue
@@ -353,9 +357,13 @@ async def wait_for_hf_ready_and_settle(
                     logger.warning("Probe stall/oversleep (wall=%.1fs mono=%.1fs max=%.1fs); resetting %.0fs timer.", wall_gap, mono_gap, max_gap, settle_secs)
                     ready_since = post_mono
 
+            if ready_since is not None and instance != started_at:
+                logger.warning("HF instance changed (%s -> %s), restarting timer", instance, started_at)
+                ready_since = None
+            instance = started_at
             if ready_since is None:
                 ready_since = post_mono
-                logger.info("HF verified ready (health ready + schema_valid + receipt protocol); starting %.0fs settle timer.", settle_secs)
+                logger.info("HF verified ready (started_at=%s), starting %.0fs settle timer.", started_at, settle_secs)
             last_ok_mono, last_ok_wall = post_mono, post_wall
 
             elapsed = post_mono - ready_since
@@ -364,6 +372,7 @@ async def wait_for_hf_ready_and_settle(
                 return {
                     "restart_run_id": restart_info["run_id"] if restart_info else None,
                     "restart_completed_at": restart_info["restart_completed_at"] if restart_info else None,
+                    "deadline": hard_deadline_wall,
                     "ready_since_mono": ready_since,
                     "waited_settle_secs": elapsed,
                 }
@@ -375,19 +384,8 @@ async def wait_for_hf_ready_and_settle(
     if http_client is not None and github_http_client is not None:
         return await _run(http_client, github_http_client)
     async with (
-        httpx.AsyncClient(timeout=15.0) if http_client is None else _NullAsyncClient(http_client)
+        httpx.AsyncClient(timeout=15.0) if http_client is None else nullcontext(http_client)
     ) as hf_c, (
-        httpx.AsyncClient(timeout=15.0) if github_http_client is None else _NullAsyncClient(github_http_client)
+        httpx.AsyncClient(timeout=15.0) if github_http_client is None else nullcontext(github_http_client)
     ) as gh_c:
         return await _run(hf_c, gh_c)
-
-
-class _NullAsyncClient:
-    def __init__(self, client: httpx.AsyncClient) -> None:
-        self._client = client
-
-    async def __aenter__(self) -> httpx.AsyncClient:
-        return self._client
-
-    async def __aexit__(self, *_exc: object) -> None:
-        return None

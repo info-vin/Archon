@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -27,6 +27,12 @@ class HarvestJournal(HarvestJournalIsolationMixin, HarvestJournalClosureMixin):
 
     def __init__(self, path: Path):
         self.db = init_journal_db(path)
+        self.deadline: datetime | None = None
+
+    def check_deadline(self) -> None:
+        """Stop before new work while preserving responses to requests already sent."""
+        if self.deadline is not None and datetime.now(UTC) >= self.deadline:
+            raise TimeoutError(f"Harvest cutoff reached at {self.deadline.isoformat()}")
 
     def validate_config(self, config) -> tuple[str, str, str]:
         today = datetime.now(ZoneInfo("Asia/Taipei")).date().isoformat()
@@ -124,6 +130,7 @@ class HarvestJournal(HarvestJournalIsolationMixin, HarvestJournalClosureMixin):
         return self.db.execute("SELECT done FROM pages WHERE day=? AND keyword=? AND page=?", self.key).fetchone()[0]
 
     def listing(self, fetch):
+        self.check_deadline()
         from src.server.services.crawling.clients.job104_client import JobData
 
         row = self.db.execute("SELECT listing FROM pages WHERE day=? AND keyword=? AND page=?", self.key).fetchone()
@@ -175,6 +182,7 @@ class HarvestJournal(HarvestJournalIsolationMixin, HarvestJournalClosureMixin):
         ]
 
     def sending(self, payload, action="ingest"):
+        self.check_deadline()
         historical = (
             self._historical_ingest_urls(day=self.day, run_id=getattr(self, "run_id", None))
             if action == "ingest" and isinstance(payload, dict) and payload.get("jobs")
@@ -262,6 +270,7 @@ class HarvestJournal(HarvestJournalIsolationMixin, HarvestJournalClosureMixin):
             self.db.execute("UPDATE batches SET replay_blocked=1 WHERE id=?", (batch_pk,))
 
     def increment_retry(self, batch_pk: int) -> int:
+        self.check_deadline()
         with self.db:
             self.db.execute("UPDATE batches SET retry_count=COALESCE(retry_count, 0) + 1 WHERE id=?", (batch_pk,))
         return self.db.execute("SELECT retry_count FROM batches WHERE id=?", (batch_pk,)).fetchone()[0]
