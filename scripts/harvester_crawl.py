@@ -92,6 +92,7 @@ async def harvest_jobs(
                     options = {
                         "load_listing": journal.listing,
                         "on_detail": journal.save,
+                        "before_request": journal.check_deadline,
                         "remaining": max(0, max_total - (len(collected) + day_isolated_count)) if max_total is not None else None,
                     }
                 if not first_request and delay_max > 0:
@@ -147,6 +148,8 @@ async def sync_closed_qualified_leads(
     active_crawler = crawler or Job104Crawler()
 
     async def _run(client: httpx.AsyncClient) -> dict[str, int]:
+        if journal:
+            journal.check_deadline()
         resp = await client.get(f"{base_url}/internal/leads/active-urls", headers=headers)
         resp.raise_for_status()
         urls = [str(u).strip() for u in (resp.json().get("urls") or []) if u]
@@ -159,6 +162,8 @@ async def sync_closed_qualified_leads(
                 if idx > 0 and delay_max > 0:
                     await asyncio.sleep(random.uniform(delay_min, delay_max))
                 try:
+                    if journal:
+                        journal.check_deadline()
                     is_open = await asyncio.to_thread(active_crawler.check_job_is_open_sync, session, url)
                 except CrawlerBlockedException as exc:
                     logger.warning("Liveness check aborted on WAF/rate-limit (no archive sent): %s", exc)

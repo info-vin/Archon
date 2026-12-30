@@ -231,7 +231,7 @@ async def test_disconnect_duplicate_prestart_fail_and_auth_protocol_errors() -> 
             if not dropped_once and clock.mono >= 330.0:
                 dropped_once = True
                 raise httpx.ConnectError("restarted mid-settle")
-            return _ok_health_resp("2026-12-26T23:26:00+00:00")
+            return _ok_health_resp("2026-12-26T23:25:30+00:00")
         return _ok_receipt_resp()
 
     async with (

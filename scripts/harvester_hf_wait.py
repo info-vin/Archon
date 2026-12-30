@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 
@@ -17,15 +18,26 @@ from scripts.harvester_client import (
     ReceiptProbeUnavailableError,
     verify_receipt_protocol,
 )
+from scripts.harvester_github_dispatch import (
+    DEFAULT_DISPATCH_REF,
+    build_github_headers,
+    dispatch_hf_restart_workflow,
+    make_trigger_id,
+)
 from scripts.harvester_schedule_ssot import (
     DEFAULT_HF_READY_SETTLE_SECS,
     DEFAULT_SHUTDOWN_CUTOFF_TAIPEI,
     DEFAULT_SHUTDOWN_SAFETY_MARGIN_SECS,
     SCHEDULE_SKEW_MINUTES,
     TAIPEI_TZ,
+    compute_hard_deadline_wall,
+    is_probe_gap_exceeded,
     parse_hf_restart_schedule_taipei,
-    parse_hhmm,
+    parse_iso_utc,
+    parse_rate_limit_delay_headers,
+    select_latest_today_schedule_run,
     validate_finite_nonneg_float,
+    validate_restart_step_success,
 )
 
 logger = logging.getLogger("grok_vm_lead_harvester")
@@ -39,194 +51,140 @@ DEFAULT_READY_RECHECK_INTERVAL_SECS = 60.0
 DEFAULT_READY_POLL_DELAY_SECS = 15.0
 PROBE_GAP_TOLERANCE_SECS = 30.0
 
-_GITHUB_HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "Archon-Harvester"}
-_IN_FLIGHT_RUN_STATUSES = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
-
-
-def _parse_iso_utc(raw: Any, *, require_tz: bool = False) -> datetime | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    text = raw.strip()
-    if text.endswith("Z"):
-        text = f"{text[:-1]}+00:00"
-    try:
-        dt = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if dt.tzinfo is None or dt.utcoffset() is None:
-        return None if require_tz else dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC)
-
-
-def _compute_hard_deadline_wall(
-    start_wall: datetime,
-    *,
-    max_wait_secs: float | None,
-    shutdown_cutoff_taipei: str | None,
-    shutdown_safety_margin_secs: float,
-) -> datetime | None:
-    deadlines: list[datetime] = []
-    if max_wait_secs is not None:
-        deadlines.append(start_wall + timedelta(seconds=max_wait_secs))
-    if shutdown_cutoff_taipei:
-        hour, minute = parse_hhmm(shutdown_cutoff_taipei)
-        st = start_wall.astimezone(TAIPEI_TZ)
-        cutoff = datetime(st.year, st.month, st.day, hour, minute, tzinfo=TAIPEI_TZ) - timedelta(
-            seconds=shutdown_safety_margin_secs
-        )
-        deadlines.append(cutoff.astimezone(UTC))
-    return min(deadlines) if deadlines else None
-
-
-def _parse_rate_limit_delay(resp: httpx.Response, now_wall: datetime, default_delay: float) -> float:
-    retry_after = resp.headers.get("Retry-After")
-    if retry_after and retry_after.strip().isdigit():
-        return max(default_delay, float(int(retry_after.strip())))
-    reset_hdr = resp.headers.get("X-RateLimit-Reset")
-    if reset_hdr and reset_hdr.strip().isdigit():
-        return max(default_delay, float(int(reset_hdr.strip())) - now_wall.timestamp() + 5.0)
-    return max(default_delay, 300.0)
-
-
-def _extract_restart_step_success(jobs_payload: Any, *, job_name: str, step_name: str) -> tuple[bool, datetime | None, str]:
-    jobs = jobs_payload.get("jobs") if isinstance(jobs_payload, dict) else None
-    if not isinstance(jobs, list):
-        return False, None, "invalid jobs payload"
-    for job in jobs:
-        if not isinstance(job, dict) or (job_name and job.get("name") != job_name):
-            continue
-        for step in (job.get("steps") if isinstance(job.get("steps"), list) else []):
-            if not isinstance(step, dict) or step.get("name") != step_name:
-                continue
-            status, conclusion = str(step.get("status") or ""), str(step.get("conclusion") or "")
-            if status == "completed" and conclusion == "success":
-                completed_at = _parse_iso_utc(step.get("completed_at"))
-                return (True, completed_at, "ok") if completed_at else (False, None, "restart step missing completed_at")
-            return False, None, f"restart step status={status} conclusion={conclusion}"
-    return False, None, f"step {step_name!r} not found"
-
 
 async def _find_today_restart_success(
     gh_client: httpx.AsyncClient, *, repo: str, workflow: str, taipei_day: date,
     min_created_taipei: datetime, job_name: str, step_name: str, now_wall: datetime, default_poll_delay: float,
-) -> tuple[dict[str, Any] | None, float, str]:
+    dispatch_token: str | None = None, expected_trigger_id: str | None = None,
+) -> tuple[dict[str, Any] | None, float, str, str]:
+    headers = build_github_headers(dispatch_token)
+    event_filter = "workflow_dispatch" if expected_trigger_id else "schedule"
     try:
         resp = await gh_client.get(
             f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs",
-            params={"event": "schedule", "per_page": 10}, headers=_GITHUB_HEADERS, timeout=15.0,
+            params={"event": event_filter, "per_page": 10}, headers=headers, timeout=15.0,
         )
     except httpx.HTTPError as exc:
-        return None, default_poll_delay, f"github runs error: {type(exc).__name__}"
+        return None, default_poll_delay, "github_error", f"github runs error: {type(exc).__name__}"
     if resp.status_code in (403, 429):
-        return None, _parse_rate_limit_delay(resp, now_wall, default_poll_delay), f"github rate-limited (HTTP {resp.status_code})"
+        delay = parse_rate_limit_delay_headers(resp.headers, now_wall, default_poll_delay)
+        return None, delay, "github_error", f"github rate-limited (HTTP {resp.status_code})"
     if resp.status_code != 200:
-        return None, default_poll_delay, f"github runs HTTP {resp.status_code}"
-    next_delay = _parse_rate_limit_delay(resp, now_wall, default_poll_delay) if resp.headers.get("X-RateLimit-Remaining") == "0" else default_poll_delay
+        return None, default_poll_delay, "github_error", f"github runs HTTP {resp.status_code}"
+    rate_limited = resp.headers.get("X-RateLimit-Remaining") == "0"
+    next_delay = parse_rate_limit_delay_headers(resp.headers, now_wall, default_poll_delay) if rate_limited else default_poll_delay
     try:
         payload = resp.json()
     except ValueError:
-        return None, next_delay, "github runs invalid JSON"
-    raw_runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
-    if not isinstance(raw_runs, list):
-        return None, next_delay, "github runs missing workflow_runs"
+        return None, next_delay, "github_error", "github runs invalid JSON"
 
-    matching: list[tuple[datetime, dict[str, Any]]] = []
-    for run in raw_runs:
-        if not isinstance(run, dict) or run.get("event") != "schedule":
-            continue
-        created_utc = _parse_iso_utc(run.get("created_at"))
-        if created_utc is None:
-            continue
-        created_taipei = created_utc.astimezone(TAIPEI_TZ)
-        if created_taipei.date() == taipei_day and created_taipei >= min_created_taipei:
-            matching.append((created_utc, run))
-    if not matching:
-        return None, next_delay, f"no schedule run yet for Taipei day {taipei_day.isoformat()}"
+    latest_run, created_utc, category, reason = select_latest_today_schedule_run(
+        payload, taipei_day=taipei_day, min_created_taipei=min_created_taipei,
+        now_wall=now_wall, expected_trigger_id=expected_trigger_id,
+    )
+    if category == "github_in_progress":
+        in_flight_delay = next_delay if rate_limited else min(next_delay, 30.0)
+        return None, in_flight_delay, category, reason
+    if category != "ok" or latest_run is None or created_utc is None:
+        return None, next_delay, category, reason
 
-    matching.sort(key=lambda pair: pair[0], reverse=True)
-    last_reason = "no succeeded restart step"
-    for idx, (created_utc, run) in enumerate(matching):
-        run_id = run.get("id")
-        if not isinstance(run_id, int) or isinstance(run_id, bool):
-            continue
-        is_in_flight = str(run.get("status") or "") in _IN_FLIGHT_RUN_STATUSES
-        try:
-            jobs_resp = await gh_client.get(
-                f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs",
-                params={"per_page": 10}, headers=_GITHUB_HEADERS, timeout=15.0,
-            )
-        except httpx.HTTPError as exc:
-            return None, next_delay, f"github jobs error: {type(exc).__name__}"
-        if jobs_resp.status_code in (403, 429):
-            return None, _parse_rate_limit_delay(jobs_resp, now_wall, default_poll_delay), f"github jobs rate-limited (HTTP {jobs_resp.status_code})"
-        if jobs_resp.status_code != 200:
-            return None, next_delay, f"github jobs HTTP {jobs_resp.status_code}"
-        try:
-            jobs_payload = jobs_resp.json()
-        except ValueError:
-            return None, next_delay, "github jobs invalid JSON"
-        step_ok, completed_at, reason = _extract_restart_step_success(jobs_payload, job_name=job_name, step_name=step_name)
-        if step_ok and completed_at is not None:
-            return {"run_id": run_id, "created_at": created_utc.isoformat(), "restart_completed_at": completed_at.isoformat()}, 0.0, "ok"
-        if idx == 0 and is_in_flight:
-            return None, min(next_delay, 30.0), f"schedule run {run_id} in progress ({reason})"
-        last_reason = f"schedule run {run_id} restart not succeeded ({reason})"
-    return None, next_delay, last_reason
+    run_id = latest_run["id"]
+    try:
+        jobs_resp = await gh_client.get(
+            f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs",
+            params={"per_page": 10}, headers=headers, timeout=15.0,
+        )
+    except httpx.HTTPError as exc:
+        return None, next_delay, "github_error", f"github jobs error: {type(exc).__name__}"
+    if jobs_resp.status_code in (403, 429):
+        delay = parse_rate_limit_delay_headers(jobs_resp.headers, now_wall, default_poll_delay)
+        return None, delay, "github_error", f"github jobs rate-limited (HTTP {jobs_resp.status_code})"
+    if jobs_resp.status_code != 200:
+        return None, next_delay, "github_error", f"github jobs HTTP {jobs_resp.status_code}"
+    if jobs_resp.headers.get("X-RateLimit-Remaining") == "0":
+        rate_limited = True
+        next_delay = max(next_delay, parse_rate_limit_delay_headers(jobs_resp.headers, now_wall, default_poll_delay))
+    try:
+        jobs_payload = jobs_resp.json()
+    except ValueError:
+        return None, next_delay, "github_error", "github jobs invalid JSON"
+
+    step_ok, completed_at, step_cat, step_reason = validate_restart_step_success(
+        jobs_payload, run=latest_run, created_utc=created_utc, job_name=job_name, step_name=step_name, now_wall=now_wall
+    )
+    if step_ok and completed_at is not None:
+        return {"run_id": run_id, "created_at": created_utc.isoformat(), "restart_completed_at": completed_at.isoformat()}, 0.0, "ok", "ok"
+    if step_cat == "github_in_progress":
+        in_flight_delay = next_delay if rate_limited else min(next_delay, 30.0)
+        return None, in_flight_delay, step_cat, f"schedule run {run_id} in progress ({step_reason})"
+    return None, next_delay, "github_error", f"schedule run {run_id} restart not succeeded ({step_reason})"
 
 
 async def _check_hf_fully_ready(
-    client: httpx.AsyncClient, api_url: str, internal_token: str, *, min_started_at: datetime | None = None
-) -> tuple[bool, str]:
+    client: httpx.AsyncClient, api_url: str, internal_token: str, *,
+    min_started_at: datetime | None = None, now_wall: datetime | None = None,
+) -> tuple[datetime | None, str | None]:
     health_url = f"{api_url.rstrip('/')}/health"
     try:
         resp = await client.get(health_url, timeout=10.0)
     except httpx.HTTPError as exc:
-        return False, f"health {type(exc).__name__}: {exc}"
+        return None, f"health {type(exc).__name__}: {exc}"
+    if resp.status_code in (401, 403):
+        raise ReceiptProbeAuthError(f"HF health denied (HTTP {resp.status_code})")
     if resp.status_code != 200:
-        return False, f"health HTTP {resp.status_code}"
+        return None, f"health HTTP {resp.status_code}"
     try:
         payload = resp.json()
     except ValueError:
-        return False, "health invalid JSON"
+        return None, "health invalid JSON"
     if not isinstance(payload, dict) or payload.get("ready") is not True or payload.get("schema_valid") is not True:
-        return False, (
+        return None, (
             f"health not ready (ready={payload.get('ready') if isinstance(payload, dict) else None}, "
             f"schema_valid={payload.get('schema_valid') if isinstance(payload, dict) else None})"
         )
+    started_at = parse_iso_utc(payload.get("started_at"), require_tz=True)
     if min_started_at is not None:
-        started_at = _parse_iso_utc(payload.get("started_at"), require_tz=True)
         if started_at is None:
-            return False, "health missing, invalid, or timezone-naive started_at"
+            return None, "health missing, invalid, or timezone-naive started_at"
         if started_at < min_started_at:
-            return False, f"health stale instance (started_at={started_at.isoformat()} < {min_started_at.isoformat()})"
+            return None, f"health stale instance (started_at={started_at.isoformat()} < {min_started_at.isoformat()})"
+        if now_wall is not None and started_at > now_wall.astimezone(UTC):
+            return None, f"health contradictory future started_at ({started_at.isoformat()} > {now_wall.astimezone(UTC).isoformat()})"
     try:
         await verify_receipt_protocol(api_url, internal_token, http_client=client)
     except (ReceiptProbeAuthError, ReceiptProbeProtocolError):
         raise
     except (ReceiptProbeUnavailableError, ReceiptProbeRateLimitError, httpx.HTTPError, ValueError) as exc:
-        return False, f"receipt probe not ready: {exc}"
-    return True, "ready"
+        return None, f"receipt probe not ready: {exc}"
+    return started_at, None
 
 
-def _assert_deadline_allows(hard_deadline_wall: datetime | None, now_wall: datetime, needed_secs: float, context: str) -> float | None:
+def _normalize_timeout_category(category: str) -> str:
+    if category in ("no_today_schedule", "github_error", "hf_not_ready", "cutoff_reached"):
+        return category
+    return "github_error" if category == "github_in_progress" else "cutoff_reached"
+
+
+def _raise_cutoff_timeout(category: str, msg: str) -> NoReturn:
+    norm_cat = _normalize_timeout_category(category)
+    logger.error("HF wait timed out [%s]: %s", norm_cat, msg)
+    raise TimeoutError(msg)
+
+
+def _assert_deadline_allows(
+    hard_deadline_wall: datetime | None, now_wall: datetime, needed_secs: float, context: str, *, category: str
+) -> float | None:
     if hard_deadline_wall is None:
         return None
     remaining = (hard_deadline_wall - now_wall).total_seconds()
-    if remaining < needed_secs or (needed_secs == 0.0 and remaining < 0.0) or (needed_secs > 0.0 and remaining <= 0.0):
-        raise TimeoutError(
-            f"Cannot finish HF wait/settle ({needed_secs:.0f}s needed, {remaining:.0f}s left) "
-            f"before cutoff deadline {hard_deadline_wall.astimezone(TAIPEI_TZ).isoformat()} ({context})"
+    if remaining <= needed_secs:
+        norm_cat = _normalize_timeout_category(category)
+        msg = (
+            f"Cannot finish HF wait/settle [{norm_cat}] ({needed_secs:.0f}s needed, {remaining:.0f}s left) "
+            f"before cutoff deadline {hard_deadline_wall.astimezone(TAIPEI_TZ).isoformat()} (last_reason={context})"
         )
+        _raise_cutoff_timeout(norm_cat, msg)
     return remaining
-
-
-def _is_probe_gap_exceeded(
-    last_ok_wall: datetime | None, last_ok_mono: float | None, cur_wall: datetime, cur_mono: float, max_gap: float
-) -> tuple[bool, float, float]:
-    if last_ok_wall is None or last_ok_mono is None:
-        return False, 0.0, 0.0
-    wall_gap, mono_gap = (cur_wall - last_ok_wall).total_seconds(), cur_mono - last_ok_mono
-    return (wall_gap < 0.0 or wall_gap > max_gap or mono_gap < 0.0 or mono_gap > max_gap), wall_gap, mono_gap
 
 
 def _validate_wait_params(
@@ -256,6 +214,7 @@ async def wait_for_hf_ready_and_settle(
     max_wait_secs: float | None = None, shutdown_cutoff_taipei: str | None = DEFAULT_SHUTDOWN_CUTOFF_TAIPEI,
     shutdown_safety_margin_secs: float = DEFAULT_SHUTDOWN_SAFETY_MARGIN_SECS,
     schedule_hour_taipei: int | None = None, schedule_minute_taipei: int | None = None,
+    dispatch_token: str | None = None, dispatch_ref: str = DEFAULT_DISPATCH_REF,
     http_client: httpx.AsyncClient | None = None, github_http_client: httpx.AsyncClient | None = None,
     clock_fn: Callable[[], float] | None = None, wall_clock_fn: Callable[[], datetime] | None = None,
     sleep_fn: Callable[[float], Awaitable[None]] | None = None,
@@ -284,7 +243,7 @@ async def wait_for_hf_ready_and_settle(
     min_created_taipei = datetime(
         taipei_day.year, taipei_day.month, taipei_day.day, sched_hour, sched_min, tzinfo=TAIPEI_TZ
     ) - timedelta(minutes=SCHEDULE_SKEW_MINUTES)
-    hard_deadline_wall = _compute_hard_deadline_wall(
+    hard_deadline_wall = compute_hard_deadline_wall(
         start_wall, max_wait_secs=max_wait_secs, shutdown_cutoff_taipei=shutdown_cutoff_taipei,
         shutdown_safety_margin_secs=shutdown_safety_margin_secs,
     )
@@ -293,101 +252,138 @@ async def wait_for_hf_ready_and_settle(
     async def _run(hf_c: httpx.AsyncClient, gh_c: httpx.AsyncClient) -> dict[str, Any]:
         nonlocal restart_info
         if require_today_restart:
+            clean_token = (dispatch_token or "").strip() or None
+            trigger_id = make_trigger_id(taipei_day) if clean_token else None
+            dispatched = trigger_id is None
+            last_gh_cat, last_gh_reason = "cutoff_reached", "before first GitHub restart poll"
             while restart_info is None:
                 cur_wall = now_wall().astimezone(UTC)
-                _assert_deadline_allows(hard_deadline_wall, cur_wall, settle_secs, "before GitHub restart poll")
-                found, next_delay, reason = await _find_today_restart_success(
-                    gh_c, repo=github_repo, workflow=restart_workflow, taipei_day=taipei_day,
-                    min_created_taipei=min_created_taipei, job_name=restart_job_name,
-                    step_name=restart_step_name, now_wall=cur_wall, default_poll_delay=github_poll_interval_secs,
-                )
+                _assert_deadline_allows(hard_deadline_wall, cur_wall, settle_secs, last_gh_reason, category=last_gh_cat)
+                if not dispatched and clean_token and trigger_id:
+                    dispatched, next_delay, gh_cat, reason = await dispatch_hf_restart_workflow(
+                        gh_c, repo=github_repo, workflow=restart_workflow, ref=dispatch_ref,
+                        trigger_id=trigger_id, dispatch_token=clean_token, now_wall=cur_wall,
+                        default_poll_delay=github_poll_interval_secs,
+                    )
+                    if dispatched:
+                        logger.info("Dispatched hf-restart.yml workflow_dispatch trigger_id=%s ref=%s", trigger_id, dispatch_ref)
+                        next_delay, gh_cat, reason = 15.0, "github_in_progress", "awaiting dispatched run"
+                    found = None
+                else:
+                    found, next_delay, gh_cat, reason = await _find_today_restart_success(
+                        gh_c, repo=github_repo, workflow=restart_workflow, taipei_day=taipei_day,
+                        min_created_taipei=min_created_taipei, job_name=restart_job_name,
+                        step_name=restart_step_name, now_wall=cur_wall, default_poll_delay=github_poll_interval_secs,
+                        dispatch_token=clean_token, expected_trigger_id=trigger_id,
+                    )
                 post_wall = now_wall().astimezone(UTC)
-                remaining = _assert_deadline_allows(hard_deadline_wall, post_wall, settle_secs, "after GitHub restart poll")
                 if found is not None:
                     restart_info = found
-                    logger.info("Confirmed today's scheduled hf-restart.yml run %s (%s at %s)", found["run_id"], restart_step_name, found["restart_completed_at"])
+                    logger.info("Confirmed today's hf-restart.yml run %s (%s at %s)", found["run_id"], restart_step_name, found["restart_completed_at"])
+                    _assert_deadline_allows(
+                        hard_deadline_wall, post_wall, settle_secs,
+                        f"confirmed restart run {found['run_id']}, insufficient time for {settle_secs:.0f}s settle",
+                        category="cutoff_reached",
+                    )
                     break
+                last_gh_cat = _normalize_timeout_category(gh_cat)
+                last_gh_reason = reason
+                remaining = _assert_deadline_allows(
+                    hard_deadline_wall, post_wall, settle_secs, last_gh_reason, category=last_gh_cat
+                )
                 sleep_dur = min(next_delay, (remaining - settle_secs) if remaining is not None else next_delay)
                 if sleep_dur <= 0:
-                    raise TimeoutError(f"Cutoff deadline reached while waiting for today's hf-restart.yml ({reason})")
-                logger.info("Waiting for today's scheduled hf-restart.yml (%s); next check in %.0fs", reason, sleep_dur)
+                    _raise_cutoff_timeout(
+                        last_gh_cat,
+                        f"Cutoff deadline reached [{last_gh_cat}] while waiting for today's hf-restart.yml (last_reason={last_gh_reason})",
+                    )
+                logger.info("Waiting for today's hf-restart.yml [%s] (%s); next check in %.0fs", last_gh_cat, reason, sleep_dur)
                 await do_sleep(sleep_dur)
 
-        min_started_at = _parse_iso_utc(restart_info["restart_completed_at"], require_tz=True) if restart_info is not None else None
+        min_started_at = parse_iso_utc(restart_info["restart_completed_at"], require_tz=True) if restart_info is not None else None
         if restart_info is not None and min_started_at is None:
             raise ValueError("restart_info missing valid timezone-aware restart_completed_at")
 
+        instance: datetime | None = None
         ready_since: float | None = None
         last_ok_mono: float | None = None
         last_ok_wall: datetime | None = None
         last_requested_sleep = 0.0
+        last_hf_cat = "cutoff_reached"
+        last_hf_reason = "before first HF readiness probe"
         while True:
             pre_wall, pre_mono = now_wall().astimezone(UTC), now_mono()
-            _assert_deadline_allows(hard_deadline_wall, pre_wall, 0.0, "before HF readiness probe")
+            pre_cat = "cutoff_reached" if ready_since is not None else last_hf_cat
+            pre_reason = "settling (before HF readiness probe)" if ready_since is not None else last_hf_reason
+            _assert_deadline_allows(hard_deadline_wall, pre_wall, 0.0, pre_reason, category=pre_cat)
             max_gap = max(last_requested_sleep, recheck_interval_secs) + PROBE_GAP_TOLERANCE_SECS
             if ready_since is not None:
-                exceeded, wall_gap, mono_gap = _is_probe_gap_exceeded(last_ok_wall, last_ok_mono, pre_wall, pre_mono, max_gap)
+                exceeded, wall_gap, mono_gap = is_probe_gap_exceeded(last_ok_wall, last_ok_mono, pre_wall, pre_mono, max_gap)
                 if exceeded:
                     logger.warning("Unverified sleep/probe gap (wall=%.1fs mono=%.1fs max=%.1fs); resetting %.0fs timer.", wall_gap, mono_gap, max_gap, settle_secs)
                     ready_since = last_ok_mono = last_ok_wall = None
 
-            ok, reason = await _check_hf_fully_ready(hf_c, api_url, internal_token, min_started_at=min_started_at)
+            started_at, probe_error = await _check_hf_fully_ready(
+                hf_c, api_url, internal_token, min_started_at=min_started_at, now_wall=pre_wall
+            )
             post_wall, post_mono = now_wall().astimezone(UTC), now_mono()
-            _assert_deadline_allows(hard_deadline_wall, post_wall, 0.0, "after HF readiness probe")
 
-            if not ok:
+            if probe_error is not None:
                 if ready_since is not None:
-                    logger.warning("HF readiness lost during settle (%s); resetting %.0fs timer.", reason, settle_secs)
+                    logger.warning("HF readiness lost during settle (%s); resetting %.0fs timer.", probe_error, settle_secs)
                 ready_since = last_ok_mono = last_ok_wall = None
-                remaining = _assert_deadline_allows(hard_deadline_wall, post_wall, settle_secs, reason)
+                last_hf_cat, last_hf_reason = "hf_not_ready", probe_error
+                _assert_deadline_allows(hard_deadline_wall, post_wall, 0.0, probe_error, category="hf_not_ready")
+                remaining = _assert_deadline_allows(hard_deadline_wall, post_wall, settle_secs, probe_error, category="hf_not_ready")
                 sleep_dur = min(ready_poll_delay_secs, (remaining - settle_secs) if remaining is not None else ready_poll_delay_secs)
                 if sleep_dur <= 0:
-                    raise TimeoutError(f"Cutoff deadline reached while waiting for HF readiness ({reason})")
+                    _raise_cutoff_timeout(
+                        "hf_not_ready",
+                        f"Cutoff deadline reached [hf_not_ready] while waiting for HF readiness (last_reason={probe_error})",
+                    )
+                logger.info("Waiting for HF readiness [hf_not_ready] (%s); next check in %.0fs", probe_error, sleep_dur)
                 last_requested_sleep = sleep_dur
                 await do_sleep(sleep_dur)
                 continue
 
+            _assert_deadline_allows(hard_deadline_wall, post_wall, 0.0, "after HF readiness probe", category="cutoff_reached")
             if ready_since is not None:
-                exceeded, wall_gap, mono_gap = _is_probe_gap_exceeded(last_ok_wall, last_ok_mono, post_wall, post_mono, max_gap)
+                exceeded, wall_gap, mono_gap = is_probe_gap_exceeded(last_ok_wall, last_ok_mono, post_wall, post_mono, max_gap)
                 if exceeded:
                     logger.warning("Probe stall/oversleep (wall=%.1fs mono=%.1fs max=%.1fs); resetting %.0fs timer.", wall_gap, mono_gap, max_gap, settle_secs)
                     ready_since = post_mono
 
+            if ready_since is not None and instance != started_at:
+                logger.warning("HF instance changed (%s -> %s), restarting timer", instance, started_at)
+                ready_since = None
+            instance = started_at
             if ready_since is None:
                 ready_since = post_mono
-                logger.info("HF verified ready (health ready + schema_valid + receipt protocol); starting %.0fs settle timer.", settle_secs)
+                logger.info("HF verified ready (started_at=%s), starting %.0fs settle timer.", started_at, settle_secs)
             last_ok_mono, last_ok_wall = post_mono, post_wall
 
             elapsed = post_mono - ready_since
             if elapsed >= settle_secs:
-                _assert_deadline_allows(hard_deadline_wall, now_wall().astimezone(UTC), 0.0, "before returning ready")
+                _assert_deadline_allows(
+                    hard_deadline_wall, now_wall().astimezone(UTC), 0.0, "before returning ready", category="cutoff_reached"
+                )
                 return {
                     "restart_run_id": restart_info["run_id"] if restart_info else None,
                     "restart_completed_at": restart_info["restart_completed_at"] if restart_info else None,
+                    "deadline": hard_deadline_wall,
                     "ready_since_mono": ready_since,
                     "waited_settle_secs": elapsed,
                 }
             rem_settle = settle_secs - elapsed
-            _assert_deadline_allows(hard_deadline_wall, post_wall, rem_settle, f"settling ({elapsed:.0f}/{settle_secs:.0f}s)")
+            _assert_deadline_allows(
+                hard_deadline_wall, post_wall, rem_settle, f"settling ({elapsed:.0f}/{settle_secs:.0f}s)", category="cutoff_reached"
+            )
             last_requested_sleep = min(recheck_interval_secs, rem_settle)
             await do_sleep(last_requested_sleep)
 
     if http_client is not None and github_http_client is not None:
         return await _run(http_client, github_http_client)
-    async with (
-        httpx.AsyncClient(timeout=15.0) if http_client is None else _NullAsyncClient(http_client)
-    ) as hf_c, (
-        httpx.AsyncClient(timeout=15.0) if github_http_client is None else _NullAsyncClient(github_http_client)
-    ) as gh_c:
+    hf_ctx = httpx.AsyncClient(timeout=15.0) if http_client is None else nullcontext(http_client)
+    gh_ctx = httpx.AsyncClient(timeout=15.0) if github_http_client is None else nullcontext(github_http_client)
+    async with hf_ctx as hf_c, gh_ctx as gh_c:
         return await _run(hf_c, gh_c)
-
-
-class _NullAsyncClient:
-    def __init__(self, client: httpx.AsyncClient) -> None:
-        self._client = client
-
-    async def __aenter__(self) -> httpx.AsyncClient:
-        return self._client
-
-    async def __aexit__(self, *_exc: object) -> None:
-        return None

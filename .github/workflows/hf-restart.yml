@@ -1,10 +1,18 @@
 name: Hugging Face Space Scheduler (Restart)
 
+run-name: "HF Restart (${{ inputs.trigger_id || github.event_name }})"
+
 on:
   schedule:
     # 每天台灣時間 07:21 啟動 (UTC 23:21)
     - cron: '21 23 * * *'
   workflow_dispatch:
+    inputs:
+      trigger_id:
+        description: Optional correlation ID for automated harvester dispatch
+        required: false
+        type: string
+        default: ''
 
 jobs:
   manage-space:
@@ -43,7 +51,7 @@ jobs:
           fi
           SPACE_URL="https://chiawei6-myrmidon.hf.space"
           echo "Waiting for Space /health readiness before polling missed Telegram updates..."
-          for i in $(seq 1 12); do
+          for i in $(seq 1 60); do
             STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$SPACE_URL/health")
             if [ "$STATUS" == "200" ]; then
               echo "Space healthy (attempt $i). Triggering /api/telegram/poll-missed..."
@@ -54,4 +62,4 @@ jobs:
             fi
             sleep 5
           done
-          echo "Space not yet ready within 60s; skipping Telegram catch-up."
+          echo "Space not yet ready within 300s; skipping Telegram catch-up."
