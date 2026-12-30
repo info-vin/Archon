@@ -68,6 +68,8 @@ class HarvesterConfig:
     hf_ready_settle_secs: float = 0.0
     shutdown_cutoff_taipei: str | None = None
     shutdown_safety_margin_secs: float = DEFAULT_SHUTDOWN_SAFETY_MARGIN_SECS
+    github_dispatch_token: str | None = None
+    github_dispatch_ref: str = "dev/twins"
 
 
 def env_float(name: str, default: float) -> float:
@@ -185,6 +187,9 @@ def load_harvester_config(
         env_float("HARVESTER_SHUTDOWN_SAFETY_MARGIN_SECS", DEFAULT_SHUTDOWN_SAFETY_MARGIN_SECS),
     )
 
+    github_dispatch_token = (os.getenv("GITHUB_DISPATCH_TOKEN") or "").strip() or None
+    github_dispatch_ref = (os.getenv("GITHUB_DISPATCH_REF") or "").strip() or "dev/twins"
+
     return HarvesterConfig(
         api_url=api_url,
         internal_token=internal_token,
@@ -204,4 +209,6 @@ def load_harvester_config(
         hf_ready_settle_secs=hf_ready_settle_secs,
         shutdown_cutoff_taipei=shutdown_cutoff_taipei,
         shutdown_safety_margin_secs=shutdown_safety_margin_secs,
+        github_dispatch_token=github_dispatch_token,
+        github_dispatch_ref=github_dispatch_ref,
     )

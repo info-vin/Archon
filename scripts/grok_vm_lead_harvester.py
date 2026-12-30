@@ -99,6 +99,8 @@ async def run_harvester(
                 settle_secs=config.hf_ready_settle_secs,
                 shutdown_cutoff_taipei=config.shutdown_cutoff_taipei,
                 shutdown_safety_margin_secs=config.shutdown_safety_margin_secs,
+                dispatch_token=config.github_dispatch_token,
+                dispatch_ref=config.github_dispatch_ref,
                 http_client=http_client,
             )
             if journal:
