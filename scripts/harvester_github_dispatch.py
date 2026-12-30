@@ -7,10 +7,9 @@ from uuid import uuid4
 
 import httpx
 
-from scripts.harvester_client import ReceiptProbeAuthError
+from scripts.harvester_client import ReceiptProbeAuthError, ReceiptProbeProtocolError
 from scripts.harvester_schedule_ssot import parse_rate_limit_delay_headers
 
-DEFAULT_DISPATCH_REF = "dev/twins"
 _GITHUB_HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "Archon-Harvester"}
 
 
@@ -51,6 +50,8 @@ async def dispatch_hf_restart_workflow(
         return False, default_poll_delay, "github_error", f"github dispatch error: {type(exc).__name__}"
     if resp.status_code in (401, 403):
         raise ReceiptProbeAuthError(f"GitHub workflow_dispatch denied (HTTP {resp.status_code})")
+    if resp.status_code in (400, 404, 422):
+        raise ReceiptProbeProtocolError(f"GitHub workflow_dispatch rejected (HTTP {resp.status_code})")
     if resp.status_code == 429:
         delay = parse_rate_limit_delay_headers(resp.headers, now_wall, default_poll_delay)
         return False, delay, "github_error", "github dispatch rate-limited (HTTP 429)"
