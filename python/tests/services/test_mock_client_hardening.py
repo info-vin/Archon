@@ -6,6 +6,7 @@ from src.server.config.config import EnvironmentConfig
 from src.server.services.agents.dispatcher import DefaultLLMStrategy
 from src.server.services.llm.base import MockMessage
 from src.server.services.llm.clients import get_llm_client
+from src.server.services.system.telegram_bot_gateway import telegram_bot_gateway
 
 
 @pytest.mark.asyncio
@@ -70,7 +71,10 @@ async def test_dispatcher_safely_handles_mock_message():
 
     # Mock task_service and agent_service
     mock_task_service = AsyncMock()
+    mock_task_service.save_agent_output.return_value = (True, {"task": {"id": task_id}})
+    mock_task_service.update_task.return_value = (True, {"task": {"id": task_id, "status": "done"}})
     mock_agent_service = MagicMock()
+    mock_agent_service._award_agent_xp = AsyncMock()
     # List tools must be an AsyncMock to be awaitable
     mock_agent_service.mcp_client = MagicMock()
     mock_agent_service.mcp_client.list_tools = AsyncMock(return_value=[])
@@ -84,7 +88,8 @@ async def test_dispatcher_safely_handles_mock_message():
     with patch("src.server.services.agents.dispatcher.get_agent_config", return_value=agent_config), \
          patch("src.server.services.agents.dispatcher.get_llm_client") as mock_client_ctx, \
          patch("src.server.services.agents.dispatcher.task_service", mock_task_service), \
-         patch("src.server.services.agents.dispatcher.GlobalThrottler.wait_for_capacity", AsyncMock()):
+         patch("src.server.services.agents.dispatcher.GlobalThrottler.wait_for_capacity", AsyncMock()), \
+         patch.object(telegram_bot_gateway, "notify_task_completion", new_callable=AsyncMock, return_value=True):
 
         # Make the context manager yield our mock_client
         mock_client_ctx.return_value.__aenter__.return_value = mock_client
@@ -98,3 +103,4 @@ async def test_dispatcher_safely_handles_mock_message():
         mock_task_service.save_agent_output.assert_called_once()
         saved_payload = mock_task_service.save_agent_output.call_args[0][1]
         assert saved_payload["content"] == "Hello Mock World"
+        mock_agent_service._award_agent_xp.assert_awaited_once()

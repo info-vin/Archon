@@ -58,6 +58,7 @@ class WorkflowEngine:
         conversation_id: str | None = None,
         start_agent: str = "supervisor",
         checkpoint_mgr: AgentCheckpointManager | None = None,
+        usage_reporter: Any = None,
     ) -> dict[str, Any]:
         conv_id = conversation_id or str(uuid.uuid4())
         state = SharedState(
@@ -65,7 +66,9 @@ class WorkflowEngine:
             task_type=task_type,
             conversation_id=conv_id,
         )
-        return await self._execute_graph(state, start_agent=start_agent, checkpoint_mgr=checkpoint_mgr)
+        return await self._execute_graph(
+            state, start_agent=start_agent, checkpoint_mgr=checkpoint_mgr, usage_reporter=usage_reporter
+        )
 
     async def resume_from_checkpoint(
         self,
@@ -94,39 +97,38 @@ class WorkflowEngine:
         state: SharedState,
         start_agent: str = "supervisor",
         checkpoint_mgr: AgentCheckpointManager | None = None,
+        usage_reporter: Any = None,
     ) -> dict[str, Any]:
         start_cls = _START_NODE_MAP.get(start_agent.lower().strip(), SupervisorNode)
         try:
             run_result = await workflow_graph.run(start_cls(), state=state)
             final_state = run_result.state
 
-            # Phase 5.4 / 5.1.9: Fix Token Logging Gap with Fire-and-Forget Telemetry
+            # Per-call telemetry flush (never re-logs cumulative totals or already-logged Decisions API calls)
             try:
-                if final_state.input_tokens > 0 or final_state.output_tokens > 0:
+                if final_state.usage_events:
                     import asyncio
 
+                    from .utils import _mark_unconfirmed, flush_usage_events
+
                     async def log_telemetry() -> None:
-                        from .utils import report_agent_token_usage
+                        await flush_usage_events(final_state, reporter=usage_reporter)
+                        logger.info("📊 Per-call token usage flushed via telemetry")
 
-                        try:
-                            await report_agent_token_usage(
-                                model=final_state.model_used or "workflow-engine",
-                                input_tokens=final_state.input_tokens,
-                                output_tokens=final_state.output_tokens,
-                                context_type="agentic_workflow",
-                            )
-                            logger.info("📊 Token usage logged via Internal API (Background Task)")
-                        except Exception as e:
-                            logger.warning(f"⚠️ Background telemetry failed: {e}")
-
-                    # Await with a short timeout to ensure it completes before CLI process terminates
                     try:
                         await asyncio.wait_for(log_telemetry(), timeout=2.0)
                     except TimeoutError:
+                        _mark_unconfirmed(final_state, "usage_flush_timeout")
                         logger.warning("⚠️ Telemetry logging timed out (2.0s limit).")
                     except Exception as tele_err:
+                        _mark_unconfirmed(final_state, f"usage_flush_error:{type(tele_err).__name__}")
                         logger.warning(f"⚠️ Telemetry logging failed: {tele_err}")
+                    if any(not ev.get("reported") for ev in final_state.usage_events):
+                        _mark_unconfirmed(final_state, "usage_events_unreported")
             except Exception as e:
+                from .utils import _mark_unconfirmed
+
+                _mark_unconfirmed(final_state, f"usage_flush_error:{type(e).__name__}")
                 logger.warning(f"⚠️ Failed to initiate background token logging: {e}")
 
             final_res_str = ""
@@ -157,6 +159,19 @@ class WorkflowEngine:
             )
             await self._persist_checkpoint(checkpoint_mgr, final_state, last_role, final_state.status)
 
+            reported_events = [ev for ev in final_state.usage_events if ev.get("reported")]
+            remote_costs = [
+                float(ev["cost_usd"])
+                for ev in reported_events
+                if isinstance(ev.get("cost_usd"), (int, float)) and not isinstance(ev.get("cost_usd"), bool)
+            ]
+            reported_cost_usd = (
+                round(sum(remote_costs), 6)
+                if reported_events
+                and len(remote_costs) == len(reported_events)
+                and not final_state.usage_unconfirmed_reasons
+                else None
+            )
             return {
                 "success": is_success,
                 "final_result": final_res_str if is_success else None,
@@ -165,6 +180,10 @@ class WorkflowEngine:
                 "messages": final_state.messages,
                 "conversation_id": final_state.conversation_id,
                 "handoff_history": final_state.handoff_history,
+                "usage_unconfirmed_reasons": list(final_state.usage_unconfirmed_reasons),
+                "usage_events_count": len(final_state.usage_events),
+                "reported_usage_events": len(reported_events),
+                "reported_cost_usd": reported_cost_usd,
             }
         except Exception as e:
             logger.error(f"Workflow execution failed: {e}")

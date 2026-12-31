@@ -36,6 +36,7 @@ class ReceiptUsageTracker:
 
     records: list[ReceiptUsageRecord] = field(default_factory=list)
     unconfirmed_items: dict[int | None, str] = field(default_factory=dict)
+    seen_request_ids: set[str] = field(default_factory=set)
 
     def count_for_item(self, item_index: int) -> int:
         return sum(1 for r in self.records if r.item_index == item_index)
@@ -59,6 +60,7 @@ class ReceiptUsageTracker:
             "output_tokens": sum(r.output_tokens for r in self.records),
             "total_tokens": sum(r.input_tokens + r.output_tokens for r in self.records),
             "cost_usd": round(sum(r.cost_usd for r in self.records), COST_DECIMAL_PLACES) if confirmed else None,
+            "cost_status": "confirmed" if confirmed else "unknown",
             "usage_confirmed": confirmed,
             "unconfirmed_reasons": sorted(set(self.unconfirmed_items.values())),
         }
@@ -173,6 +175,8 @@ class TokenUsageService:
         This is designed to be "fire and forget" - errors are logged but don't stop execution.
         """
         scope = _receipt_usage_var.get()
+        if scope is not None and scope.tracker is not None and request_id in scope.tracker.seen_request_ids:
+            return
         eff_run_id = run_id if run_id is not None else (scope.run_id if scope else None)
         eff_batch_id = batch_id if batch_id is not None else (scope.batch_id if scope else None)
         eff_item_index = item_index if item_index is not None else (scope.item_index if scope else None)
@@ -246,6 +250,8 @@ class TokenUsageService:
 
             db_ok = await asyncio.to_thread(_log_to_db)
             if scope is not None and scope.tracker is not None:
+                if db_ok:
+                    scope.tracker.seen_request_ids.add(request_id)
                 if db_ok and rates_known:
                     scope.tracker.records.append(
                         ReceiptUsageRecord(

@@ -14,7 +14,12 @@ from pydantic_ai import Agent
 from pydantic_graph.beta import GraphBuilder
 
 from src.agents.workflow.state import SharedState
-from src.agents.workflow.utils import _accumulate_usage, _build_pruned_history, _run_agent_with_retry
+from src.agents.workflow.utils import (
+    _accumulate_usage,
+    _build_pruned_history,
+    _run_agent_with_retry,
+    flush_usage_events,
+)
 from src.server.config.model_ssot import SYSTEM_MODELS
 from src.server.services.prompt_service import prompt_service
 from src.server.services.shared_constants import PromptNameEnum
@@ -32,6 +37,9 @@ class BetaState:
     worker_targets: list[str] = field(default_factory=lambda: ["sales", "marketing", "system"])
     worker_prompts: dict[str, str] = field(default_factory=dict)
     reducer_prompt_name: str = field(default=PromptNameEnum.MAP_REDUCE_SUPERVISOR_PROMPT)
+    report_period: str | None = None
+    run_id: str | None = None
+    usage_reporter: Any = None
 
 
 # Our graph dependencies will be the standard DepsT (e.g. any context we need)
@@ -88,7 +96,7 @@ async def worker_step(ctx: Any) -> dict[str, str]:
         context = (
             _build_pruned_history(ctx.state.shared.messages)
             if ctx.state.shared.messages
-            else "Please provide a general insight."
+            else "目前無系統運行上下文資料，請明示資料未知，嚴禁捏造數字或企業名稱。"
         )
         prompt = f"Target area: {target.upper()}\nContext:\n{context}\n\nPlease generate your insight."
 
@@ -98,10 +106,20 @@ async def worker_step(ctx: Any) -> dict[str, str]:
                 agent, prompt, ctx_state=ctx.state.shared, model_name=MODEL, deps=ctx.deps
             )
             output = res.data if hasattr(res, "data") else res.output if hasattr(res, "output") else str(res)
-            _accumulate_usage(ctx.state.shared, res, MODEL)
+            _accumulate_usage(
+                ctx.state.shared,
+                res,
+                MODEL,
+                stage=f"map_{target}",
+                period=ctx.state.report_period,
+                run_id=ctx.state.run_id,
+            )
+            await flush_usage_events(ctx.state.shared, reporter=ctx.state.usage_reporter)
             logger.info(f"👷 [Worker] Completed target: {target}")
             return {target: output}
         except Exception as e:
+            if f"map_{target}_failed" not in ctx.state.shared.usage_unconfirmed_reasons:
+                ctx.state.shared.usage_unconfirmed_reasons.append(f"map_{target}_failed")
             logger.error(f"❌ [Worker] Failed processing {target}: {e}")
             return {target: f"Failed due to error: {str(e)}"}
 
@@ -141,7 +159,7 @@ async def final_summary_step(ctx: Any) -> str:
         combined_reports += f"\n--- ORIGINAL CONTEXT ---\n{original_context}\n"
 
     # Get supervisor agent with dynamic prompt
-    reducer_prompt = ctx.state.reducer_prompt_name or PromptNameEnum.MAP_REDUCE_SUPERVISOR_PROMPT
+    reducer_prompt = str(ctx.state.reducer_prompt_name or PromptNameEnum.MAP_REDUCE_SUPERVISOR_PROMPT)
     prompt_text = prompt_service.get_prompt(reducer_prompt, "You are the Reducer/Supervisor.")
     supervisor_agent = Agent(model=MODEL, system_prompt=prompt_text)
 
@@ -150,11 +168,21 @@ async def final_summary_step(ctx: Any) -> str:
             supervisor_agent, combined_reports, ctx_state=ctx.state.shared, model_name=MODEL, deps=ctx.deps
         )
         output = res.data if hasattr(res, "data") else res.output if hasattr(res, "output") else str(res)
-        _accumulate_usage(ctx.state.shared, res, MODEL)
+        _accumulate_usage(
+            ctx.state.shared,
+            res,
+            MODEL,
+            stage="reduce",
+            period=ctx.state.report_period,
+            run_id=ctx.state.run_id,
+        )
+        await flush_usage_events(ctx.state.shared, reporter=ctx.state.usage_reporter)
         ctx.state.shared.final_result = output
         logger.info("✅ [Beta Graph] Final Output Generated.")
         return output
     except Exception as e:
+        if "reduce_failed" not in ctx.state.shared.usage_unconfirmed_reasons:
+            ctx.state.shared.usage_unconfirmed_reasons.append("reduce_failed")
         logger.error(f"❌ [Beta Graph] Supervisor failed: {e}")
         return f"Failed to generate summary: {str(e)}"
 

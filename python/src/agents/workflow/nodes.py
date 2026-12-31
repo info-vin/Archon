@@ -212,7 +212,7 @@ async def _run_generic_worker(
     handoff_reason: str | None = None
     try:
         res = await _run_agent_with_retry(agent, f"{task_instruction}\n{history_text}", ctx.state, model_name)
-        _accumulate_usage(ctx.state, res, model_name)
+        _accumulate_usage(ctx.state, res, model_name, stage=role_name.lower())
         cleaned, handoff_target, handoff_reason = parse_handoff_directive(str(_get_output(res)))
         ctx.state.messages.append({"role": role_name.lower(), "content": cleaned})
     except Exception as e:
@@ -279,7 +279,7 @@ class LibrarianNode(BaseNode[SharedState, None, str]):
                 "or if the user provides a specific URL, use the web_crawl_tool to get the latest data."
             )
             res = await _run_agent_with_retry(agent, f"{instruction}\n{history_text}", ctx.state, model_name, deps=deps)
-            _accumulate_usage(ctx.state, res, model_name)
+            _accumulate_usage(ctx.state, res, model_name, stage="librarian")
             cleaned, handoff_target, handoff_reason = parse_handoff_directive(str(_get_output(res)))
 
             # Phase 5.1.4: Citation Transparency - Pass collected citations to state
@@ -361,7 +361,7 @@ class DavidNode(BaseNode[SharedState, None, str]):
                 ctx.state,
                 model_name,
             )
-            _accumulate_usage(ctx.state, res, model_name)
+            _accumulate_usage(ctx.state, res, model_name, stage="david")
             cleaned, handoff_target, handoff_reason = parse_handoff_directive(str(_get_output(res)))
             ctx.state.messages.append({"role": "david", "content": cleaned})
         except Exception as e:

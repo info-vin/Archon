@@ -20,11 +20,26 @@ class QueryChain:
     def neq(self, *args: object, **kwargs: object) -> QueryChain:
         return self._next("neq", (args, kwargs))
 
+    def gt(self, *args: object, **kwargs: object) -> QueryChain:
+        return self._next("gt", (args, kwargs))
+
+    def gte(self, *args: object, **kwargs: object) -> QueryChain:
+        return self._next("gte", (args, kwargs))
+
+    def lt(self, *args: object, **kwargs: object) -> QueryChain:
+        return self._next("lt", (args, kwargs))
+
+    def lte(self, *args: object, **kwargs: object) -> QueryChain:
+        return self._next("lte", (args, kwargs))
+
     def or_(self, filters: str) -> QueryChain:
         return self._next("or", filters)
 
-    def order(self, *args: object, **kwargs: object) -> QueryChain:
-        return self._next("order", (args, kwargs))
+    def order(self, column: str, **kwargs: object) -> QueryChain:
+        return self._next("order", (column, kwargs))
+
+    def range(self, start: int, end: int) -> QueryChain:
+        return self._next("range", (start, end))
 
     def limit(self, count: int) -> QueryChain:
         return self._next("limit", count)

@@ -27,6 +27,7 @@ async def test_daily_market_report_strategy_execute_success(mock_task_service, M
     mock_handler_instance.blog_generator = MagicMock()
     mock_handler_instance.blog_generator.draft_daily_market_report_physical = AsyncMock(return_value="Success msg")
     mock_task_service.update_task.return_value = (True, {"task": {"id": "test-task-123", "status": "done"}})
+    mock_task_service.save_agent_output.return_value = (True, {})
 
     mock_agent_service = AsyncMock()
 

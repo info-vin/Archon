@@ -167,12 +167,16 @@ async def save_agent_output_logic(
             return False, result
         current_task = result["task"]
 
-        if current_task.get("assignee") != agent_id:
-            # Same client-facing rule as status updates: the assignee stays in the log.
+        task_assignee_id = current_task.get("assignee_id")
+        caller_agent_id = agent_id.strip() if isinstance(agent_id, str) else ""
+        assigned_uuid = task_assignee_id.strip() if isinstance(task_assignee_id, str) else ""
+        if not assigned_uuid or not caller_agent_id or assigned_uuid != caller_agent_id:
+            # Never authorize by display name (`assignee`); require exact assignee_id UUID match.
             logger.warning(
-                "Agent %s is not authorized to save output for task %s. Assigned to %s.",
+                "Agent %s is not authorized to save output for task %s. Assigned assignee_id=%s (display=%s).",
                 agent_id,
                 task_id,
+                task_assignee_id,
                 current_task.get("assignee"),
             )
             return False, {"error": "Agent is not authorized to save output for this task."}
