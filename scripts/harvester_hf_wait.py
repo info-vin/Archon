@@ -19,12 +19,12 @@ from scripts.harvester_client import (
     verify_receipt_protocol,
 )
 from scripts.harvester_github_dispatch import (
-    DEFAULT_DISPATCH_REF,
     build_github_headers,
     dispatch_hf_restart_workflow,
     make_trigger_id,
 )
 from scripts.harvester_schedule_ssot import (
+    DEFAULT_DISPATCH_REF,
     DEFAULT_HF_READY_SETTLE_SECS,
     DEFAULT_SHUTDOWN_CUTOFF_TAIPEI,
     DEFAULT_SHUTDOWN_SAFETY_MARGIN_SECS,
@@ -254,12 +254,22 @@ async def wait_for_hf_ready_and_settle(
         if require_today_restart:
             clean_token = (dispatch_token or "").strip() or None
             trigger_id = make_trigger_id(taipei_day) if clean_token else None
-            dispatched = trigger_id is None
+            dispatched, dispatch_ambiguous = trigger_id is None, False
             last_gh_cat, last_gh_reason = "cutoff_reached", "before first GitHub restart poll"
             while restart_info is None:
                 cur_wall = now_wall().astimezone(UTC)
                 _assert_deadline_allows(hard_deadline_wall, cur_wall, settle_secs, last_gh_reason, category=last_gh_cat)
-                if not dispatched and clean_token and trigger_id:
+                found: dict[str, Any] | None = None
+                if not dispatched and clean_token and trigger_id and dispatch_ambiguous:
+                    found, next_delay, gh_cat, reason = await _find_today_restart_success(
+                        gh_c, repo=github_repo, workflow=restart_workflow, taipei_day=taipei_day,
+                        min_created_taipei=min_created_taipei, job_name=restart_job_name,
+                        step_name=restart_step_name, now_wall=cur_wall, default_poll_delay=github_poll_interval_secs,
+                        dispatch_token=clean_token, expected_trigger_id=trigger_id,
+                    )
+                    if found is not None or gh_cat == "github_in_progress":
+                        dispatched, dispatch_ambiguous = True, False
+                if not dispatched and clean_token and trigger_id and found is None:
                     dispatched, next_delay, gh_cat, reason = await dispatch_hf_restart_workflow(
                         gh_c, repo=github_repo, workflow=restart_workflow, ref=dispatch_ref,
                         trigger_id=trigger_id, dispatch_token=clean_token, now_wall=cur_wall,
@@ -268,8 +278,9 @@ async def wait_for_hf_ready_and_settle(
                     if dispatched:
                         logger.info("Dispatched hf-restart.yml workflow_dispatch trigger_id=%s ref=%s", trigger_id, dispatch_ref)
                         next_delay, gh_cat, reason = 15.0, "github_in_progress", "awaiting dispatched run"
-                    found = None
-                else:
+                    elif "rate-limited" not in reason:
+                        dispatch_ambiguous = True
+                elif found is None:
                     found, next_delay, gh_cat, reason = await _find_today_restart_success(
                         gh_c, repo=github_repo, workflow=restart_workflow, taipei_day=taipei_day,
                         min_created_taipei=min_created_taipei, job_name=restart_job_name,

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.harvester_schedule_ssot import (
+    DEFAULT_DISPATCH_REF,
     DEFAULT_HF_READY_SETTLE_SECS,
     DEFAULT_SHUTDOWN_CUTOFF_TAIPEI,
     DEFAULT_SHUTDOWN_SAFETY_MARGIN_SECS,
@@ -69,7 +70,7 @@ class HarvesterConfig:
     shutdown_cutoff_taipei: str | None = None
     shutdown_safety_margin_secs: float = DEFAULT_SHUTDOWN_SAFETY_MARGIN_SECS
     github_dispatch_token: str | None = None
-    github_dispatch_ref: str = "dev/twins"
+    github_dispatch_ref: str = DEFAULT_DISPATCH_REF
 
 
 def env_float(name: str, default: float) -> float:
@@ -188,7 +189,7 @@ def load_harvester_config(
     )
 
     github_dispatch_token = (os.getenv("GITHUB_DISPATCH_TOKEN") or "").strip() or None
-    github_dispatch_ref = (os.getenv("GITHUB_DISPATCH_REF") or "").strip() or "dev/twins"
+    github_dispatch_ref = (os.getenv("GITHUB_DISPATCH_REF") or "").strip() or DEFAULT_DISPATCH_REF
 
     return HarvesterConfig(
         api_url=api_url,

@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from scripts.harvester_client import ReceiptProbeAuthError
+from scripts.harvester_client import ReceiptProbeAuthError, ReceiptProbeProtocolError
 from scripts.harvester_hf_wait import wait_for_hf_ready_and_settle
 from scripts.harvester_schedule_ssot import TAIPEI_TZ, format_restart_run_title
 
@@ -264,3 +264,55 @@ async def test_workflow_dispatch_rejects_uncorrelated_manual_run_and_auth_failur
                 http_client=hf_c, github_http_client=gh_c, clock_fn=lambda: mono2[0], wall_clock_fn=lambda: wall2[0], sleep_fn=sleep2,
             )
     assert "secret-should-not-leak" not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_workflow_dispatch_422_fails_fast_without_retry():
+    wall, mono, sleeps, sleep = _sim_clock_pair(datetime(2026, 12, 30, 7, 21, 0, tzinfo=TAIPEI_TZ))
+    post_calls = 0
+
+    def gh_422(req):
+        nonlocal post_calls
+        if req.method == "POST":
+            post_calls += 1
+        return httpx.Response(422, json={"message": "Unexpected inputs provided"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(gh_422)) as gh_c, httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(503))) as hf_c:
+        with pytest.raises(ReceiptProbeProtocolError, match="422"):
+            await wait_for_hf_ready_and_settle(
+                "https://hf.invalid", "tok", settle_secs=900.0, dispatch_token="gh-pat-test",
+                http_client=hf_c, github_http_client=gh_c, clock_fn=lambda: mono[0], wall_clock_fn=lambda: wall[0], sleep_fn=sleep,
+            )
+    assert post_calls == 1 and sleeps == []
+
+
+@pytest.mark.asyncio
+async def test_workflow_dispatch_read_timeout_checks_existing_run_before_re_dispatch():
+    wall, mono, _, sleep = _sim_clock_pair(datetime(2026, 12, 30, 7, 21, 0, tzinfo=TAIPEI_TZ))
+    post_calls = 0
+    seen_tid: dict[str, str] = {}
+
+    def gh_timeout_then_found(req):
+        nonlocal post_calls
+        if req.method == "POST" and req.url.path.endswith("/dispatches"):
+            post_calls += 1
+            seen_tid["id"] = json.loads(req.content)["inputs"]["trigger_id"]
+            raise httpx.ReadTimeout("timed out after GitHub accepted dispatch")
+        if req.url.path.endswith("/runs"):
+            return httpx.Response(200, json={"workflow_runs": [{
+                "id": 801, "event": "workflow_dispatch",
+                "display_title": format_restart_run_title(seen_tid["id"]),
+                "status": "completed", "conclusion": "success", "created_at": "2026-12-29T23:21:05Z",
+            }]})
+        return httpx.Response(200, json={"jobs": [{"name": "manage-space", "steps": [{
+            "name": "Perform Action", "status": "completed", "conclusion": "success", "completed_at": "2026-12-29T23:21:10Z",
+        }]}]})
+
+    hf_ok = httpx.MockTransport(lambda r: httpx.Response(200, json={"ready": True, "schema_valid": True, "started_at": "2026-12-29T23:21:15+00:00"}) if r.url.path == "/health" else httpx.Response(200, json=_OK_RECEIPT_JSON))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(gh_timeout_then_found)) as gh_c, httpx.AsyncClient(transport=hf_ok) as hf_c:
+        res = await wait_for_hf_ready_and_settle(
+            "https://hf.invalid", "tok", settle_secs=900.0, recheck_interval_secs=900.0,
+            dispatch_token="gh-pat-test",
+            http_client=hf_c, github_http_client=gh_c, clock_fn=lambda: mono[0], wall_clock_fn=lambda: wall[0], sleep_fn=sleep,
+        )
+    assert post_calls == 1 and res["restart_run_id"] == 801
