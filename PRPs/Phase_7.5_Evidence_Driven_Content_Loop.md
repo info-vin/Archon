@@ -1,7 +1,7 @@
 # Phase 7.5: 證據驅動內容閉環（Evidence-Driven Content Loop）PRP
 
-**Status**: In Progress — HF 已部署證據門禁、Token 計量與來源追溯，3 篇歷史人工發布已驗，正式新版仍待兩天觀察。
-**Date**: 2026-12-27（原案 2026-12-25）
+**Status**: In Progress — 驗收項 **12/13（92.3%）**。證據門禁與來源追溯已部署。12/31 兩篇有證據草稿的生成用量未確認，仍待連續兩天無證據排程的驗收樣本。
+**Date**: 2026-12-31（原案 2026-12-25）
 **Related SSOT**: 延續 [Phase_7.4_Unified_Report_Quality_Gates.md](./Phase_7.4_Unified_Report_Quality_Gates.md)（不重複定義報告門禁，直接復用 `Keep-Better`、`layer2_used` 與 `quality_audit` 契約）  
 **Evidence Base**: 雲端 Supabase（`blog_posts` 最新 10 篇、`archon_sources` 10 筆、`archon_crawled_pages` 32 筆、`token_usage` 近 30 天 4,789 筆）× 本機 `git log`（153 commits → 22 個高訊號候選）× `GuardrailService` 實測
 
@@ -167,3 +167,17 @@ flowchart LR
 - **待驗**　逐篇核對來源 ID、素材、task／lead、品質判定及初稿、重寫、Judge 的用量紀錄，確認無重複計費。缺紀錄時費用未知。連續兩天無證據零起稿及零生成 Token 仍待實證，Wave 3 保持開放。
 
 > **邊界共識**：`Internal BMC`（內部商務決策畫布）、`Swiss SCQA`（對外 1-on-1 提案：Trigger Event → Industry Benchmark → Proof Point）與 `Warm Editorial Blog`（對外品牌長文）三者用途與內容結構完全分離；僅視覺版型共用樣式系統，禁止靜默塞入萬用套版文案。
+
+---
+
+## 11. 2026-12-31 過去一週 Git Log 對帳（`2026-12-24` → `2026-12-31`）
+
+| 指標 | 實測數值 |
+|---|---|
+| 驗收項勾選進度 | **12 / 13（92.3%）**（Wave 1：4/4、Wave 2：5/5、Wave 3：3/4） |
+| `12/25` 開發波次 | **12 筆提交**（`40e74025` → `8ec68fe2`）：完成萃取、RAG 入庫、Keep-Better、`unscored`、PNG 視覺、`blog_assets`、Telegraph DOM、3 篇發布與 `case-*` 回填 |
+| `12/27` 門禁與溯源合併 | **PR #696**（`33ce2cb4`，`blog_evidence.py` / `blog_usage_metadata.py`）、**PR #699**（`4d7ca31a`，RAG 來源 ID 保留：38 片段重播由 23/38 升至 38/38） |
+| 正式庫查詢範圍 | 12/28 至 12/31 08:22（台北時間），12/28–12/30 未見新增或更新文章，缺少可核對的無證據排程紀錄 |
+| 唯一未勾選硬指標 | 連續 **2 天**自動排程在無真實 `Evidence Pack` 時 **0 次起稿（0 生成 Token）** |
+| 12/31 正式樣本 | `daily_market_report` 新增兩篇草稿，兩篇的 `generation_metadata.evidence_sources` 各有 4 筆，無法據此驗收無證據情境 |
+| 用量對帳 | 兩次起稿及兩次改寫的 metadata 合計 26,215 Tokens，四次均標記 `missing_pricing`。以四個 `request_id` 查詢 `token_usage` 均未命中。待核對定價與記帳，不能計為零用量 |
