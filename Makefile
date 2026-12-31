@@ -39,6 +39,7 @@ help:
 	@echo "  make probe-daily      - 執行每日日報星環流水線物理全鏈路公證探針"
 	@echo "  make twin-scout       - 執行自動偵察 (容器化對帳模式)"
 	@echo "  make twin-scout-action - 執行自動偵察 (本機原生模式)"
+	@echo "  make seed-reigns      - 寫入/更新 Phase 5.36 Reigns 桌遊卡 SSOT seed (game_reigns_cards)"
 	@echo "  make sync-grounding   - FULL SYSTEM SYNC & REBUILD"
 
 # Install dependencies
@@ -308,6 +309,13 @@ twin-fix:
 	@echo "2. 指令: '根據報告修復代碼並更新 RAG 知識庫'"
 
 .DEFAULT_GOAL := help
+
+.PHONY: seed-reigns
+# Seed Phase 5.36 Reigns tabletop cards (game_reigns_cards SSOT)
+seed-reigns:
+	@echo "Seeding Phase 5.36 Reigns tabletop cards..."
+	@set -a; [ -f .env ] && . ./.env; set +a; \
+	cd python && $(UV) run --env-file ../.env python ../scripts/seed_reigns_cards.py $(ARGS)
 
 # Phase 5.5.8: Deploy backend monolith to Hugging Face Spaces
 deploy-hf:
