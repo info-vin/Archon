@@ -96,6 +96,16 @@ uv run --offline --no-sync pytest -q tests/server/services/test_enrichment_servi
 
 **12/26 舊批次**　用 SQLite mode=ro、HF run-audit 與 Supabase 唯讀查詢比對 `254a8a3f-26ca-489f-bcca-0b82536546ef`。10 個不同 URL，逐一查 leads 均 0 筆，07:21–07:30 triage 日誌 9 筆，按原 payload 順序第 2 筆無對應日誌。該批 lead_receipt_items 與按 run_id、batch_id 可關聯的 token_usage 各 0 筆，無法據此認定零成本。回執 pending、response NULL、replay_blocked=1，整輪有 1 筆保存、1 次下游。禁止補造終態或重送，待取得原始逐筆與用量證據後依 P2.1 核對。
 
+### 2026-12-31 實測觀察與 384 放量時間窗口核對
+
+- **Mac mini 第 2 日觀察（`trial-c100b8bf`，`HARVESTER_MAX_TOTAL_JOBS=50`）**：`local.archon.harvester` 上次退出碼 `0`；`07:21:05` `workflow_dispatch`（`mini-2026-12-31-f79d586f`）成功。`07:37–07:42:24` 採集 `50` 筆、`07:43:16–07:46:07` 完成 5 批 ingest（`48` 筆 triage、`received=50`、`saved=2`）、`07:46:16` `downstream_triggered=True`、`07:47:29` liveness（`checked=27, closed=1, archived=1`）完成，狀態 `success`。
+- **排程延遲對照**：同日 `hf-restart.yml` `schedule` run `52895932356` 排定 `07:21`，實際 `11:43:32` 才建立（延遲 4 小時 22 分）；確認 `07:21` 主動 `workflow_dispatch` 是準點起跑關鍵。
+- **時間窗口對帳（Supabase `archon_logs` 唯讀全量分頁）**：
+  - Docker 時代 `12/01–12/17` 共 `6,336` 筆（`job_board_service` / `crawl` 來源 `WAF/403/429` = `0`）；單段 `296–420` 筆耗時 `42.4–77.0` 分（均速 `8.6–12.0` 秒/筆；`12/04` 404 筆 `72.9m`、`12/09` 360 筆 `52.9m`、`12/14` 385 筆 `77.0m` / 420 筆 `65.4m`、`12/17` 363 筆 `53.5m`）。
+  - 近期大批量：`12/23` 291 筆 `56.0` 分（另 `11:13:38` 出現 1 次 `HTTP 403`）；`12/24` 524 筆 `75.3` 分。
+  - mini 可用淨空檔 `07:36–12:30`（`4 小時 54 分`，嚴守 `12:50` 關機前 `1200s` 緩衝）足以容納 `384` 筆（連同 15 分就緒等待預估約 `1h10m–1h40m`），時間非瓶頸。
+- **放量提醒（待 `2026-01-01` 完成第 3 日觀察後）**：移除 mini `/Users/vin/archon-harvester/.env` 的 `HARVESTER_MAX_TOTAL_JOBS=50` 才會退回動態上限 `4 × 32 × 3 = 384`（不會自動升量）；放量後首 1–2 日重點檢查 `launchd.err` 是否觸發 `403 / 429` 與實際完工時間。
+
 ## 104 交接與回切
 
 以下是初次交接及回切程序。現有 mini 已接手，日常觀察不重做切換。
