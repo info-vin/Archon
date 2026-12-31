@@ -1,7 +1,7 @@
 # Phase 7.4: 統一報告品質門禁（Unified Two-Layer Report Quality Gates）與分數落盤 PRP
 
-**Status**: In Progress — Daily、Weekly 的正文與品質稽核已落庫，Monthly 待驗。兩份報告均有內容缺口，詳見第 6 節。
-**Date**: 2026-12-27（原案 2026-12-22）
+**Status**: In Progress — 驗收項 **7/8（87.5%）**。[PR #701](https://github.com/info-vin/Archon/pull/701) 已合併並部署至 HF。Monthly 待 2027-01-01 09:00（台北時間）自然排程驗收。
+**Date**: 2026-12-31（原案 2026-12-22）
 **Evidence Base**: `git log`（`e552dc4f`, `e97859f9`, `62b71875`, `c68699e1`）× Cloud Supabase `archon_tasks`（`194f21ef`, `a7d65587`, `6d5968f0`）× 程式碼實體（`report_guardrail.py`, `report_service.py`, `agent_service.py`, `blog_research_audit.py`, `wbr_settings.py`）
 
 ---
@@ -120,3 +120,17 @@ flowchart LR
 
 - 當日新增 0 筆、10 篇草稿、8 篇已發布、前 24 小時記帳 USD 0.011916，與正文四捨五入結果相符。
 - `report_context.fetch_leads_context` 只列前 5 筆樣本。正文卻寫庫存 5 家，正式庫實有 26 筆 qualified、24 個不同公司名稱。L2 未攔下此錯誤，100 分不能作為內容正確的證明。
+
+---
+
+## 7. 2026-12-31 過去一週 Git Log 對帳（`2026-12-24` → `2026-12-31`）
+
+| 指標 | 實測數值 |
+|---|---|
+| 驗收項勾選進度 | **7 / 8（87.5%）**（僅 `Monthly` 未勾選） |
+| 過去 7 日已合併 PR | **#696**（`33ce2cb4`）、**#697**（`ec7a9941`）、**#698**（`ff593ff5`）、**#700**（`71776cda`） |
+| 修復合併 | [#701](https://github.com/info-vin/Archon/pull/701) 於 12/31 08:22 合併至 `dev/twins`（`e1dcb7b9`），[HF 部署成功](https://github.com/info-vin/Archon/actions/runs/52869775235) |
+| PR #701 差異 | 全部 34 檔（+2,831 / -714）。其中 `3e681dc4`、`1ed41867` 涉及 32 個 Python 檔（+2,817 / -713），另有 `7a734cc9` 的兩份 PRP |
+| 正式 HF 部署版本 | 12/31 08:27 台北時間，[#703 部署](https://github.com/info-vin/Archon/actions/runs/52870150705)後為 `ad4b6ebc`，包含 #701。HF 回報 RUNNING、`ready=true`、`schema_valid=true`，回執協議探測通過 |
+| 回歸與自然排程 | 合併版本的報告、內部 API、採集派送及日誌測試共 85 項通過。08:26:50 HF 日誌確認載入 `monthly_executive_summary`，實際月報內容與落庫仍待驗 |
+| 下一個自然排程驗收點 | **`2027-01-01 09:00 CST`（Monthly 月報）** |
