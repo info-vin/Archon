@@ -106,6 +106,24 @@ uv run --offline --no-sync pytest -q tests/server/services/test_enrichment_servi
   - mini 可用淨空檔 `07:36–12:30`（`4 小時 54 分`，嚴守 `12:50` 關機前 `1200s` 緩衝）足以容納 `384` 筆（連同 15 分就緒等待預估約 `1h10m–1h40m`），時間非瓶頸。
 - **放量提醒（待 `2026-01-01` 完成第 3 日觀察後）**：移除 mini `/Users/vin/archon-harvester/.env` 的 `HARVESTER_MAX_TOTAL_JOBS=50` 才會退回動態上限 `4 × 32 × 3 = 384`（不會自動升量）；放量後首 1–2 日重點檢查 `launchd.err` 是否觸發 `403 / 429` 與實際完工時間。
 
+### 2026-12-31 `weekly-tech-debt-audit.yml` 修復、Mac mini 觸發與 `scripts/` 治理規劃（僅記錄，暫不搬檔）
+
+- **每週門禁修復與 Mac mini 主觸發**：
+  - `6dc468b0`：`Makefile` 補登 `make seed-reigns`（`scripts/seed_reigns_cards.py` 為 `game_reigns_cards` 唯一 15 張牌 SSOT seed，不可刪除），並將無程式碼／YAML 引用的 `scripts/cookie_injector.py` 歸檔至 `scripts/archive/`。`workflow_dispatch` Run `52941865825` 已實測 `success`（`1m19s`）。
+  - 既有 `schedule`（週日 `09:00 UTC+8`）實測延遲 `4h46m–7h37m` 且 `12/13` 漏跑，保留作備援；新增 Mac mini 獨立 LaunchAgent `local.archon.weekly-audit-dispatch`（每週日 `09:00`，執行 `scripts/mac_dispatch_weekly_audit.py`，複用 `.env` 既有 `GITHUB_DISPATCH_TOKEN`）。實測 `HTTP 204`（`17:49:39 CST`）並確認建立 Run `52942702419`（`09:49:40Z`）。下次自然觸發窗口：`2027-01-03 09:00`。
+- **`scripts/` 現況盤點（43 檔，不含 `archive/`／`baselines/`／`twin_scenarios/`／`__init__.py`）**：
+  - **104 Harvester / Journal / Receipt 群組佔 22 檔（>50%）**，主因是 `50dc4b6b` 依 400 行單檔門禁拆責所致，而非無用垃圾檔。
+  - **僅 4 檔目前零 `Makefile`/CI/src/scripts 引用**（皆未滿 14 天，再過 6–9 天會觸發門禁）：`extract_git_evidence.py`（唯一待確認能否封存，`tests=0`）、`rpi_run_harvester.sh`（Pi 回切備援）、`reconcile_lead_run.py`（人工對帳 CLI）、`verify_lead_receipts.py`（回執驗證 CLI）。後三者需補登 `Makefile` 或文件。
+- **後續管理規劃（依 Python monorepo 最佳實務按領域分目錄，暫不動代碼）**：
+  1. **零風險先做**：新增 `scripts/README.md` 索引表，列明每個腳本所屬領域、入口與觸發方式，不改任何路徑。
+  2. **待 P0.3 三日觀察結案後再評估搬移**（目標子目錄）：
+     - `scripts/harvester/`（22 檔：104 採集、journal、receipts、reconcile、Mac mini/Pi 入口）
+     - `scripts/audit/`（`phase_audit.py`、`audit_static_rules.py`、`backend_type_health.py`、`backend_coverage_report.py`、`tia_tests.py`、`preflight_*.py`、`web_health_check.py`、`mac_dispatch_weekly_audit.py`、`extract_git_evidence.py`）
+     - `scripts/twin/`（`twin_scout.py`、`simulator_runner.py`、`vision_judge.py`、`isolation_guard.py`）
+     - `scripts/db/`（`init_db.py`、`seed_knowledge.py`、`seed_reigns_cards.py`）
+     - `scripts/ops/`（`deploy_to_hf.sh`、`probe_daily_pipeline.py`、`generate_gemini_intro.py`、`process_marketing_video.py`）
+  3. **搬移前必解相依**：同步更新 `script_audit_helper.py`（現行僅 `iterdir()` 掃根目錄，未遞迴）、`Makefile`、`.github/workflows/*.yml`、`Dockerfile.server`、`python/tests/` 與 Mac mini release 部署路徑。
+
 ## 104 交接與回切
 
 以下是初次交接及回切程序。現有 mini 已接手，日常觀察不重做切換。
