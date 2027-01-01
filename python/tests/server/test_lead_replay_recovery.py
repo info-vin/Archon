@@ -178,8 +178,15 @@ class TestMiniSafeReplay:
         journal.save(JobData.model_validate(job))
         batch_pk = journal.sending({"run_id": "run-blk", "batch_id": "b-1", "jobs": canonical_jobs}, action="ingest")
 
+        paths: list[str] = []
+
+        async def record_path(request: httpx.Request) -> None:
+            paths.append(request.url.path)
+
+        hooks = {"request": [record_path]}
         for code in (404, 503):
             async with httpx.AsyncClient(
+                event_hooks=hooks,
                 transport=httpx.MockTransport(lambda _req, c=code: httpx.Response(c)),
                 base_url="http://testserver",
             ) as client:
@@ -196,7 +203,7 @@ class TestMiniSafeReplay:
             "response": None,
         }
         app = create_app()
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        async with httpx.AsyncClient(event_hooks=hooks, transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
             with patch("src.server.utils.get_supabase_client", return_value=fake_db):
                 with pytest.raises(RuntimeError, match="POST still pending"):
                     await reconcile_unresolved_posts(journal, "http://testserver", "test-only", http_client=client)
@@ -206,6 +213,7 @@ class TestMiniSafeReplay:
             with patch("src.server.utils.get_supabase_client", return_value=fake_db):
                 with pytest.raises(RuntimeError, match="Replay blocked"):
                     await reconcile_unresolved_posts(journal, "http://testserver", "test-only", http_client=client)
+        assert paths and set(paths) == {"/internal/leads/receipt-status"}
         journal.db.close()
 
     def test_legacy_sqlite_migration_adds_replay_columns(self, tmp_path: Path) -> None:

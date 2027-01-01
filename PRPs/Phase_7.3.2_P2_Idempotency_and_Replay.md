@@ -37,7 +37,7 @@
    - **僅從未送出的下游**能依累計 `saved > 0` 首次觸發 `trigger-downstream`；**已送未明的下游**僅查詢並按上述規則處理；`mark-closed` 排除於自動補送之外。
    - `異內容`（`payload_hash` 不符）或未知扣費：立即中止轉人工，禁止重送。
 4. **未驗清單與 ROI 實測**：
-   - [ ] 隔離重現：落庫後丟回應、`not_found` 補送、`pending` 只查不送、併發 `409`、部分成功、跨日重啟、異內容 `409`、舊無 ID 不得補送、舊版 HF（404/503）阻斷補送、`completed` 重播新增模型呼叫為零。
+   - [x] 隔離重現（[逐案證據](#g15-evidence)）：落庫後丟回應、`not_found` 補送、`pending` 只查不送、併發 `409`、部分成功、跨日重啟、異內容 `409`、舊無 ID 不得補送、舊版 HF（404/503）阻斷補送、`completed` 重播新增模型呼叫為零。
    - [ ] 對帳指標：DB 唯一項、下游次數、Token 用量；同一觀察期下，`總投入 = 開發測試部署工時成本 + 維護工時成本 + 增量基礎設施與 Token 成本`，`效益 = 相同批次量基準節省人工工時 × 時薪 + 有證據避免的重複費用（不重複計）`，`ROI = (效益 - 總投入) / 總投入`（缺數據或分母為零時不計，不可宣稱回本）。
 
 ## 驗收紀錄
@@ -126,3 +126,33 @@
 - 50 筆 rejected。規模 16、薪資 10 + 1、行業 3、相似度 6、雙軌篩選 11、Judge 3。無未知副作用標記。新增 0 筆，按 saved > 0 才觸發的規則，下游 0 次。
 - 逐筆 model_calls 與關聯 token_usage 數量無差異。14 次決策、3 次 Judge，另有 4 次批次 HYDE 基準。21 筆 request_id 均不同，39,423 tokens，記帳 USD 0.010430。只確認資料庫記帳，未比對供應商帳單。
 - 12/26 第三批回執仍 pending，該 run 已存 1 筆、下游 1 次。未重送或改寫。今日無新增名單，不能驗證正向下游防重，亦無人工時薪與節省工時等 ROI 依據。
+
+<a id="g15-evidence"></a>
+
+## 2027-01-01　G15 隔離案例逐案核對
+
+本次以以下五個測試檔為範圍，補強 HTTP 路徑與 completed 模型呼叫斷言後，10/10 有對應。SQLite、ASGI、記憶體資料庫與模型替身僅驗證隔離行為。P2.1 正式對帳與 ROI 仍未結案。
+
+| 案例 | 測試位置（python/tests/server/） | 實際斷言 |
+|---|---|---|
+| 落庫後丟回應 | test_phase_7_3_2_p2_reconciliation.py:265 | 服務完成後丟回應，重開 SQLite 得 saved=1，服務次數不增加 |
+| not_found 補送 | test_lead_replay.py:177 | saved=1、retry_count=1，再次缺回執時拒送 |
+| pending 只查 | test_lead_replay_recovery.py:172 | 僅 receipt-status，持久化 replay_blocked=1，之後 not_found 仍阻斷 |
+| 併發 409 | test_phase_7_3_2_p2_reconciliation.py:265 | 首請求暫停時同鍵同內容 409，首請求 200，服務一次 |
+| 部分成功 | test_phase_7_3_2_p2_reconciliation.py:172、test_harvest_journal.py:277 | 2 存、7 淘汰、1 失敗，下游一次，另驗重啟阻擋 |
+| 跨日重啟 | test_lead_replay_recovery.py:240、test_phase_7_3_2_p2_reconciliation.py:37 | 沿用原日與 run_id，續送 20 筆，前 10 筆不重評 |
+| 異內容 409 | test_lead_receipts.py:151、test_phase_7_3_2_p2_reconciliation.py:265 | 同鍵換內容，已完成與執行中皆拒絕 |
+| 舊無 ID | test_lead_replay.py:209 | 缺 run_id/batch_id 拒絕補送，另阻擋 mark-closed |
+| 舊 HF | test_lead_replay_recovery.py:172、test_lead_replay.py:142 | 404、503 查詢拋錯，只見 receipt-status，首次探針 404 阻擋 |
+| completed 零新增呼叫 | test_lead_receipts.py:123、test_phase_7_3_2_p2_reconciliation.py:37 | 同回執且服務一次。另以 SQLite 原 payload 重送成功批，HTTP 200，所有 generate_llm_response 呼叫數與用量列數不變 |
+
+在 python/ 執行 `uv run --offline --frozen --no-sync pytest -q tests/server/test_{lead_receipts,lead_replay,lead_replay_recovery,harvest_journal,phase_7_3_2_p2_reconciliation}.py tests/server/services/test_{wbr_report_context,report_quality_audit_persistence,phase74_report_auth_usage_e2e}.py tests/server/test_p2_reconciliation_*.py`，111 passed、5 warnings，含上表五檔 79 項。
+
+## 2027-01-01　12/26 第三批唯讀複核與 SQL 審查
+
+**拒絕執行結案 SQL，維持隔離。** Mini 以 `sqlite3 -readonly` 讀取原 jobs，Supabase 以 REST GET 查詢，未補送、未寫入。
+
+- `run-2026-12-26-9d1c06e8-e84a-4f74-ac10-0f8acae3516e`，ingest 批 `254a8a3f-26ca-489f-bcca-0b82536546ef`。10 個不同 URL，原 jobs 重算 SHA-256 與雲端一致，為 `786a55d428891fb83eb857403747d40335b01e91134a12d489e7e2e346e22363`。Mini 為 isolated_pending、replay_blocked=1、closed_at=NULL。雲端 pending，10 個 URL 在 leads 命中 0。整 run 另有一批 saved=1，一張下游回執含兩個 triggered 事件。
+- UTC 2026-12-25 [23:27:12, 23:28:12) 內，23:28:03 的 triage 依原批零起算索引分為相似度 0、9，硬篩 5、6，雙軌 2、3、4、8，Judge 7。索引 1 為唯一缺口，不能據此指定失敗碼。相同 URL 有跨日紀錄，產生器的日誌 SQL 只篩 URL 與來源，人工須再限時窗。
+- 精確鍵查 lead_receipt_items、token_usage 各 0 列。同窗 run_id IS NULL 有 Decision 6、Judge 2、HyDE 1，未能逐筆歸因，費用未知。不可填零或宣告 confirm-usage。
+- `scripts/reconcile_lead_run.py::generate_reconciliation_sql` 有四類加總、失敗 URL 索引與 action/run/batch/hash/pending 限定。但只確認人工審查也能輸出未確認用量的 UPDATE，且未檢查 response IS NULL 或更新恰一列。只改回執會留下 0/10 明細，`lead_receipt_audit.py::_validate_batch_audit_integrity` 仍回 missing_or_incomplete_items。須先取得失敗與扣費原始證據，逐筆對齊，再審查含明細、回執前置條件與異常回滾的交易。禁止以人工旗標跳過稽核。

@@ -17,6 +17,22 @@ from src.server.services.report_context import (
 from src.server.services.report_service import ReportService
 
 
+@pytest.mark.parametrize(
+    ("suffix", "reason"),
+    [
+        ("", None),
+        (" $x+y$", "含禁用 LaTeX"),
+        (" $2 + 2$", "含禁用 LaTeX"),
+        (r" \frac{1}{2}", "含禁用 LaTeX"),
+        (" 未追蹤", "含『未追蹤』"),
+    ],
+)
+def test_monthly_usd_amounts_and_forbidden_content(suffix: str, reason: str | None) -> None:
+    report = "| 商機成本 | $0.0778 USD／筆（$0.0838 USD／家） |\n下一步決策" + "執行進度" * 60
+    score, reasons = GuardrailService.score_monthly_report(report + suffix)
+    assert (score, reasons) == ((70, [reason]) if reason else (100, []))
+
+
 def test_wbr_benchmark_helpers() -> None:
     cfg = WBRBenchmarkConfig()
     assert "紅燈超標" in cfg.format_upper_bound_status(0.415, 0.25, " USD")

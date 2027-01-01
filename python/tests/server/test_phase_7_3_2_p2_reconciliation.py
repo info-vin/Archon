@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from contextlib import nullcontext
 from pathlib import Path
@@ -42,9 +43,11 @@ async def test_9_plus_1_plus_20_failure_closure_and_cross_day_resume(
 
     db = InMemorySupabase()
     fail_once = {"j9": True}
+    prompts: list[str] = []
     llm_calls_by_url: dict[str, int] = {}
 
     async def _fake_generate_llm(self: Any, prompt_name: str, **_kwargs: Any) -> str:
+        prompts.append(prompt_name)
         if prompt_name == "ALICE_HYDE_BASELINE":
             return "HyDE baseline"
         if prompt_name == "ALICE_INFER_NEED":
@@ -130,7 +133,18 @@ async def test_9_plus_1_plus_20_failure_closure_and_cross_day_resume(
             calls_before_resume = dict(llm_calls_by_url)
             journal2 = HarvestJournal(journal_path)
             res = await run_harvester(cfg, crawler=crawler, http_client=client, journal=journal2)
+            payload = json.loads(journal2.db.execute(
+                "SELECT payload FROM batches WHERE action='ingest' AND response IS NOT NULL ORDER BY id DESC LIMIT 1"
+            ).fetchone()[0])
             journal2.db.close()
+
+            # Replay a completed batch through the API and check even unmetered baseline calls.
+            before = (len(prompts), len(db.token_usage))
+            assert before[0] > 0
+            replay = await client.post("/internal/leads/ingest", headers={INTERNAL_HEADER: "test-only"}, json=payload)
+            assert replay.status_code == 200
+            assert replay.json()["saved"] == len(payload["jobs"]) > 0
+            assert (len(prompts), len(db.token_usage)) == before
 
             assert res["status"] == "completed_with_failures"
             assert res["saved"] == 20

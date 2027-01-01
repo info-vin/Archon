@@ -1,9 +1,11 @@
 # Phase 7.5: 證據驅動內容閉環（Evidence-Driven Content Loop）PRP
 
-**Status**: In Progress — 驗收項 **12/13（92.3%）**。證據門禁與來源追溯已部署。12/31 兩篇有證據草稿的生成用量未確認，仍待連續兩天無證據排程的驗收樣本。
-**Date**: 2026-12-31（原案 2026-12-25）
+**Status**: In Progress — 原清單 **12/13** 為既有工程與人工驗收進度。12/27 嚴格門禁版可追溯的 5 篇排程稿均未達 85，正式自動送審能力未驗收，見第 12 節。證據門禁與來源追溯已部署。12/31 至 1/1 五篇排程稿的生成費用未確認，仍待連續兩天無證據排程的驗收樣本。
+**Date**: 2027-01-01（原案 2026-12-25）
 **Related SSOT**: 延續 [Phase_7.4_Unified_Report_Quality_Gates.md](./Phase_7.4_Unified_Report_Quality_Gates.md)（不重複定義報告門禁，直接復用 `Keep-Better`、`layer2_used` 與 `quality_audit` 契約）  
 **Evidence Base**: 雲端 Supabase（`blog_posts` 最新 10 篇、`archon_sources` 10 筆、`archon_crawled_pages` 32 筆、`token_usage` 近 30 天 4,789 筆）× 本機 `git log`（153 commits → 22 個高訊號候選）× `GuardrailService` 實測
+
+後續規劃見 [Phase 7.6 經營月報與週報改善](Phase_7.6_Business_Review_and_Decision_Followup.md)。
 
 ---
 
@@ -179,5 +181,31 @@ flowchart LR
 | `12/27` 門禁與溯源合併 | **PR #696**（`33ce2cb4`，`blog_evidence.py` / `blog_usage_metadata.py`）、**PR #699**（`4d7ca31a`，RAG 來源 ID 保留：38 片段重播由 23/38 升至 38/38） |
 | 正式庫查詢範圍 | 12/28 至 12/31 08:22（台北時間），12/28–12/30 未見新增或更新文章，缺少可核對的無證據排程紀錄 |
 | 唯一未勾選硬指標 | 連續 **2 天**自動排程在無真實 `Evidence Pack` 時 **0 次起稿（0 生成 Token）** |
-| 12/31 正式樣本 | `daily_market_report` 新增兩篇草稿，兩篇的 `generation_metadata.evidence_sources` 各有 4 筆，無法據此驗收無證據情境 |
+| 12/31 正式樣本 | `daily_market_report` 新增兩篇草稿，兩篇的 `evidence_sources.rag_sources` 各有 5 筆引用，分別為 5、4 個不同來源 ID，無法據此驗收無證據情境 |
 | 用量對帳 | 兩次起稿及兩次改寫的 metadata 合計 26,215 Tokens，四次均標記 `missing_pricing`。以四個 `request_id` 查詢 `token_usage` 均未命中。待核對定價與記帳，不能計為零用量 |
+
+## 12. 2027-01-01　15 篇草稿的生成版本與正式成效複核
+
+**結論**　15 是跨版本草稿存量。12/27 嚴格門禁版可由文章追至排程的有 5 篇，來自 2 個任務、4 個不同 lead_id，0 篇自動進 review。這些樣本證明低分稿有攔下，無法證明能穩定生成合格文章。當日查詢無法涵蓋 1/1 09:02 的 `f35d02c0` 用量修補之後的生成成效。下表時間均為台北，ID 為前綴。
+
+| 建稿日期 | archon_logs 建單 task_id | blog_posts ID 與儲存分數 | 版本依據 |
+|---|---|---|---|
+| 12/22 | 4296c6ee | 1dda76 73、674d1b 73、a74fc4 50 | 無 quality_audit，早於 12/25 |
+| 12/23 | 681af0f1 | 2624dc 50、eb26cf 50、9bff91 35 | 15dc8fbd，尚未包含 eb70dc1f |
+| 12/24 | b85f67c2 | a411ed 35、92660d 65、c22b61 50 | SHA unknown，早於 12/25 |
+| 12/26 | e445ead3 | 6178a6 43 | de76abb8 含 eb70dc1f，舊門禁可接受文字標記，未含 1df9abd3 |
+| 12/31 | b2137f43 | 98bd15 66、add7d9 65 | dea214af 含 1df9abd3、ce7d3293 |
+| 01/01 | 147f4530 | ec00dc 66、428d5b 43、34704f 66 | af2f8c4b 含 1df9abd3、ce7d3293 |
+
+前 10 篇無文章層 task_id，表中並列同時段 Bob 建單日誌，不能當作逐篇外鍵。後 5 篇核對 `entry_point=daily_market_report`、task_id、候選 lead_id 與 quality_audit.git_sha，並以 git merge-base --is-ancestor 查版本。12/25 的三篇另屬 editorial，來源 git-case-2e942564、git-case-b806b978、git-case-4c2586c4，均為 65 分、Approved via Telegram，未計入自動通過。
+
+### 實際流程與缺口
+
+1. **更正證據數量。** evidence_sources 是四鍵物件。後 5 篇各有 5 筆 RAG 引用，依表中順序分別有 5、4、5、5、3 個不同來源。25 筆引用合計 7 個 source_id，均可於 archon_sources 找到，按 source_id 和 URL 在 archon_crawled_pages 各命中非空正文。verified_source_ids 均空、無官網摘要。程式允許具 ID 和正文的 RAG 片段獨立通過起稿門禁。當前可追溯不保證當時逐字相同或能支持特定企業主張，亦不構成無證據跳過測試。
+2. **評分與內容須分開驗。** 後 5 篇 min_score=85、passed=false、layer2_used=false、unscored=true。記錄顯示四篇被判缺少負向條件，其中 98bd15 有「不適用時機」，ec00dc 有「可暫緩導入」，34704f 有「暫緩導入時機」，均未命中現有詞表。add7d9 正文出現「萬里雲互聯」卻被判公司不符，須對當時完整上下文複驗。428d5b 的 5–10% 維運費用說法另被判缺少佐證。不能自動加分或推論 L2 會通過。
+3. **重複起稿。** 147f4530 於 07:45:38 建立，07:46:24 已保存 ec00dc。08:55:22 task-sentinel 記錄 timeout_reclamation=第 1 次，08:55:25 再派工，08:56:06 保存 428d5b，與首稿相同 task_id、lead_id f977aee8 及候選序號 0。08:56:37 保存曜越 34704f。任務附件僅回報該輪 held 2 drafts，跨次實有 3 篇。首輪中斷原因未證實。DailyMarketReportStrategy 會把 held 標 done，且可進入 XP 路徑。scheduler completed 僅確認建單，任務 done 不作採用證據。
+4. **用量。** 5 篇起稿與改寫共 10 個 request_id、63,100 tokens，均標 missing_pricing，對應 archon_logs.agent_action 的 token_request_id。另有 07:46:56 起稿事件 blog-draft-1787fa94 未匹配這五篇。11 個 ID 在 token_usage 均無列，不能宣稱費用為零或重複扣款。
+
+後續複驗須分開記錄自然排程「無證據不生成」、「有證據但低分留稿」、「有證據且通過兩層後進 review」、逾時重入同一候選不重複起稿與逐次用量。原清單的人工批准及離線測試不能代替以上結果。保留原稿與實際分數。
+
+本機回歸（2027/01/01）：在 python/ 執行 `uv run --offline --frozen --no-sync python -B -m pytest -p no:cacheprovider -q tests/server/services/test_blog_quality_gate.py tests/server/services/test_blog_evidence_and_usage.py tests/services/test_daily_market_report_strategy.py tests/server/services/test_rag_pipeline_blog_evidence_contract.py`，30 passed、5 warnings。這是現有測試範圍，未驗收正式產出或重入防重。

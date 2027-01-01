@@ -1,8 +1,10 @@
 # Phase 7.4: 統一報告品質門禁（Unified Two-Layer Report Quality Gates）與分數落盤 PRP
 
-**Status**: In Progress — 驗收項 **7/8（87.5%）**。[PR #701](https://github.com/info-vin/Archon/pull/701) 已合併並部署至 HF。Monthly 待 2027-01-01 09:00（台北時間）自然排程驗收。
+**Status**: 原訂驗收項 **8/8（100%）**，另有品質與記帳缺陷待處理。[PR #701](https://github.com/info-vin/Archon/pull/701) 已合併並部署至 HF。Monthly 已落庫送審，美元誤判已在本機修補，待部署驗收。
 **Date**: 2026-12-31（原案 2026-12-22）
 **Evidence Base**: `git log`（`e552dc4f`, `e97859f9`, `62b71875`, `c68699e1`）× Cloud Supabase `archon_tasks`（`194f21ef`, `a7d65587`, `6d5968f0`）× 程式碼實體（`report_guardrail.py`, `report_service.py`, `agent_service.py`, `blog_research_audit.py`, `wbr_settings.py`）
+
+後續規劃見 [Phase 7.6 經營月報與週報改善](Phase_7.6_Business_Review_and_Decision_Followup.md)。
 
 ---
 
@@ -84,7 +86,7 @@ flowchart LR
 - [x] **Code Review**：已完成 `40dfb4ca` 唯讀 `code-review`（無 Blocker / Medium，LGTM）。
 - [x] **Weekly**　正式任務已寫入正文、品質稽核及送審狀態，見第 6 節。
 - [x] **Daily**　自然排程已寫入正文、品質稽核及送審狀態，內容另列缺口。
-- [ ] **Monthly**　待核對每月 1 日 09:00 自然排程結果。
+- [x] **Monthly**　2027-01-01 09:00 自然排程執行，正文、品質稽核、送審狀態與日誌已核對，見第 8 節。
 
 ---
 
@@ -134,3 +136,29 @@ flowchart LR
 | 正式 HF 部署版本 | 12/31 08:27 台北時間，[#703 部署](https://github.com/info-vin/Archon/actions/runs/52870150705)後為 `ad4b6ebc`，包含 #701。HF 回報 RUNNING、`ready=true`、`schema_valid=true`，回執協議探測通過 |
 | 回歸與自然排程 | 合併版本的報告、內部 API、採集派送及日誌測試共 85 項通過。08:26:50 HF 日誌確認載入 `monthly_executive_summary`，實際月報內容與落庫仍待驗 |
 | 下一個自然排程驗收點 | **`2027-01-01 09:00 CST`（Monthly 月報）** |
+
+## 8. 2027-01-01 月報自然排程驗收（台北時間）
+
+依 `21c655c1` 分列落庫與內容查核，沿用 `f2cdfff0` 的自然排程驗收條件。第 7 節為 12/31 快照。以下由正式庫唯讀查得，未手動觸發或重送。
+
+| 時間 | 正式證據 |
+|---|---|
+| 09:00:03.549 | `archon_settings.SCHEDULER_LEASE_MONTHLY_EXECUTIVE_SUMMARY` 取得執行鎖，符合每月 1 日 09:00 觸發條件 |
+| 09:01:01–09:01:02 | 完成稽核，該期同標題任務僅 1 筆，ID `acfb8b10-5356-416d-88e6-ddd11ff25dc0` |
+| 09:01:04.668 | 當日 `report-service` 月報日誌 1 筆，run `report-monthly-e844369f`，任務 ID、quality_audit、用量摘要均與任務一致 |
+| 09:01:06.072 | `LAST_RUN_MONTHLY_EXECUTIVE_SUMMARY` 完成時間。此版本送審分支不符合摘要派送條件，未核對 Telegram 收件端 |
+
+[07:21 啟動](https://github.com/info-vin/Archon/actions/runs/53054676957) 為 workflow_dispatch，[11:49 重啟](https://github.com/info-vin/Archon/actions/runs/53084521291) 為 schedule。下午 HF RUNNING、health ready/schema_valid 均 true，版本 `aab645aa`。HF 串流僅見重啟後載入，等待後逾時，未取得 09:00 原始行。上午執行依據為排程器鎖、完成鍵與同時段任務及日誌。
+
+### 正文與記帳查核
+
+- 以台北 12/02 09:00 至 01/01 09:00 左閉右開近似當時 30 天窗口，按查詢時狀態復核。qualified 28 筆、26 家，切點前全量 qualified 同為 28 筆、26 家。新進名單 contacted 1、converted 0，無法據此判定全部外聯活動。4,551 筆用量帳合計 USD 2.179409，除以 28、26 後分別四捨五入為 0.0778、0.0838，與正文相符。未取得原始上下文快照。
+- 本次產報用量另計。按 run_id 查得 8 列，43,585 輸入、1,348 輸出，合計 44,933 tokens。僅 6 個不同 request_id，`report_monthly_map_sales-b8d05d59` 與 `report_monthly_map_marketing-300e2e76` 各有兩列相同 token 數及金額。逐列加總 USD 0.016446，摘要 USD 0.016445。即使 usage_confirmed=true，實際呼叫次數與供應商扣費仍待釐清，未刪改帳目。
+
+### 月報誤判與回歸
+
+唯讀查詢 `archon_tasks` 的 `[Monthly] Executive Summary (2026-12-02 ~ 2027-01-01)`，台北 09:01:01 稽核版本 `af2f8c4b`。初稿 40，採用重寫稿 70，門檻 95，`review`、`held_for_review=true`。整輪 `layer2_used=true`，入選稿 `selected_layer2_used=false`。現有最終理由無法還原初稿全部扣分。
+
+正文 284 字，無「未追蹤」。同列 `$0.0778 USD`、`$0.0838 USD` 間的文字符合舊版成對美元符號規則。月報基分 50 + 焦點 20 + 成果 15 − 違規 15 = 70，另失去乾淨稿加分 15。共用 `has_latex` 現排除標明 USD 的價格前綴，月報分列兩種原因。使用 git show 取出 af2f8c4b 的評分器，對同份正式正文以預設設定、空 context 重現 70 分及原理由，工作樹呼叫 `score_monthly_report` 得 `(100, [])`。未重放原始上下文、L2 或推送，未修改正式任務。
+
+`test_wbr_report_context.py::test_monthly_usd_amounts_and_forbidden_content` 五例修補前全失敗，修補後全通過，含兩筆美元、代數式、數字式、分數及禁詞。

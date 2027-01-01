@@ -116,7 +116,9 @@ async def evaluate_fact_consistency_judge(
 
 
 def has_latex(text: str) -> bool:
-    return bool(re.search(r"\$[^$\n]{1,80}\$|\\frac", text or ""))
+    # Two prices on one table row must not form a pair of math delimiters.
+    text = re.sub(r"\$(?=\d[\d,]*(?:\.\d+)?[ \t]*USD(?![A-Za-z$]))", "", text or "", flags=re.IGNORECASE)
+    return bool(re.search(r"\$[^$\n]{1,80}\$|\\frac", text))
 
 
 def _apply_deterministic_contradictions(
@@ -218,12 +220,15 @@ def score_monthly_report(
     else:
         reasons.append("缺少商業成果指標（商機／單筆成本／轉換閉環）")
     jargon_hits = [j for j in cfg.forbidden_jargon_list() if j.lower() in text.lower()]
-    if jargon_hits or has_latex(text) or "未追蹤" in text:
+    latex = has_latex(text)
+    if jargon_hits or latex or "未追蹤" in text:
         score -= cfg.monthly_score_penalty
         if jargon_hits:
             reasons.append(f"含底層工程術語：{', '.join(jargon_hits)}")
-        if has_latex(text) or "未追蹤" in text:
-            reasons.append("含禁用 LaTeX 或『未追蹤』")
+        if latex:
+            reasons.append("含禁用 LaTeX")
+        if "未追蹤" in text:
+            reasons.append("含『未追蹤』")
     else:
         score += cfg.monthly_score_clean_bonus
     return _apply_deterministic_contradictions(score, reasons, text, context_text, cfg.monthly_min_send_score, cfg.monthly_score_penalty)
