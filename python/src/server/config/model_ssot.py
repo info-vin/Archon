@@ -28,6 +28,24 @@ SYSTEM_MODELS = {
     "OFFLINE_EMBEDDING": "all-MiniLM-L6-v2",
 }
 
+# Default USD pricing per 1M tokens (overridden at runtime by ENV / DB TOKEN_PRICING_JSON)
+DEFAULT_TOKEN_PRICING: dict[str, dict[str, float]] = {
+    "gpt-4o": {"input": 2.50, "output": 10.00},
+    "gpt-4o-mini": {"input": 0.15, "output": 0.60},
+    "gemini-2.5-flash-lite": {"input": 0.10, "output": 0.40},
+    "gemini-3.1-pro-preview": {"input": 1.25, "output": 5.00},
+    "gemini-3.1-flash": {"input": 0.10, "output": 0.40},
+    "gemini-3.1-flash-lite": {"input": 0.05, "output": 0.20},
+    "gemini-3.5-flash": {"input": 1.50, "output": 9.00},
+    "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
+    "gemini-3.6-flash": {"input": 0.30, "output": 2.50},
+    "gemini-decision-1": {"input": 0.10, "output": 0.00},
+    "gemini-3.8-flash-lite-tts": {"input": 0.10, "output": 0.40},
+    "gemini-3.1-flash-tts-preview": {"input": 0.10, "output": 0.40},
+    "text-embedding-004": {"input": 0.02, "output": 0.00},
+    "ollama": {"input": 0.00, "output": 0.00},
+}
+
 DEFAULT_MODEL_LATENCY_MS = 150
 DEFAULT_NETWORK_CHECK_IP = "8.8.8.8"
 

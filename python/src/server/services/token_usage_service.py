@@ -42,8 +42,13 @@ class ReceiptUsageTracker:
         return sum(1 for r in self.records if r.item_index == item_index)
 
     def mark_unconfirmed(self, item_index: int | None, reason: str) -> None:
-        if item_index not in self.unconfirmed_items:
+        existing = self.unconfirmed_items.get(item_index)
+        if existing is None:
             self.unconfirmed_items[item_index] = reason
+            return
+        parts = existing.split(",")
+        if reason not in parts:
+            self.unconfirmed_items[item_index] = f"{existing},{reason}"
 
     def has_unconfirmed_usage(self, item_index: int | None = None) -> bool:
         if None in self.unconfirmed_items:
@@ -62,7 +67,9 @@ class ReceiptUsageTracker:
             "cost_usd": round(sum(r.cost_usd for r in self.records), COST_DECIMAL_PLACES) if confirmed else None,
             "cost_status": "confirmed" if confirmed else "unknown",
             "usage_confirmed": confirmed,
-            "unconfirmed_reasons": sorted(set(self.unconfirmed_items.values())),
+            "unconfirmed_reasons": sorted(
+                {part for value in self.unconfirmed_items.values() for part in value.split(",") if part}
+            ),
         }
 
 

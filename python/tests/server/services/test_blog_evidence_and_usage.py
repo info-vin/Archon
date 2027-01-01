@@ -278,3 +278,44 @@ async def test_dispatcher_strategies_check_update_task_no_xp_on_skip_or_failure_
             AgentUUIDs.MARKET_BOT, agent_svc,
         )
     agent_svc._award_agent_xp.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_ssot_pricing_blog_user_id_none_and_multi_unconfirmed_reasons() -> None:
+    """Guard against model_ssot pricing drift, market-bot FK rejection, and masked persist errors."""
+    from src.server.config.model_ssot import DEFAULT_TOKEN_PRICING, SYSTEM_MODELS
+    from src.server.services.marketing.blog_usage_metadata import BlogUsageTracker
+    from src.server.services.token_usage_service import ReceiptUsageTracker, TokenUsageService
+
+    for key in ("DEFAULT_TEXT", "GROUNDING_TEXT", "DEFAULT_PRO", "SUPERVISOR_MODEL", "DECISION_MODEL", "TTS_MODEL"):
+        model_id = SYSTEM_MODELS[key].split("/")[-1]
+        assert model_id in DEFAULT_TOKEN_PRICING, f"Missing DEFAULT_TOKEN_PRICING for {key} ({model_id})"
+        rates = DEFAULT_TOKEN_PRICING[model_id]
+        assert rates["input"] >= 0 and rates["output"] >= 0
+
+    grounding_model = SYSTEM_MODELS["GROUNDING_TEXT"].split("/")[-1]
+    usage_tracker = ReceiptUsageTracker()
+    usage_tracker.mark_unconfirmed(None, f"missing_pricing:{grounding_model}")
+    usage_tracker.mark_unconfirmed(None, "token_usage_persist_failed")
+    assert usage_tracker.summary()["unconfirmed_reasons"] == [
+        f"missing_pricing:{grounding_model}",
+        "token_usage_persist_failed",
+    ]
+
+    captured: dict = {}
+
+    async def _fake_log_usage(**kwargs):  # type: ignore[no-untyped-def]
+        captured.update(kwargs)
+
+    fake_resp = SimpleNamespace(
+        model_version=grounding_model,
+        usage_metadata=SimpleNamespace(prompt_token_count=120, candidates_token_count=30),
+    )
+    with patch.object(TokenUsageService, "log_usage", side_effect=_fake_log_usage):
+        await BlogUsageTracker(correlation_id="blog:test:1").log_response(
+            fake_resp,
+            requested_model=SYSTEM_MODELS["GROUNDING_TEXT"],
+            context_label="BlogGenerator.draft_daily_market_report",
+        )
+    assert captured["user_id"] is None
+    assert captured["model"] == grounding_model

@@ -91,12 +91,10 @@ class BlogUsageTracker:
 
         call_tracker = ReceiptUsageTracker()
         try:
-            from ..agent_registry import get_agent_uuid
-
             with receipt_usage_scope(run_id=self.correlation_id, batch_id=stage, tracker=call_tracker):
                 await TokenUsageService.log_usage(
                     request_id=request_id,
-                    user_id=get_agent_uuid("market-bot"),
+                    user_id=None,
                     model=actual_model,
                     provider="google",
                     input_tokens=in_tokens,

@@ -271,27 +271,13 @@ def load_environment_config() -> EnvironmentConfig:
             token_pricing_json = db_res.data[0]["value"]
     except Exception:
         pass
-    default_pricing = {
-        "gpt-4o": {"input": 2.50, "output": 10.00},
-        "gpt-4o-mini": {"input": 0.15, "output": 0.60},
-        "gemini-3.1-pro-preview": {"input": 1.25, "output": 5.00},
-        "gemini-3.1-flash": {"input": 0.10, "output": 0.40},
-        "gemini-3.1-flash-lite": {"input": 0.05, "output": 0.20},
-        "gemini-3.5-flash": {"input": 1.50, "output": 9.00},
-        "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
-        "gemini-3.6-flash": {"input": 0.30, "output": 2.50},
-        "gemini-decision-1": {"input": 0.10, "output": 0.00},
-        "gemini-3.8-flash-lite-tts": {"input": 0.10, "output": 0.40},
-        "gemini-3.1-flash-tts-preview": {"input": 0.10, "output": 0.40},
-        "text-embedding-004": {"input": 0.02, "output": 0.00},
-        "ollama": {"input": 0.00, "output": 0.00},
-    }
+    from .model_ssot import DEFAULT_TOKEN_PRICING
 
-    token_pricing = default_pricing
+    token_pricing = {model: dict(rates) for model, rates in DEFAULT_TOKEN_PRICING.items()}
     if token_pricing_json:
         try:
             custom_pricing = json.loads(token_pricing_json)
-            # Merge custom pricing into defaults
+            # Merge custom pricing into a per-call copy of SSOT defaults
             token_pricing.update(custom_pricing)
         except json.JSONDecodeError:
             # Fallback to defaults if JSON is malformed
