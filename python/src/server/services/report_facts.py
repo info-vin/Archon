@@ -7,20 +7,30 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-_GENERIC_TOKENS: frozenset[str] = frozenset({
-    "總公司", "分公司", "總部", "營運中心", "辦事處", "營業處", "辦事", "營業",
-    "公司", "有限公司", "股份有限公司", "企業", "實業", "集團", "國際", "開發",
-    "銀行", "商業銀行", "保險", "人壽", "產物", "金控", "證券", "科技", "資訊",
-    "台灣", "臺灣", "中華", "全球", "亞洲", "台北", "新北", "台中", "高雄",
-    "n/a", "na", "none", "unknown", "未知", "hq",
-})
-_QUALIFIER_PATTERNS = re.compile(
-    r"(?:總公司|分公司|總部|營運中心|辦事處|營業處|廠|處|部|台灣|臺灣|台北|新北|台中|高雄|hq|taiwan)$",
-    re.IGNORECASE,
+from .company_aliases import (
+    _alias_matches_text as _alias_matches_text,
 )
-_LEGAL_ENTITY_RE = re.compile(r"(?:股份有限公司|有限公司|公司|銀行|人壽|保險|金控|證券|集團|Corp\.?|Inc\.?|Ltd\.?)$", re.IGNORECASE)
-_BRACKET_RE = re.compile(r"[\(（\[【]([^()（）\[\]【】]+)[\)）\]】]")
-_ALIAS_SPLIT_RE = re.compile(r"[_|｜/／]+")
+from .company_aliases import (
+    _clean_text as _clean_text,
+)
+from .company_aliases import (
+    canonical_company_key as canonical_company_key,
+)
+from .company_aliases import (
+    count_unique_companies as count_unique_companies,
+)
+from .company_aliases import (
+    extract_company_aliases as extract_company_aliases,
+)
+from .company_aliases import (
+    extract_lead_company_groups as extract_lead_company_groups,
+)
+from .company_aliases import (
+    extract_short_company_names as extract_short_company_names,
+)
+from .company_aliases import (
+    report_mentions_listed_company as report_mentions_listed_company,
+)
 
 _HYPOTHESIS_RE = re.compile(
     r"(?:假設|推測|推估|待驗證|待查證|待確認|仍待確認|是否|尚未證實|無法證明|無法推論|無法據此|不代表|"
@@ -39,159 +49,6 @@ _FREQ_CLAIM_RE = re.compile(r"(?:請求過頻|請求頻率過高|過於頻繁|�
 _OUTREACH_EFFECT_RE = re.compile(r"(?:外聯|contacted|聯絡數|推進數|開發受阻|外聯受阻|外聯下降|外聯歸零|外聯中斷)", re.IGNORECASE)
 _COST_DROP_RE = re.compile(r"(?:成本下降|費用下降|花費下降|成本降低|費用減少|支出下降|成本下滑)")
 _SAMPLE_QUALIFIER_RE = re.compile(r"(?:Top\s*\d+|前\s*\d+|樣本|抽樣|精選|展示|優先|列舉|其中)", re.IGNORECASE)
-_CJK_ENTITY_TAIL_RE = re.compile(
-    r"(?:股份有限公司|有限公司|公司|集團|商業銀行|銀行|人壽|產物|產險|壽險|保險|金控|證券|投信|投顧|"
-    r"期貨|創投|中學|高中|大學|醫院|廣場|大樓|公園|路|街|站|科技|資訊|企業|實業|國際|開發)"
-)
-_CJK_STOP_CHARS = r"\s，。、；：！？「」『』（）()\[\]【】|/\n與及和跟的等於已在之為對向將把被遭未無有具並且或但惟皆均仍正就也都"
-
-
-def _clean_text(raw: str | None) -> str:
-    return re.sub(r"[*`]+", "", raw or "").strip()
-
-
-def _is_generic_alias(token: str) -> bool:
-    t = token.strip()
-    return len(t) < 2 or t.lower() in _GENERIC_TOKENS
-
-
-def extract_company_aliases(raw_company: str | None) -> list[str]:
-    """Extract strict, non-arbitrary aliases from a lead's official company_name."""
-    cleaned = _clean_text(raw_company)
-    if not cleaned or cleaned.lower() in _GENERIC_TOKENS:
-        return []
-    extra_brackets: list[str] = []
-
-    def _strip_bracket(match: re.Match[str]) -> str:
-        inner = match.group(1).strip()
-        if inner and not _QUALIFIER_PATTERNS.search(inner) and _LEGAL_ENTITY_RE.search(inner):
-            extra_brackets.append(inner)
-        return ""
-
-    stripped = _BRACKET_RE.sub(_strip_bracket, cleaned).strip()
-    raw_segments = [seg.strip() for seg in _ALIAS_SPLIT_RE.split(stripped) if seg.strip()] + extra_brackets
-    aliases: list[str] = []
-    seen: set[str] = set()
-
-    def _add(candidate: str) -> None:
-        c = candidate.strip(" -–—,:;：；()（）[]【】")
-        if not c or _is_generic_alias(c) or c.lower() in seen:
-            return
-        seen.add(c.lower())
-        aliases.append(c)
-
-    for seg in raw_segments:
-        _add(seg)
-        no_legal = re.sub(r"(?:股份有限公司|有限公司)$", "", seg).strip()
-        if no_legal and no_legal != seg:
-            _add(no_legal)
-        elif seg.endswith("公司") and len(seg) >= 4:
-            _add(seg[:-2].strip())
-        base = no_legal or seg
-        if (base.endswith("人壽保險") or base.endswith("產物保險")) and len(base) >= 6:
-            _add(base[:-2])
-    return aliases
-
-
-def canonical_company_key(raw_company: str | None) -> str:
-    """Return a canonical deduplication key for counting distinct companies."""
-    aliases = extract_company_aliases(raw_company)
-    if not aliases:
-        return _clean_text(raw_company).lower()
-    forms = [
-        re.sub(r"\s+", "", re.sub(r"(?:股份有限公司|有限公司)$", "", a).strip().lower())
-        for a in aliases
-    ]
-    non_empty = [f for f in forms if f]
-    return max(non_empty, key=len) if non_empty else aliases[0].lower()
-
-
-def count_unique_companies(rows: list[dict[str, Any]]) -> int | None:
-    """Count distinct companies across lead rows; returns None if ANY row lacks company_name."""
-    if not rows:
-        return 0
-    keys: set[str] = set()
-    for row in rows:
-        if not isinstance(row, dict):
-            return None
-        raw = row.get("company_name")
-        if not isinstance(raw, str) or not raw.strip():
-            return None
-        keys.add(canonical_company_key(raw))
-    return len(keys)
-
-
-def _alias_matches_text(alias: str, text: str, *, group_aliases: list[str] | None = None) -> bool:
-    """Match an alias with ASCII word boundaries and CJK compound-entity impersonation protection."""
-    if not alias or not text:
-        return False
-    if re.fullmatch(r"[A-Za-z0-9 .&-]+", alias):
-        return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(alias)}(?![A-Za-z0-9])", text, re.IGNORECASE))
-
-    allowed = {a.lower() for a in (group_aliases or [alias])}
-    start = 0
-    while (idx := text.find(alias, start)) != -1:
-        before_char = text[idx - 1] if idx > 0 else ""
-        if before_char in ("非", "假", "偽", "冒"):
-            start = idx + 1
-            continue
-        after = text[idx + len(alias) : idx + len(alias) + 16]
-        run_match = re.match(rf"([^{_CJK_STOP_CHARS}]+)", after)
-        if run_match:
-            tail = run_match.group(1)
-            entity_match = _CJK_ENTITY_TAIL_RE.search(tail)
-            if entity_match:
-                extended = alias + tail[: entity_match.end()]
-                if extended.lower() not in allowed:
-                    start = idx + 1
-                    continue
-        return True
-    return False
-
-
-def extract_lead_company_groups(context_text: str) -> list[list[str]]:
-    """Extract per-lead alias groups from report context text."""
-    cleaned = _clean_text(context_text)
-    groups: list[list[str]] = []
-    seen_keys: set[str] = set()
-
-    def _register(raw_company: str) -> None:
-        aliases = extract_company_aliases(raw_company)
-        key = canonical_company_key(raw_company)
-        if aliases and key not in seen_keys:
-            seen_keys.add(key)
-            groups.append(aliases)
-
-    for line in cleaned.splitlines():
-        if m := re.match(r"^\s*-\s+(.+?)\s+\([^()]+\)\s*->\s*", line):
-            _register(m.group(1))
-        elif line.startswith(("Verified Pool Companies:", "Pool Companies:")):
-            for item in line.split(":", 1)[1].split(";;"):
-                if item.strip():
-                    _register(item.strip())
-    if not groups:
-        for raw_name in re.findall(r"-\s*([^\n]+?(?:股份有限公司|有限公司|公司))", cleaned):
-            _register(raw_name)
-    return groups
-
-
-def extract_short_company_names(context_text: str) -> list[str]:
-    """Return deduplicated valid company aliases parsed from context_text."""
-    flat: list[str] = []
-    seen: set[str] = set()
-    for grp in extract_lead_company_groups(context_text):
-        for alias in grp:
-            if alias.lower() not in seen:
-                seen.add(alias.lower())
-                flat.append(alias)
-    return flat
-
-
-def report_mentions_listed_company(report_text: str, context_text: str) -> bool:
-    """Return True iff report_text cites at least one company from context_text using strict alias matching."""
-    text = _clean_text(report_text)
-    groups = extract_lead_company_groups(context_text)
-    return (not groups) or any(_alias_matches_text(alias, text, group_aliases=grp) for grp in groups for alias in grp)
 
 
 @dataclass

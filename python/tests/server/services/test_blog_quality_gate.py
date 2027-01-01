@@ -8,6 +8,7 @@ import pytest
 from src.server.schemas.blog_quality_settings import BlogQualityConfig, extract_lead_rag_query_and_website
 from src.server.services.guardrail_service import GuardrailService
 from src.server.services.marketing.blog_generator import BlogGenerator
+from tests.helpers.daily_blog_fakes import make_daily_blog_supabase
 
 
 def _pad_body(core: str, target_len: int = 620) -> str:
@@ -143,7 +144,7 @@ def test_eeat_weights_and_rag_intent_isolation() -> None:
 @pytest.mark.asyncio
 async def test_layer2_eeat_judge_blocks_dry_tech_spec_and_approves_marketing_rewrite() -> None:
     """Layer 1 pass -> Layer 2 E-E-A-T judge rejects dry tech jargon (<85) -> rewrite passes (>=85)."""
-    mock_sb = MagicMock()
+    mock_sb = make_daily_blog_supabase()
     gen = BlogGenerator(mock_sb)
     gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
     gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]
@@ -216,10 +217,7 @@ async def test_layer2_eeat_judge_blocks_dry_tech_spec_and_approves_marketing_rew
 @pytest.mark.asyncio
 async def test_draft_daily_market_report_gates_low_score_and_self_heals_on_rewrite() -> None:
     """Verify < 85 triggers targeted rewrite and still blocks Telegram if rewrite stays < 85."""
-    mock_sb = MagicMock()
-    mock_sb.table.return_value.select.return_value.eq.return_value.execute.return_value.data = []
-    mock_sb.table.return_value.insert.return_value.execute.return_value.data = [{"id": "post-1"}]
-
+    mock_sb = make_daily_blog_supabase()
     gen = BlogGenerator(mock_sb)
     gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
     gen._get_expert_style_context = AsyncMock(return_value="\n[RAG]: 衛利生技跨系統實測紀錄\n")  # type: ignore[method-assign]
@@ -343,8 +341,7 @@ async def test_submit_blog_uses_ssot_min_send_score() -> None:
 @pytest.mark.asyncio
 async def test_daily_market_report_candidate_fallback_and_short_circuit() -> None:
     """Phase 6.5: if candidate #1 scores < 85, fall back to candidate #2 and short-circuit on pass."""
-    mock_sb = MagicMock()
-    mock_sb.table.return_value.select.return_value.execute.return_value = MagicMock(data=[])
+    mock_sb = make_daily_blog_supabase()
     gen = BlogGenerator(mock_sb)
     gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
     gen._get_expert_style_context = AsyncMock(return_value="\n[RAG]: 物流跨系統整合實測紀錄\n")  # type: ignore[method-assign]
@@ -379,7 +376,7 @@ async def test_daily_market_report_candidate_fallback_and_short_circuit() -> Non
         },
     }
     mock_tg_card = AsyncMock()
-    logistics_rag = (True, {"results": [{"id": "c-logi", "content": "物流跨系統整合實測紀錄", "metadata": {"source_id": "git-case-logi01"}}]})
+    logistics_rag = (True, {"results": [{"id": "c-logi", "content": "士盟集團物流跨系統整合實測紀錄", "metadata": {"source_id": "git-case-logi01"}}]})
     with (
         patch("src.server.services.search.rag_service.RAGService.perform_rag_query", AsyncMock(return_value=logistics_rag)),
         patch("src.server.services.librarian_service.LibrarianService.get_style_constraints", AsyncMock(return_value="")),
@@ -398,8 +395,7 @@ async def test_daily_market_report_candidate_fallback_and_short_circuit() -> Non
 @pytest.mark.asyncio
 async def test_daily_market_report_all_candidates_fail_sends_telegram_summary() -> None:
     """Phase 6.5: if all candidates fail < 85, send a closed-loop Telegram HTML escalation summary."""
-    mock_sb = MagicMock()
-    mock_sb.table.return_value.select.return_value.execute.return_value = MagicMock(data=[])
+    mock_sb = make_daily_blog_supabase()
     gen = BlogGenerator(mock_sb)
     gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
     gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]
@@ -635,7 +631,7 @@ async def test_score_and_rewrite_draft_threads_data_shape_editorial() -> None:
 @pytest.mark.asyncio
 async def test_draft_daily_market_report_skips_llm_when_no_evidence_pack() -> None:
     """When candidate has zero grounded evidence, BlogGenerator must NOT call LLM or insert draft."""
-    mock_sb = MagicMock()
+    mock_sb = make_daily_blog_supabase()
     gen = BlogGenerator(mock_sb)
     gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
     gen._get_expert_style_context = AsyncMock(return_value="")  # type: ignore[method-assign]

@@ -26,6 +26,7 @@ class TaskService(BaseRepository):
         TaskStatusEnum.DOING.value,
         TaskStatusEnum.REVIEW.value,
         TaskStatusEnum.DONE.value,
+        TaskStatusEnum.FAILED.value,
         TaskStatusEnum.PROCESSING.value,
         TaskStatusEnum.DISPATCHED.value,
     ]

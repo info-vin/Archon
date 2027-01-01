@@ -30,6 +30,28 @@ _SYNTHETIC_SOURCE_ID_RE = re.compile(
 )
 
 
+def _extract_data_shape_list(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    return list(dict.fromkeys(str(s).strip() for s in raw if isinstance(s, str) and str(s).strip()))
+
+
+def _resolve_evidence_data_shape(
+    task_data: dict[str, Any] | None,
+    verified_sources: list[dict[str, Any]],
+    rag_sources: list[dict[str, Any]],
+) -> list[str] | None:
+    shapes: list[str] = []
+    if isinstance(task_data, dict) and isinstance(task_data.get("metadata"), dict):
+        shapes.extend(_extract_data_shape_list(task_data["metadata"].get("data_shape")))
+    for src in verified_sources:
+        shapes.extend(_extract_data_shape_list(src.get("data_shape")))
+    for hit in rag_sources:
+        shapes.extend(_extract_data_shape_list(hit.get("data_shape")))
+    deduped = list(dict.fromkeys(shapes))
+    return deduped or None
+
+
 def _non_empty_str(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
@@ -142,9 +164,18 @@ def verify_source_ids_in_db(supabase_client: Any, source_ids: list[str]) -> list
         sid = _resolve_item_source_id(row)
         if sid is None:
             continue
+        raw_meta_val = row.get("metadata")
+        raw_row_meta: dict[str, Any] = raw_meta_val if isinstance(raw_meta_val, dict) else {}
+        row_shape = _extract_data_shape_list(raw_row_meta.get("data_shape"))
         summary = _non_empty_str(row.get("summary"))
         if summary:
-            verified.append({"source_id": sid, "title": _non_empty_str(row.get("title")) or "", "summary": summary, "url": _non_empty_str(row.get("source_url"))})
+            item_dict: dict[str, Any] = {
+                "source_id": sid, "title": _non_empty_str(row.get("title")) or "",
+                "summary": summary, "url": _non_empty_str(row.get("source_url")),
+            }
+            if row_shape:
+                item_dict["data_shape"] = row_shape
+            verified.append(item_dict)
         else:
             missing_summary_ids.append(sid)
 
@@ -168,7 +199,13 @@ def verify_source_ids_in_db(supabase_client: Any, source_ids: list[str]) -> list
             if sid is None or sid in seen_sids or content is None:
                 continue
             seen_sids.add(sid)
-            verified.append({"source_id": sid, "title": "", "summary": content[:500], "url": _non_empty_str(prow.get("url"))})
+            raw_p_meta = prow.get("metadata")
+            p_meta: dict[str, Any] = raw_p_meta if isinstance(raw_p_meta, dict) else {}
+            p_shape = _extract_data_shape_list(p_meta.get("data_shape"))
+            p_item: dict[str, Any] = {"source_id": sid, "title": "", "summary": content[:500], "url": _non_empty_str(prow.get("url"))}
+            if p_shape:
+                p_item["data_shape"] = p_shape
+            verified.append(p_item)
     return verified
 
 
@@ -188,12 +225,16 @@ def extract_verified_rag_sources(rag_response: Any) -> list[dict[str, Any]]:
         source_id = _resolve_item_source_id(item, item_meta)
         if source_id is None:
             continue
-        verified.append({
+        rag_entry: dict[str, Any] = {
             "source_id": source_id,
             "content": content,
             "url": _non_empty_str(item_meta.get("source")) or _non_empty_str(item.get("url")),
             "similarity_score": item.get("similarity_score"),
-        })
+        }
+        item_shape = _extract_data_shape_list(item_meta.get("data_shape"))
+        if item_shape:
+            rag_entry["data_shape"] = item_shape
+        verified.append(rag_entry)
     return verified
 
 
@@ -241,6 +282,7 @@ async def collect_grounded_research_evidence(
     supabase_client: Any = None,
     rag_query_override: str | None = None,
     website_url_override: str | None = None,
+    target_company_name: str | None = None,
 ) -> dict[str, Any]:
     """Perform real RAG, DB source_id verification, official-website fetch, and separate style-constraint lookup."""
     from ..librarian_service import LibrarianService
@@ -282,6 +324,30 @@ async def collect_grounded_research_evidence(
         blocks.append(f"\n[RAG ({hit['source_id']})]: {hit['content']}\n")
     if website_summary:
         blocks.append(f"\n[官網實證摘要 ({website_summary['url']})]: {website_summary['snippet']}")
+    from ..report_facts import _alias_matches_text, extract_company_aliases, extract_short_company_names
+
+    generic_titles = {"daily market intelligence", "目標企業", "leads", "untitled"}
+    clean_target = str(target_company_name or "").strip()
+    target_aliases: list[str] = []
+    if clean_target and clean_target.lower() not in generic_titles and not clean_target.lower().startswith("daily market intelligence"):
+        target_aliases.extend(extract_company_aliases(clean_target))
+    for alias in extract_short_company_names(task_desc):
+        if alias.lower() not in {a.lower() for a in target_aliases}:
+            target_aliases.append(alias)
+
+    evidence_text = "\n".join(
+        [str(s.get("summary") or "") for s in verified_sources] + [str(h.get("content") or "") for h in rag_sources]
+    )
+    has_target_company_evidence = _is_valid_website_summary(website_summary) or (
+        bool(target_aliases)
+        and bool(evidence_text.strip())
+        and any(_alias_matches_text(alias, evidence_text, group_aliases=target_aliases) for alias in target_aliases)
+    )
+    if (verified_sources or rag_sources) and not has_target_company_evidence:
+        blocks.append(
+            "\n[證據邊界註記]: 上述 RAG 片段屬於參考工程案例，並非目標企業自身揭露數據；"
+            "撰寫時須明標為參考案例，禁止冒充為目標企業既定事實。\n"
+        )
     if style_constraints:
         blocks.append(f"\n[BRAND VOICE CONSTRAINTS]:\n{style_constraints}\n")
 
@@ -291,6 +357,9 @@ async def collect_grounded_research_evidence(
         "checked_source_ids": checked_source_ids,
         "website_summary": website_summary,
         "style_constraints": style_constraints,
+        "data_shape": _resolve_evidence_data_shape(task_data, verified_sources, rag_sources),
+        "target_company_aliases": target_aliases,
+        "has_target_company_evidence": has_target_company_evidence,
         "full_context": "".join(blocks).strip(),
     }
     grounded = has_grounded_evidence_pack(task_data or {}, bundle["full_context"], evidence_bundle=bundle)
@@ -301,58 +370,3 @@ async def collect_grounded_research_evidence(
         else ("unverified_or_missing_source_id_and_no_rag_or_website_evidence" if checked_source_ids else "no_verified_rag_source_or_official_website_summary")
     )
     return bundle
-
-
-async def draft_grounded_lead_posts(
-    generator: Any,
-    task_id: str,
-    leads: list[dict[str, Any]],
-    *,
-    sys_prompt: str,
-    candidate_keys: list[str],
-    blog_cfg: Any,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Draft blog posts only for leads with verified grounded evidence, collecting traceable skip reasons."""
-    from ..guardrail_service import GuardrailService
-    from ..report_guardrail import build_quality_audit_payload
-
-    new_posts: list[dict[str, Any]] = []
-    skipped_evidence: list[dict[str, Any]] = []
-    for lead in leads:
-        company = str(lead.get("company_name") or "目標企業")
-        lead_id = str(lead.get("id") or "") or None
-        lead_desc = f"Target Company: {company}. Identified Need: {lead.get('identified_need')}. Job Title: {lead.get('job_title')}"
-        evidence = await collect_grounded_research_evidence(
-            lead_desc,
-            supabase_client=generator.supabase_client,
-            rag_query_override=f"{company} {lead.get('identified_need') or ''}".strip(),
-            website_url_override=str(lead.get("company_website") or "").strip() or None,
-        )
-        full_context = str(evidence["full_context"])
-        if not has_grounded_evidence_pack({}, full_context, evidence_bundle=evidence, supabase_client=generator.supabase_client):
-            skipped_evidence.append(make_evidence_skip_entry(company, lead_id, evidence))
-            continue
-        usage_tracker = BlogUsageTracker(correlation_id=f"blog:{task_id}:{lead_id or company}")
-        with blog_usage_scope(usage_tracker):
-            raw_text, result = await generator._generate_json_with_prompt(
-                f"Generate a blog post.\n\n{full_context}", sys_prompt, "BlogGenerator.draft_from_leads", candidate_keys
-            )
-        if not raw_text:
-            continue
-        title_str = str(result.get("title", f"Draft for {company}"))
-        content_str, excerpt_str = str(result.get("content", "")), str(result.get("excerpt", ""))
-        score, reasons = GuardrailService.score_b2b_article(title_str, content_str, context_text=full_context, config=blog_cfg)
-        audit_payload = build_quality_audit_payload(
-            initial_score=score, final_score=score, min_score=blog_cfg.blog_min_send_score,
-            passed=False, rewritten=False, kept_rewrite=False, layer2_used=False, reasons=reasons,
-        )
-        audit_payload["unscored"] = True
-        new_posts.append({
-            "title": title_str, "content": content_str, "excerpt": excerpt_str, "status": "draft",
-            "ai_score": score, "lead_id": lead_id, "image_url": await generator._resolve_cover_url(title_str, excerpt_str),
-            "generation_metadata": build_blog_generation_metadata(
-                entry_point="draft_from_leads", task_id=task_id, lead_id=lead_id, company_name=company,
-                evidence_bundle=evidence, quality_audit=audit_payload, usage_tracker=usage_tracker,
-            ),
-        })
-    return new_posts, skipped_evidence

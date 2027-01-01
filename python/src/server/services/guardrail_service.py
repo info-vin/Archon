@@ -2,8 +2,14 @@ import re
 from typing import NamedTuple
 
 from ..config.logfire_config import get_logger
-from ..schemas.blog_quality_settings import BlogQualityConfig
+from ..schemas.blog_quality_settings import (
+    BlogQualityConfig,
+    count_substantive_negative_boundary_hits,
+    find_ungrounded_company_fact_issues,
+    find_ungrounded_percentages,
+)
 from ..schemas.wbr_settings import DailyReportConfig, MonthlyReportConfig, WBRBenchmarkConfig
+from .report_facts import report_mentions_listed_company
 from .report_guardrail import (
     extract_short_company_names,
     has_latex,
@@ -171,10 +177,9 @@ class GuardrailService:
         flags = cls.find_red_flags(text, forbidden_terms)
         if flags:
             issues.append(f"禁用詞：{', '.join(flags)}")
-        ctx_pcts = {re.sub(r"\s+", "", p) for p in re.findall(r"\d+(?:\.\d+)?\s*%", context_text or "")}
-        text_pcts = [p for p in re.findall(r"\d+(?:\.\d+)?\s*%", text or "") if re.sub(r"\s+", "", p) not in ctx_pcts]
+        text_pcts = find_ungrounded_percentages(text or "", context_text or "")
         if text_pcts:
-            issues.append(f"未經來源佐證之百分比：{', '.join(dict.fromkeys(text_pcts))}")
+            issues.append(f"未經來源佐證之百分比：{', '.join(text_pcts)}")
         text_lower = (text or "").lower()
         leaked = [lbl for lbl in cfg.template_leak_list() if lbl.lower() in text_lower]
         if leaked:
@@ -231,6 +236,8 @@ class GuardrailService:
         context_text: str = "",
         config: BlogQualityConfig | None = None,
         data_shape: list[str] | None = None,
+        target_company_aliases: list[str] | None = None,
+        has_target_company_evidence: bool | None = None,
     ) -> tuple[int, list[str]]:
         """Score a B2B article (0-100) using E-E-A-T structure, grounding, and negative-boundary checks."""
         cfg = config or BlogQualityConfig()
@@ -257,7 +264,7 @@ class GuardrailService:
         score += depth_bonus
         reasons.extend(depth_reasons)
 
-        neg_hits = sum(1 for term in cfg.negative_boundary_list() if term.lower() in full_lower)
+        neg_hits = count_substantive_negative_boundary_hits(body, cfg.negative_boundary_list())
         if neg_hits >= cfg.blog_min_negative_hits:
             score += cfg.blog_score_negative_bonus
         else:
@@ -265,14 +272,24 @@ class GuardrailService:
             reasons.append("缺少『何時不該導入／維運代價』等負向邊界條件")
 
         issues = cls.find_b2b_quality_issues(full_text, context_text=context_text, config=cfg)
+        fact_issues = find_ungrounded_company_fact_issues(
+            title,
+            body,
+            context_text=context_text,
+            target_company_aliases=target_company_aliases,
+            has_target_company_evidence=has_target_company_evidence,
+        )
+        issues.extend(fact_issues)
         lead_names = cls._extract_short_company_names(context_text)
-        if lead_names and not any(name in full_text for name in lead_names):
+        if lead_names and not report_mentions_listed_company(full_text, context_text):
             issues.append("未對齊 Context 目標企業名稱")
         if issues:
             score -= len(issues) * cfg.blog_score_violation_penalty
             reasons.extend(issues)
         else:
             score += cfg.blog_score_grounding_bonus
+        if fact_issues:
+            score = min(score, max(0, cfg.blog_min_send_score - 10))
 
         ctx_metrics = {re.sub(r"\s+", "", m) for m in re.findall(cfg.blog_metric_pattern, context_text or "")}
         text_metrics = {re.sub(r"\s+", "", m) for m in re.findall(cfg.blog_metric_pattern, full_text)}

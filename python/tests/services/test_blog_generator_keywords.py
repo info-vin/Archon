@@ -6,6 +6,7 @@ import pytest
 
 from src.server.schemas.marketing import DraftBlogRequest, PitchRequest
 from src.server.services.marketing.blog_generator import BlogGenerator
+from tests.helpers.daily_blog_fakes import make_daily_blog_supabase
 
 
 @pytest.mark.asyncio
@@ -184,7 +185,7 @@ def test_pitch_and_draft_schemas_accept_optional_fields() -> None:
 
 @pytest.mark.asyncio
 async def test_draft_daily_market_report_physical_returns_failed_on_db_error() -> None:
-    mock_sb = MagicMock()
+    mock_sb = make_daily_blog_supabase()
     generator = BlogGenerator(mock_sb)
     fake_response = SimpleNamespace(
         text='{"title": "Market Daily", "content": "### Insight", "excerpt": "Summary"}'
@@ -206,7 +207,7 @@ async def test_draft_daily_market_report_physical_returns_failed_on_db_error() -
 
 @pytest.mark.asyncio
 async def test_draft_daily_market_report_physical_sends_telegram_card_on_success() -> None:
-    mock_sb = MagicMock()
+    mock_sb = make_daily_blog_supabase()
     generator = BlogGenerator(mock_sb)
     valid_content = (
         "生技團隊在既有核心系統外疊加事件驅動中介層時，應以 SSOT 主從劃分搭配 Webhook、冪等鍵（idempotency）與 DLQ 死信佇列，"
@@ -254,7 +255,7 @@ async def test_draft_daily_market_report_physical_sends_telegram_card_on_success
 
 @pytest.mark.asyncio
 async def test_draft_daily_market_report_physical_skips_duplicate_same_day() -> None:
-    mock_sb = MagicMock()
+    mock_sb = make_daily_blog_supabase()
     generator = BlogGenerator(mock_sb)
     mock_llm = AsyncMock()
 

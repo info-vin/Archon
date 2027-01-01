@@ -14,6 +14,7 @@ from src.server.services.marketing.blog_usage_metadata import BlogUsageTracker
 from src.server.services.projects.task_service import TaskService
 from src.server.services.shared_constants import AgentUUIDs
 from tests.fake_query import FakeSupabase, QueryChain, ScriptedQuery
+from tests.helpers.daily_blog_fakes import make_daily_blog_supabase
 
 
 def _pad_body(core: str, target_len: int = 620) -> str:
@@ -92,8 +93,7 @@ async def test_usage_tracker_marks_unknown_when_no_matching_receipt_record_creat
 @pytest.mark.asyncio
 async def test_daily_report_rejects_style_only_fallback_and_records_real_token_usage_and_metadata() -> None:
     """Items B/C/D: style-only candidate skipped with 0 LLM; grounded candidate runs real TokenUsageService accounting."""
-    mock_sb = MagicMock()
-    mock_sb.table.return_value.select.return_value.execute.return_value = MagicMock(data=[])
+    mock_sb = make_daily_blog_supabase()
     gen = BlogGenerator(mock_sb)
     gen._find_existing_daily_blog_post_id = MagicMock(return_value=None)  # type: ignore[method-assign]
     gen._resolve_cover_url = AsyncMock(return_value="https://example.test/cover.png")  # type: ignore[method-assign]
@@ -233,7 +233,7 @@ async def test_dispatcher_strategies_check_update_task_no_xp_on_skip_or_failure_
         assert isinstance(q, QueryChain)
         return next(p for op, p in q.ops if op == "update" and isinstance(p, dict))
 
-    # 1. DailyMarketReportStrategy on skip: preserves fresh DB metadata (ignores stale task_data), NO XP awarded
+    # 1. DailyMarketReportStrategy on skip: marks review (not done), preserves fresh DB metadata, NO XP awarded
     svc_daily = _real_svc({"other": "fresh_db"})
     agent_svc = AsyncMock()
     with patch("src.server.services.projects.task_service.task_service", svc_daily):
@@ -241,7 +241,11 @@ async def test_dispatcher_strategies_check_update_task_no_xp_on_skip_or_failure_
             "t-1", {"id": "t-1", "title": "Daily Market Intelligence", "metadata": {"other": "stale_mem"}},
             AgentUUIDs.MARKET_BOT, agent_svc,
         )
-    assert _payload(svc_daily)["metadata"] == {"other": "fresh_db", "evidence_skip_reasons": skip_list}
+    daily_upd = _payload(svc_daily)
+    assert daily_upd["status"] == "review"
+    assert daily_upd["metadata"]["other"] == "fresh_db"
+    assert daily_upd["metadata"]["evidence_skip_reasons"] == skip_list
+    assert daily_upd["metadata"]["blog_execution_result"]["outcome"] == "skipped_no_evidence"
     agent_svc._award_agent_xp.assert_not_awaited()
 
     # 2. DailyMarketReportStrategy on update_task failure: raises, NO save_agent_output, NO XP
@@ -255,7 +259,7 @@ async def test_dispatcher_strategies_check_update_task_no_xp_on_skip_or_failure_
     svc_daily_err.save_agent_output.assert_not_awaited()
     agent_svc._award_agent_xp.assert_not_awaited()
 
-    # 3. DraftFromLeadsStrategy on skip: preserves fresh DB metadata, NO XP
+    # 3. DraftFromLeadsStrategy on skip: marks review (not done), preserves fresh DB metadata, NO XP
     svc_leads = _real_svc({"lead_ids": ["l-1"], "other": "fresh_db"})
     agent_svc.reset_mock()
     with patch("src.server.services.agents.dispatcher.task_service", svc_leads):
@@ -263,7 +267,12 @@ async def test_dispatcher_strategies_check_update_task_no_xp_on_skip_or_failure_
             "t-1", {"id": "t-1", "title": "AI Draft from Leads", "metadata": {"lead_ids": ["l-1"], "other": "stale_mem"}},
             AgentUUIDs.MARKET_BOT, agent_svc,
         )
-    assert _payload(svc_leads)["metadata"] == {"lead_ids": ["l-1"], "other": "fresh_db", "evidence_skip_reasons": skip_list}
+    leads_upd = _payload(svc_leads)
+    assert leads_upd["status"] == "review"
+    assert leads_upd["metadata"]["lead_ids"] == ["l-1"]
+    assert leads_upd["metadata"]["other"] == "fresh_db"
+    assert leads_upd["metadata"]["evidence_skip_reasons"] == skip_list
+    assert leads_upd["metadata"]["blog_execution_result"]["outcome"] == "skipped_no_evidence"
     agent_svc._award_agent_xp.assert_not_awaited()
 
     # 4. DraftFromLeadsStrategy on update_task failure: raises, NO XP

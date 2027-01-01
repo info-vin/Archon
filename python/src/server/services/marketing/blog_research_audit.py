@@ -107,11 +107,14 @@ async def score_and_rewrite_draft(
     evaluate_judge_fn: EvaluateJudgeFn,
     audit_out: dict[str, Any] | None = None,
     data_shape: list[str] | None = None,
+    target_company_aliases: list[str] | None = None,
+    has_target_company_evidence: bool | None = None,
 ) -> tuple[dict[str, Any], str, str, int, list[str]]:
     """Two-layer cascade: Layer 1 deterministic floor -> Layer 2 E-E-A-T judge, with guided rewrite."""
     t0, c0 = str(result.get("title", default_title)), str(result.get("content", ""))
     s0, reasons0 = GuardrailService.score_b2b_article(
-        t0, c0, context_text=full_context, config=blog_config, data_shape=data_shape
+        t0, c0, context_text=full_context, config=blog_config, data_shape=data_shape,
+        target_company_aliases=target_company_aliases, has_target_company_evidence=has_target_company_evidence,
     )
     layer2_used = False
     feedback = list(reasons0) if s0 < blog_config.blog_min_send_score else []
@@ -139,7 +142,8 @@ async def score_and_rewrite_draft(
         if rewritten:
             rw_t, rw_c = str(rewritten.get("title", default_title)), str(rewritten.get("content", ""))
             rw_s, rw_reasons = GuardrailService.score_b2b_article(
-                rw_t, rw_c, context_text=full_context, config=blog_config, data_shape=data_shape
+                rw_t, rw_c, context_text=full_context, config=blog_config, data_shape=data_shape,
+                target_company_aliases=target_company_aliases, has_target_company_evidence=has_target_company_evidence,
             )
             rw_l2_used = False
             if rw_s >= blog_config.blog_min_send_score:
@@ -180,7 +184,7 @@ def resolve_daily_candidate_entries(task_data: dict[str, Any], default_title: st
             if not isinstance(c, dict) or not str(c.get("description") or "").strip():
                 continue
             cand_meta = dict(meta)
-            for key in ("source_id", "evidence_pack", "lead_id"):
+            for key in ("source_id", "evidence_pack", "lead_id", "data_shape"):
                 if key in c:
                     cand_meta[key] = c[key]
             resolved.append(

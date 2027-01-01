@@ -50,6 +50,45 @@ class BlogUsageTracker:
 
     correlation_id: str
     stages: list[dict[str, Any]] = field(default_factory=list)
+    _seen_request_ids: set[str] = field(default_factory=set, repr=False)
+
+    def _next_request_id(self, stage: str) -> str:
+        """Allocate a guaranteed-unique request_id across all stages in this tracker."""
+        for _ in range(8):
+            candidate = f"blog-{stage}-{uuid.uuid4().hex[:12]}"
+            if candidate not in self._seen_request_ids:
+                self._seen_request_ids.add(candidate)
+                return candidate
+        fallback = f"blog-{stage}-{uuid.uuid4().hex}"
+        self._seen_request_ids.add(fallback)
+        return fallback
+
+    def record_invocation_error(
+        self,
+        *,
+        requested_model: str | None,
+        context_label: str,
+        error: BaseException,
+    ) -> dict[str, Any]:
+        """Record an unconfirmed stage when an LLM call fails/times out so total cost never falsely confirms."""
+        stage = resolve_blog_stage(context_label)
+        context_type = f"blog_generation:{stage}"
+        request_id = self._next_request_id(stage)
+        model_label = requested_model.strip() if isinstance(requested_model, str) and requested_model.strip() else "unknown"
+        entry: dict[str, Any] = {
+            "stage": stage,
+            "request_id": request_id,
+            "context_type": context_type,
+            "model": model_label,
+            "input_tokens": None,
+            "output_tokens": None,
+            "cost_usd": None,
+            "usage_confirmed": False,
+            "status": "unknown_usage",
+            "reason": f"llm_invocation_error:{type(error).__name__}",
+        }
+        self.stages.append(entry)
+        return entry
 
     async def log_response(
         self,
@@ -60,7 +99,7 @@ class BlogUsageTracker:
     ) -> dict[str, Any]:
         stage = resolve_blog_stage(context_label)
         context_type = f"blog_generation:{stage}"
-        request_id = f"blog-{stage}-{uuid.uuid4().hex[:8]}"
+        request_id = self._next_request_id(stage)
 
         resp_model = getattr(response, "model_version", None)
         actual_model = (
@@ -134,8 +173,17 @@ class BlogUsageTracker:
             None,
         )
         if call_tracker.has_unconfirmed_usage():
-            reasons = sorted(set(call_tracker.unconfirmed_items.values()))
-            status = "missing_pricing" if any(r.startswith("missing_pricing:") for r in reasons) else "log_failed"
+            reasons = sorted(
+                {part.strip() for val in call_tracker.unconfirmed_items.values() for part in val.split(",") if part.strip()}
+            )
+            has_persist_err = any(
+                r == "token_usage_persist_failed" or r.startswith("token_usage_error:") for r in reasons
+            )
+            status = (
+                "log_failed"
+                if has_persist_err
+                else ("missing_pricing" if any(r.startswith("missing_pricing:") for r in reasons) else "log_failed")
+            )
             entry = {
                 "stage": stage,
                 "request_id": request_id,
@@ -185,7 +233,15 @@ class BlogUsageTracker:
         )
         all_stages = [*prior_stages, *self.stages]
         confirmed = all(bool(s.get("usage_confirmed")) for s in all_stages) if all_stages else False
-        reasons = sorted({str(s.get("reason")) for s in all_stages if not s.get("usage_confirmed") and s.get("reason")})
+        reasons = sorted(
+            {
+                part.strip()
+                for s in all_stages
+                if not s.get("usage_confirmed") and s.get("reason")
+                for part in str(s.get("reason")).split(",")
+                if part.strip()
+            }
+        )
         in_sum = sum(int(s["input_tokens"]) for s in all_stages if isinstance(s.get("input_tokens"), int))
         out_sum = sum(int(s["output_tokens"]) for s in all_stages if isinstance(s.get("output_tokens"), int))
         costs = [s.get("cost_usd") for s in all_stages]
@@ -252,6 +308,9 @@ def build_blog_generation_metadata(
     quality_audit: dict[str, Any] | None = None,
     usage_tracker: BlogUsageTracker | None = None,
     skip_reasons: list[dict[str, Any]] | None = None,
+    data_shape: list[str] | None = None,
+    candidate_index: int | None = None,
+    candidate_key: str | None = None,
 ) -> dict[str, Any]:
     """Construct SSOT generation_metadata for newly drafted blog_posts."""
     meta: dict[str, Any] = {
@@ -267,6 +326,12 @@ def build_blog_generation_metadata(
         meta["token_usage"] = usage_tracker.to_metadata()
     if skip_reasons:
         meta["evidence_skip_reasons"] = list(skip_reasons)
+    if data_shape:
+        meta["data_shape"] = list(data_shape)
+    if candidate_index is not None:
+        meta["candidate_index"] = candidate_index
+    if candidate_key:
+        meta["candidate_key"] = candidate_key
     return meta
 
 

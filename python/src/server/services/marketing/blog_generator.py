@@ -7,26 +7,23 @@ from google.genai import types
 
 from ...config.model_ssot import SYSTEM_MODELS
 from ...repositories.base_repository import BaseRepository
+from ...repositories.blog_daily_receipt_repository import DailyCandidateReceiptUnavailableError
 from ...schemas.blog_quality_settings import BlogQualityConfig
 from ...utils import safe_json_loads
 from ..guardrail_service import GuardrailService
 from ..prompt_service import prompt_service
 from ..settings_service import load_settings_model
+from .blog_daily_outcomes import aggregate_usage_summaries
+from .blog_daily_runner import draft_grounded_lead_posts, run_daily_market_report
 from .blog_evidence import (
     BlogUsageTracker,
     blog_usage_scope,
     build_blog_generation_metadata,
-    collect_grounded_research_evidence,
-    draft_grounded_lead_posts,
     get_active_blog_usage_tracker,
-    has_grounded_evidence_pack,
-    make_evidence_skip_entry,
 )
 from .blog_research_audit import (
-    build_daily_failure_telegram_html,
     evaluate_eeat_judge,
     fetch_expert_style_context,
-    resolve_daily_candidate_entries,
     score_and_rewrite_draft,
 )
 from .content_handler import get_logger
@@ -40,6 +37,7 @@ class BlogGenerator(BaseRepository):
     def __init__(self, supabase_client: Any) -> None:
         super().__init__(supabase_client)
         self.last_skip_reasons: list[dict[str, Any]] = []
+        self.last_run_result: dict[str, Any] = {}
 
     async def draft_blog(
         self, topic: str, industry: list[str] | None, keywords: str | None, preview_only: bool = False
@@ -126,23 +124,36 @@ class BlogGenerator(BaseRepository):
             return False, {"error_code": 500, "message": str(e)}
 
 
-    def _find_existing_daily_blog_post_id(self) -> str | None:
-        """Return an existing non-archived blog_post id created today in system timezone, if any."""
+    def _find_existing_daily_blog_post_id(self, *, exclude_task_id: str | None = None) -> str | None:
+        """Return an existing non-archived review/published blog_post id created today by another task, if any."""
         from ..scheduler.utils import get_system_timezone
         from ..shared_constants import BlogStatusEnum
 
         today_start = datetime.now(get_system_timezone()).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
         ok, res = self.execute_query(
             self.supabase_client.table("blog_posts")
-            .select("id")
+            .select("id, generation_metadata")
             .in_("status", [BlogStatusEnum.REVIEW.value, BlogStatusEnum.PUBLISHED.value])
             .gte("created_at", today_start)
-            .limit(1),
+            .limit(10),
             "Check existing daily blog post",
         )
-        rows = res.get("data", []) if ok and isinstance(res, dict) else []
-        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-            return str(rows[0].get("id") or "")
+        if not ok:
+            raise DailyCandidateReceiptUnavailableError(
+                f"Failed to check existing daily blog post: {res.get('error') if isinstance(res, dict) else res}"
+            )
+        rows = res.get("data", []) if isinstance(res, dict) else []
+        if isinstance(rows, list):
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                raw_meta = row.get("generation_metadata")
+                meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+                if exclude_task_id and str(meta.get("task_id") or "") == exclude_task_id:
+                    continue
+                pid = str(row.get("id") or "")
+                if pid:
+                    return pid
         return None
 
     async def _log_blog_tokens(self, response: Any, *, model: str, context_label: str) -> dict[str, Any]:
@@ -174,7 +185,15 @@ class BlogGenerator(BaseRepository):
         }
         if candidate_keys is not None:
             kw["candidate_keys"] = candidate_keys
-        response = await generate_content_with_fallback(**kw)
+        try:
+            response = await generate_content_with_fallback(**kw)
+        except Exception as exc:
+            tracker = get_active_blog_usage_tracker()
+            if tracker is not None:
+                tracker.record_invocation_error(
+                    requested_model=requested_model, context_label=context_label, error=exc
+                )
+            raise
         await self._log_blog_tokens(response, model=requested_model, context_label=context_label)
         raw_text = response.text or ""
         return response, raw_text, safe_json_loads(raw_text) if raw_text else {}
@@ -208,123 +227,55 @@ class BlogGenerator(BaseRepository):
             evaluate_judge_fn=self._evaluate_eeat_judge,
         )
 
-    async def _notify_approval_card(self, post_id: str, new_post: dict[str, Any], result: dict[str, Any]) -> None:
-        """Send Telegram approval card for a quality-passing daily market report."""
+    async def _notify_approval_card(
+        self, post_id: str, new_post: dict[str, Any], result: dict[str, Any]
+    ) -> tuple[str, str | None]:
+        """Send Telegram approval card and return truthful delivery status ('sent' | 'failed' | 'unknown')."""
         try:
             from ..system.telegram_bot_gateway import telegram_bot_gateway
 
             raw_score, raw_points, raw_refs = new_post.get("ai_score"), result.get("key_points"), result.get("used_references")
-            await telegram_bot_gateway.send_blog_approval_card(
+            sent = await telegram_bot_gateway.send_blog_approval_card(
                 post_id=post_id, title=str(new_post["title"]), excerpt=str(new_post["excerpt"]),
                 content=str(new_post["content"]), ai_score=raw_score if isinstance(raw_score, int) else None,
                 key_points=[str(p) for p in raw_points] if isinstance(raw_points, list) else None,
                 used_references=[str(r) for r in raw_refs] if isinstance(raw_refs, list) else None,
                 image_url=str(new_post.get("image_url") or "") or None,
             )
+            if sent is False or sent is None:
+                logger.warning("BlogGenerator: Approval card gateway returned %r for post %s.", sent, post_id)
+                return "failed", "telegram_approval_card_returned_false"
+            return "sent", None
         except Exception as tg_err:
             logger.warning(f"BlogGenerator: Failed to send Telegram blog approval card: {tg_err}")
+            return "unknown", f"telegram_approval_card_error:{type(tg_err).__name__}"
 
     async def draft_daily_market_report_physical(self, task_id: str, task_data: dict) -> str:
-        """Physical execution of daily market report drafting with strict evidence gate & traceable metadata."""
-        self.last_skip_reasons = []
-        try:
-            existing_post_id = self._find_existing_daily_blog_post_id()
-            if existing_post_id:
-                logger.info("BlogGenerator: Daily market report already exists (%s); skipping.", existing_post_id)
-                return f"Skipped duplicate daily market report (existing post: {existing_post_id})."
-
-            blog_config = load_settings_model(BlogQualityConfig, self.supabase_client)
-            sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
-            default_title = str(task_data.get("title", "Daily Market Intelligence"))
-            candidates = resolve_daily_candidate_entries(task_data, default_title)[
-                : max(1, blog_config.blog_candidate_fallback_limit)
-            ]
-            search_tools = [types.Tool(google_search=types.GoogleSearch())] if blog_config.blog_enable_search_grounding else None
-
-            async def _gen_grounded(c: str, sp: str, lbl: str) -> tuple[str, dict[str, Any]]:
-                return await self._generate_json_with_prompt(c, sp, lbl, tools=search_tools)
-
-            failed_attempts: list[tuple[str, int, list[str]]] = []
-            skipped_evidence: list[dict[str, Any]] = []
-            for idx, cand in enumerate(candidates):
-                company_label = str(cand["company_name"])
-                cand_desc = str(cand["description"])
-                cand_lead_id = cand.get("lead_id")
-                cand_task_data = {**task_data, "metadata": cand.get("metadata", {})}
-                evidence = await collect_grounded_research_evidence(
-                    cand_desc, task_data=cand_task_data, supabase_client=self.supabase_client
-                )
-                full_context = str(evidence["full_context"])
-                if not has_grounded_evidence_pack(
-                    cand_task_data, full_context, evidence_bundle=evidence, supabase_client=self.supabase_client
-                ):
-                    skipped_evidence.append(make_evidence_skip_entry(company_label, cand_lead_id, evidence))
-                    continue
-                usage_tracker = BlogUsageTracker(correlation_id=f"blog:{task_id}:{idx}")
-                with blog_usage_scope(usage_tracker):
-                    raw_text, result = await _gen_grounded(
-                        f"Generate the daily market report based on this instruction:\n\n{full_context}",
-                        sys_prompt, "BlogGenerator.draft_daily_market_report",
-                    )
-                    if not raw_text:
-                        failed_attempts.append((company_label, 0, ["AI 回傳空白內容"]))
-                        continue
-                    audit_payload: dict[str, Any] = {}
-                    result, final_title, final_content, final_score, final_reasons = await score_and_rewrite_draft(
-                        result, raw_text, full_context, sys_prompt, default_title, blog_config,
-                        generate_json_fn=_gen_grounded, evaluate_judge_fn=self._evaluate_eeat_judge,
-                        audit_out=audit_payload,
-                    )
-                passes_gate = bool(audit_payload.get("passed", final_score >= blog_config.blog_min_send_score))
-                cover_url = await self._resolve_cover_url(final_title, str(result.get("excerpt", "")))
-                new_post = {
-                    "title": final_title, "content": final_content, "excerpt": str(result.get("excerpt", "")),
-                    "status": "review" if passes_gate else "draft", "ai_score": final_score, "image_url": cover_url,
-                    "generation_metadata": build_blog_generation_metadata(
-                        entry_point="daily_market_report", task_id=task_id, lead_id=cand_lead_id,
-                        company_name=company_label, evidence_bundle=evidence, quality_audit=audit_payload,
-                        usage_tracker=usage_tracker, skip_reasons=skipped_evidence or None,
-                    ),
-                }
-                ok, insert_res = self.execute_query(self.supabase_client.table("blog_posts").insert(new_post), "Insert daily market report")  # 合法
-                if not ok:
-                    logger.error(f"BlogGenerator: Failed to insert daily market report: {insert_res}")
-                    return "Failed to insert Daily Market Intelligence blog post."
-                inserted_rows = insert_res.get("data", []) if isinstance(insert_res, dict) else []
-                post_id = str(inserted_rows[0].get("id") or "") if isinstance(inserted_rows, list) and inserted_rows else ""
-                if passes_gate:
-                    self.last_skip_reasons = skipped_evidence
-                    if post_id:
-                        await self._notify_approval_card(post_id, new_post, result)
-                    return "Successfully generated Daily Market Intelligence blog post."
-                failed_attempts.append((company_label, final_score, final_reasons))
-                logger.warning("BlogGenerator: Draft %s (%s) scored %s (< %s); held as 'draft'.", post_id, company_label, final_score, blog_config.blog_min_send_score)
-
-            self.last_skip_reasons = skipped_evidence
-            if failed_attempts:
-                try:
-                    from ..system.telegram_service import telegram_service
-
-                    await telegram_service.send_message(
-                        build_daily_failure_telegram_html(failed_attempts, blog_config.blog_min_send_score), parse_mode="HTML"
-                    )
-                except Exception as tg_err:
-                    logger.warning(f"BlogGenerator: Failed to send closed-loop summary: {tg_err}")
-                return f"Daily Market Intelligence held {len(failed_attempts)} draft(s) below quality gate."
-            if skipped_evidence:
-                return f"Skipped Daily Market Intelligence: no grounded evidence pack for {len(skipped_evidence)} candidate(s) (0 drafts, 0 LLM calls)."
-            return "Failed to generate market report."
-        except Exception as e:
-            logger.error(f"Error drafting daily market report physical: {e}", exc_info=True)
-            return f"Failed to draft daily market report: {e}"
+        """Physical execution of daily market report drafting with persistent idempotency & strict evidence gate."""
+        blog_config = load_settings_model(BlogQualityConfig, self.supabase_client)
+        sys_prompt = prompt_service.get_prompt("BLOG_DRAFT")
+        return await run_daily_market_report(
+            self, task_id=task_id, task_data=task_data, sys_prompt=sys_prompt, blog_config=blog_config
+        )
 
     async def draft_from_leads_physical(self, task_id: str, lead_ids: list[str]) -> str:
         """Physical execution of lead-driven blog drafting with strict grounded evidence gate."""
         self.last_skip_reasons = []
+        self.last_run_result = {}
         try:
             success, leads_res = self.execute_query(self.supabase_client.table("leads").select("*").in_("id", lead_ids), "Fetch leads physical")  # 合法
-            leads = leads_res.get("data", []) if success else []
+            if not success:
+                self.last_run_result = {
+                    "outcome": "failed", "task_id": task_id, "reason": "fetch_leads_failed",
+                    "usage_audit": aggregate_usage_summaries([]),
+                }
+                return "Failed to fetch leads for blog drafting."
+            leads = leads_res.get("data", []) if isinstance(leads_res, dict) else []
             if not leads:
+                self.last_run_result = {
+                    "outcome": "skipped_no_evidence", "task_id": task_id, "reason": "no_leads_found",
+                    "usage_audit": aggregate_usage_summaries([]),
+                }
                 return "No leads found for enrichment."
             from ..llm.gemini_client import get_gemini_api_keys
 
@@ -337,11 +288,39 @@ class BlogGenerator(BaseRepository):
                 blog_cfg=load_settings_model(BlogQualityConfig, self.supabase_client),
             )
             self.last_skip_reasons = skipped_evidence
+            usage_summaries = [
+                p["generation_metadata"]["token_usage"]
+                for p in new_posts
+                if isinstance(p.get("generation_metadata"), dict)
+                and isinstance(p["generation_metadata"].get("token_usage"), dict)
+            ]
             if new_posts:
-                self.execute_query(self.supabase_client.table("blog_posts").insert(new_posts), "Insert generated posts")  # 合法
-            if not new_posts and skipped_evidence:
+                ins_ok, _ = self.execute_query(self.supabase_client.table("blog_posts").insert(new_posts), "Insert generated posts")  # 合法
+                if not ins_ok:
+                    self.last_run_result = {
+                        "outcome": "failed", "task_id": task_id, "reason": "insert_generated_posts_failed",
+                        "drafts_attempted": len(new_posts),
+                        "usage_audit": aggregate_usage_summaries(usage_summaries, has_unknown_side_effect=True),
+                    }
+                    return "Failed to insert generated blog drafts."
+                self.last_run_result = {
+                    "outcome": "held_below_gate", "task_id": task_id,
+                    "drafts_created": len(new_posts), "skipped_count": len(skipped_evidence),
+                    "usage_audit": aggregate_usage_summaries(usage_summaries),
+                }
+                return f"Successfully generated {len(new_posts)} blog drafts from {len(lead_ids)} leads (skipped {len(skipped_evidence)} without evidence)."
+            if skipped_evidence:
+                self.last_run_result = {
+                    "outcome": "skipped_no_evidence", "task_id": task_id,
+                    "drafts_created": 0, "skipped_count": len(skipped_evidence),
+                    "usage_audit": aggregate_usage_summaries([]),
+                }
                 return f"Skipped draft_from_leads: no grounded evidence pack for {len(skipped_evidence)} lead(s) (0 drafts, 0 LLM calls)."
-            return f"Successfully generated {len(new_posts)} blog drafts from {len(lead_ids)} leads (skipped {len(skipped_evidence)} without evidence)."
+            self.last_run_result = {
+                "outcome": "failed", "task_id": task_id, "drafts_created": 0,
+                "reason": "empty_llm_output", "usage_audit": aggregate_usage_summaries(usage_summaries, has_unknown_side_effect=True),
+            }
+            return f"Failed draft_from_leads: generated 0 blog drafts from {len(lead_ids)} lead(s)."
         except Exception as e:
             logger.error(f"BlogGenerator: Physical draft from leads failed: {e}")
             raise e
@@ -353,7 +332,10 @@ class BlogGenerator(BaseRepository):
         post = res.get("data", [None])[0] if success and res.get("data") else None
         if not post:
             return False, {"error": "Post not found"}
-        score = self.calculate_ai_score(post.get("content", ""), title=str(post.get("title", "")))
+        raw_meta = post.get("generation_metadata") if isinstance(post.get("generation_metadata"), dict) else {}
+        raw_shape = raw_meta.get("data_shape")
+        data_shape = [str(s) for s in raw_shape if isinstance(s, str)] if isinstance(raw_shape, list) else None
+        score = self.calculate_ai_score(post.get("content", ""), title=str(post.get("title", "")), data_shape=data_shape)
         _, status, _ = BlogLifecycleService(self.supabase_client).submit_for_review(post_id, score=score)
         return True, {"status": status, "ai_score": score}
 
@@ -385,6 +367,11 @@ class BlogGenerator(BaseRepository):
         digest = hashlib.sha256((seed_text or "archon-market").encode("utf-8")).hexdigest()[:12]
         return f"https://picsum.photos/seed/archon-{digest}/1024/640"  # 合法
 
-    def calculate_ai_score(self, content: str, *, title: str = "", context_text: str = "") -> int:
-        score, _ = GuardrailService.score_b2b_article(title, content, context_text=context_text, config=load_settings_model(BlogQualityConfig, self.supabase_client))
+    def calculate_ai_score(
+        self, content: str, *, title: str = "", context_text: str = "", data_shape: list[str] | None = None
+    ) -> int:
+        score, _ = GuardrailService.score_b2b_article(
+            title, content, context_text=context_text, config=load_settings_model(BlogQualityConfig, self.supabase_client),
+            data_shape=data_shape,
+        )
         return score

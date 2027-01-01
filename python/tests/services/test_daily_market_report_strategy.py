@@ -6,6 +6,7 @@ import pytest
 from src.server.services.agents.dispatcher import DailyMarketReportStrategy, agent_dispatcher
 from src.server.services.marketing.blog_generator import BlogGenerator
 from src.server.services.shared_constants import AgentUUIDs
+from tests.helpers.daily_blog_fakes import make_daily_blog_supabase
 
 
 @pytest.mark.asyncio
@@ -38,7 +39,12 @@ async def test_daily_market_report_strategy_execute_success(mock_task_service, M
     await strategy.execute(task_id, task_data, AgentUUIDs.MARKET_BOT, mock_agent_service)
 
     mock_handler_instance.blog_generator.draft_daily_market_report_physical.assert_awaited_once_with(task_id, task_data)
-    mock_task_service.update_task.assert_awaited_once_with(task_id, {"status": "done"})
+    mock_task_service.update_task.assert_awaited_once()
+    upd_task_id, upd_fields = mock_task_service.update_task.await_args.args
+    assert upd_task_id == task_id
+    assert upd_fields["status"] == "done"
+    assert upd_fields["metadata"]["blog_execution_result"]["outcome"] == "submitted_for_review"
+    assert upd_fields["metadata"]["held_for_review"] is False
     mock_agent_service._award_agent_xp.assert_awaited_once_with(AgentUUIDs.MARKET_BOT, task_data, "Success msg")
 
 @pytest.mark.asyncio
@@ -66,10 +72,8 @@ async def test_blog_generator_draft_daily_market_report_physical(mock_get_prompt
     mock_generate.return_value = mock_response
     mock_client_instance.aio.models.generate_content = mock_generate
 
-    mock_supabase = MagicMock()
-    mock_table = MagicMock()
-    mock_supabase.table.return_value = mock_table
-    mock_table.insert.return_value = mock_table # for chaining
+    mock_supabase = make_daily_blog_supabase()
+    mock_table = mock_supabase.blog_table
 
     # Need to patch BaseRepository.execute_query since it executes the insert
     generator = BlogGenerator(mock_supabase)

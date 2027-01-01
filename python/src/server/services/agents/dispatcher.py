@@ -224,19 +224,22 @@ class DailyMarketReportStrategy(BaseAgentStrategy):
         logger.info(f"[{agent_id}] Strategy: Daily Market Report pipeline triggered for task {task_id}")
         try:
             from src.server.services.client_manager import get_supabase_client
+            from src.server.services.marketing.blog_daily_outcomes import resolve_blog_strategy_outcome
             from src.server.services.marketing.content_handler import ContentHandler
 
             handler = ContentHandler(get_supabase_client())
             output_msg = await handler.blog_generator.draft_daily_market_report_physical(task_id, task_data)
-            skip_reasons = getattr(handler.blog_generator, "last_skip_reasons", None)
-            has_skip_reasons = isinstance(skip_reasons, list) and bool(skip_reasons)
-            is_failed = output_msg.startswith("Failed")
-            is_skipped = output_msg.startswith("Skipped")
+            outcome_info = resolve_blog_strategy_outcome(
+                output_msg,
+                getattr(handler.blog_generator, "last_run_result", None),
+                getattr(handler.blog_generator, "last_skip_reasons", None),
+            )
 
             from src.server.services.projects.task_service import task_service
-            update_fields: dict[str, Any] = {"status": "failed" if is_failed else "done"}
-            if has_skip_reasons:
-                update_fields["metadata"] = {"evidence_skip_reasons": skip_reasons}
+            update_fields: dict[str, Any] = {
+                "status": outcome_info["task_status"],
+                "metadata": outcome_info["metadata_patch"],
+            }
 
             upd_ok, upd_res = await task_service.update_task(task_id, update_fields)
             if not upd_ok:
@@ -244,12 +247,12 @@ class DailyMarketReportStrategy(BaseAgentStrategy):
                 logger.error("DailyMarketReportStrategy: Failed to update task %s (%s); skipping XP.", task_id, err_detail)
                 raise _DispatcherPersistError(f"Failed to persist DailyMarketReportStrategy task {task_id}: {err_detail}")
 
-            save_ok, save_res = await task_service.save_agent_output(task_id, {"content": output_msg}, agent_id)
+            save_ok, save_res = await task_service.save_agent_output(task_id, outcome_info["output_payload"], agent_id)
             if not save_ok:
                 err_detail = save_res.get("error", "Unknown error") if isinstance(save_res, dict) else save_res
                 logger.error("DailyMarketReportStrategy: Failed to save agent output for task %s (%s); skipping XP.", task_id, err_detail)
                 raise _DispatcherPersistError(f"Failed to save DailyMarketReportStrategy output for task {task_id}: {err_detail}")
-            if is_failed or is_skipped:
+            if not outcome_info["award_xp"]:
                 return
             await agent_service._award_agent_xp(agent_id, task_data, output_msg)
 
@@ -280,25 +283,33 @@ class DraftFromLeadsStrategy(BaseAgentStrategy):
                 raise ValueError("No lead_ids found in task parameters.")
 
             # 2. Call the physical handler
+            from src.server.services.marketing.blog_daily_outcomes import resolve_blog_strategy_outcome
             from src.server.services.marketing.content_handler import ContentHandler
 
             handler = ContentHandler(get_supabase_client())
-
             output_msg = await handler.draft_from_leads_physical(task_id, lead_ids)
-            skip_reasons = getattr(handler.blog_generator, "last_skip_reasons", None)
-            is_failed = output_msg.startswith("Failed")
-            is_skipped = output_msg.startswith("Skipped") or output_msg == "No leads found for enrichment."
-            update_fields: dict[str, Any] = {"status": "failed" if is_failed else "done"}
-            if isinstance(skip_reasons, list) and skip_reasons:
-                update_fields["metadata"] = {"evidence_skip_reasons": skip_reasons}
+            outcome_info = resolve_blog_strategy_outcome(
+                output_msg,
+                getattr(handler.blog_generator, "last_run_result", None),
+                getattr(handler.blog_generator, "last_skip_reasons", None),
+            )
+            update_fields: dict[str, Any] = {
+                "status": outcome_info["task_status"],
+                "metadata": outcome_info["metadata_patch"],
+            }
 
-            # 3. Update task
+            # 3. Update task & save output details
             upd_ok, upd_res = await task_service.update_task(task_id, update_fields)
             if not upd_ok:
                 err_detail = upd_res.get("error", "Unknown error") if isinstance(upd_res, dict) else upd_res
                 logger.error("DraftFromLeadsStrategy: Failed to update task %s (%s); skipping XP.", task_id, err_detail)
                 raise _DispatcherPersistError(f"Failed to persist DraftFromLeadsStrategy task {task_id}: {err_detail}")
-            if is_failed or is_skipped:
+            save_ok, save_res = await task_service.save_agent_output(task_id, outcome_info["output_payload"], agent_id)
+            if not save_ok:
+                err_detail = save_res.get("error", "Unknown error") if isinstance(save_res, dict) else save_res
+                logger.error("DraftFromLeadsStrategy: Failed to save agent output for task %s (%s); skipping XP.", task_id, err_detail)
+                raise _DispatcherPersistError(f"Failed to save DraftFromLeadsStrategy output for task {task_id}: {err_detail}")
+            if not outcome_info["award_xp"]:
                 return
             await agent_service._award_agent_xp(agent_id, task_data, output_msg)
 

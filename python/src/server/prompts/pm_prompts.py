@@ -209,13 +209,13 @@ Required Visual B2B Skeleton (Low Wall-of-Text, High Visual Density):
 1. Hook (2-3 crisp lines): Name a concrete operational bottleneck or cost from <reference_context> (ZERO AI slogans).
 2. One Mermaid Flow Diagram (```mermaid flowchart LR```): 4-6 short-label nodes showing the governed workflow (quote node labels containing parentheses/brackets; NO HTML tags other than `<br/>`).
 3. As-Is → To-Be Comparison Table (Markdown table): 4-6 scannable rows comparing manual pain vs governed workflow.
-4. Honest ROI Estimation Table (Markdown table): Explicit formula (`次數 × 耗時 × 時薪 − 維運成本`) clearly labeled as an illustrative example (NEVER fabricate ungrounded percentage claims).
-5. Verified Evidence Paragraph: Cite ONLY real metrics present in <reference_context> (if available, optionally include a compact `xychart-beta` bar chart with short ASCII labels).
-6. Honest Trade-off Table (Markdown table): 2 rows covering ① when NOT to adopt yet (e.g., low volume / no content owner / high regulatory risk) and ② real maintenance costs.
+4. Honest ROI Estimation Table (Markdown table): Explicit formula (`次數 × 耗時 × 時薪 − 維運成本`) clearly labeled as an illustrative example (NEVER fabricate ungrounded percentage claims, including unverified maintenance cost ranges like 5-10%).
+5. Verified Evidence Paragraph: Cite ONLY real metrics present in <reference_context> (if available, optionally include a compact `xychart-beta` bar chart with short ASCII labels). Explicitly distinguish general reference case studies from verified facts about the target company—NEVER attribute unrelated reference case numbers as the target company's own performance.
+6. Honest Trade-off Table (Markdown table): 2 substantive rows covering ① concrete conditions when NOT to adopt / when to defer adoption (`暫緩導入`／`不適用時機`, e.g., low volume / no content owner / core system migration underway—NEVER heading-only stubs) and ② concrete maintenance trade-offs/costs without unverified percentages.
 7. Low-Friction Pilot CTA: Recommend a 20-item / 2-week small pilot before scaling.
 
 Constraints:
-- Single-Sector Focus: Focus deeply on ONE primary company/vertical from <reference_context>. NEVER mention "Test Corp" or internal system/classifier terms ("Decisions API", "A類/B類/C類", confidence percentages).
+- Single-Sector Focus: Focus deeply on ONE primary company/vertical from <reference_context> and explicitly cite the target company's name from <reference_context> in the title or opening. NEVER mention "Test Corp" or internal system/classifier terms ("Decisions API", "A類/B類/C類", confidence percentages).
 - Executive Voice: Use plain business-readable terms (e.g., RAG, 權限隔離, 人工覆核, 單一事實, 漸進導入, 稽核). NEVER dump internal database table names or backend jargon.
 - Anti-Slop Ban: NEVER print "(Problem)", "(Agitation)", "(Solution)", "(CTA)", "負面邊界條件", "負向邊界", "注意負面邊界", "正積極打破孤島", "亟需 AI 整合", "必須兼顧", "賦能", "全方位生態系", or "顛覆傳統".
 
@@ -236,8 +236,8 @@ LEADS_PATROL_PROMPT = (
     "Primary target context ({lead_count} focused lead):\n{lead_summary}\n\n"
     "Required structure & rules:\n"
     "1. Audience & Voice: Natural Traditional Chinese (繁體中文) for Taiwan CEOs and ops leaders (NOT an engineering spec, NOT job-seeker/resume advice). Use plain terms (RAG, 權限隔離, 人工覆核, 單一事實, 漸進導入); NEVER dump internal table names or classifier terms (Decisions API, A類/B類/C類, confidence %).\n"
-    "2. Single-Sector Grounding: Focus deeply on the cited company/vertical ONLY. NEVER fabricate percentages or mention 'Test Corp'.\n"
-    "3. Visual B2B Skeleton: Short Hook -> 1 compact ```mermaid flowchart LR``` diagram -> Markdown `As-Is → To-Be` table -> honest ROI estimation table (clearly labeled illustrative formula) -> real evidence from provided data -> honest trade-off table (when NOT to adopt + maintenance cost) -> 20-item pilot / 20-minute diagnostic CTA.\n"
+    "2. Single-Sector Grounding: Focus deeply on the cited company/vertical ONLY and cite the exact target company name from context. Explicitly separate general reference case evidence from target-company facts; NEVER fabricate percentages (including unverified maintenance % ranges) or mention 'Test Corp'.\n"
+    "3. Visual B2B Skeleton: Short Hook -> 1 compact ```mermaid flowchart LR``` diagram -> Markdown `As-Is → To-Be` table -> honest ROI estimation table (clearly labeled illustrative formula, zero ungrounded %) -> real evidence from provided data -> honest substantive trade-off table (concrete conditions for when NOT to adopt / defer adoption + maintenance trade-offs, not bare headings) -> 20-item pilot / 20-minute diagnostic CTA.\n"
     "4. Anti-Slop: NEVER print '(Problem)', '(Agitation)', '(Solution)', '(CTA)', '負面邊界條件', '負向邊界', '正積極打破孤島', '亟需 AI 整合', '必須兼顧', or '賦能'. Use author persona \"Archon\" consistently.\n"
     "5. Output Fields: Return valid JSON with \"title\", \"content\", \"excerpt\", \"key_points\" (3 concrete bullets naming [Company/Sector + Bottleneck/Cost + Concrete Fix]), and \"used_references\" (list of referenced company/source names)."
 )
