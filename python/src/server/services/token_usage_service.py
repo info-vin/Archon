@@ -45,20 +45,17 @@ class ReceiptUsageTracker:
         existing = self.unconfirmed_items.get(item_index)
         if existing is None:
             self.unconfirmed_items[item_index] = reason
-            return
-        parts = existing.split(",")
-        if reason not in parts:
+        elif reason not in existing.split(","):
             self.unconfirmed_items[item_index] = f"{existing},{reason}"
 
     def has_unconfirmed_usage(self, item_index: int | None = None) -> bool:
         if None in self.unconfirmed_items:
             return True
-        if item_index is None:
-            return bool(self.unconfirmed_items)
-        return item_index in self.unconfirmed_items
+        return bool(self.unconfirmed_items) if item_index is None else (item_index in self.unconfirmed_items)
 
     def summary(self) -> dict[str, object]:
         confirmed = not bool(self.unconfirmed_items)
+        reasons = sorted({p for v in self.unconfirmed_items.values() for p in v.split(",") if p})
         return {
             "total_calls": len(self.records),
             "input_tokens": sum(r.input_tokens for r in self.records),
@@ -67,9 +64,7 @@ class ReceiptUsageTracker:
             "cost_usd": round(sum(r.cost_usd for r in self.records), COST_DECIMAL_PLACES) if confirmed else None,
             "cost_status": "confirmed" if confirmed else "unknown",
             "usage_confirmed": confirmed,
-            "unconfirmed_reasons": sorted(
-                {part for value in self.unconfirmed_items.values() for part in value.split(",") if part}
-            ),
+            "unconfirmed_reasons": reasons,
         }
 
 
