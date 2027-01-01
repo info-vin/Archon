@@ -140,6 +140,25 @@ uv run --offline --no-sync pytest -q tests/server/services/test_enrichment_servi
   1. **`2027-01-02 07:21`**：首次以 `384` 上限自然觸發，重點核對 `launchd.err` 實際完工時間、是否觸發 `403 / 429`、ingest/downstream 與 Supabase `archon_logs`。
   2. **`2027-01-03 09:00`（週日）**：`local.archon.weekly-audit-dispatch` 首次自然觸發。
 
+### Mac mini 邊緣哨兵與應用實作計畫（已規劃、未開發、未驗證）
+
+- **啟動前置門檻（未達標前不動手）**：須先完成 `2027-01-02`（首次 `384` 自然採集）與 `2027-01-03`（週日審計首次自然觸發）兩項自然觀察。
+- **硬體與系統基準（2027-01-01 實測）**：`Intel Core i7-3615QM`（4C/8T、無 AVX2）、`macOS 10.15.8 (Catalina)`、`16 GiB RAM`（空閒 `~8.5 GiB`）、剩餘磁碟 `113 GiB`；排除不支援 Catalina 之框架（Ollama / OpenClaw / OpenCode / Node 20+）與本機大模型推論（Archon 近 7 天雲端總費僅 `$0.1539`，本機推論 ROI 為負）。
+- **階段 1（優先實作）：獨立外部健康哨兵（每日 `09:30`，平時 `0 Token`）**
+  1. **不造輪子（既有模組複用）**：直接複用 `scripts/harvest_journal_inspect.py::inspect_journal()`（SQLite `mode=ro` 狀態檢查）、`scripts/mac_dispatch_weekly_audit.py` 的 `0o077` 私有 `.env` 載入規範與 HF `/health` 契約；僅於異常成立時才呼叫雲端模型做根因摘要並推 Telegram（未安裝前不假設 `pydantic-ai-slim` 在 Catalina 無相依問題，須先於獨立 venv 實測）。
+  2. **不硬編碼**：HF URL（`ARCHON_API_URL`）、Telegram 憑證、SQLite/log 路徑、異常摘要模型（走環境變數或 `model_ssot.py`）全數外部化至獨立 `0600` `.env`，嚴禁寫死模型字串或 Token。
+  3. **不改 A 漏 B（隔離與門禁對齊）**：
+     - 部署於獨立目錄 `/Users/vin/archon-mini-agents/`（獨立 conda `env/` 與 `logs/`），**嚴禁寫入或共用 `/Users/vin/archon-harvester/env`**。
+     - 獨立 LaunchAgent `local.archon.mini-sentinel`（每日 `09:30` 觸發退出、閒置 `0 MiB` RAM），避開 `07:21–09:00` 採集與 `12:50` 電源關機線。
+     - 新增腳本時**同步登記**至 `Makefile` 或 `.github/workflows/*.yml`（避免 14 天後觸發 `weekly-tech-debt-audit.yml` 紅燈）。
+  4. **驗收條件（零虛假驗證）**：
+     - 隔離測試：正常日（`failed=0, isolated=0`, HF `ready=true`, 無 `403/429`）→ 退出碼 `0`、**0 LLM 呼叫、0 Telegram 訊息**。
+     - 反例測試：注入假 `failed_count=1`、假 `403` log 與假 HF `503`（於暫存副本，不動正式 SQLite）→ 精準觸發告警且不洩漏密鑰。
+     - 實機驗證：獨立 venv 實跑 `import` 與單次真 API 呼叫；`plutil -lint`、`launchctl print`（`state=waiting`）；確認 `local.archon.harvester` 檔案與 env 零變動。
+- **階段 2（數據達標才評估，現不啟動）**：
+  - **住宅 IP 台灣企業官網核對**：須先統計 `384` 放量一週後，HF 端 `qualified` 名單查官網之實際失敗率；**失敗率 `< 10%` 則停做**，不預先造管線。
+  - **第二個台灣本土資料源採集**：須待 104 `384` 放量連續穩定後另案立項，複用現有 `harvest_journal` 與回執防重協議。
+
 ## 104 交接與回切
 
 以下是初次交接及回切程序。現有 mini 已接手，日常觀察不重做切換。
