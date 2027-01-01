@@ -124,6 +124,22 @@ uv run --offline --no-sync pytest -q tests/server/services/test_enrichment_servi
      - `scripts/ops/`（`deploy_to_hf.sh`、`probe_daily_pipeline.py`、`generate_gemini_intro.py`、`process_marketing_video.py`）
   3. **搬移前必解相依**：同步更新 `script_audit_helper.py`（現行僅 `iterdir()` 掃根目錄，未遞迴）、`Makefile`、`.github/workflows/*.yml`、`Dockerfile.server`、`python/tests/` 與 Mac mini release 部署路徑。
 
+### 2027-01-01 第 3 日觀察通過與放量至 `384` 紀錄
+
+- **連續三日觀察達成（`12/30`、`12/31`、`01/01` 均 `finished=1`、`failed_count=0`、`isolated_count=0`）**：
+  - `local.archon.harvester`：`state=waiting`、`runs=2`、`last exit code=0`。
+  - `07:21:08`：Mac mini `workflow_dispatch`（`mini-2027-01-01-3f1f302e` / Run `53054676957`）準點觸發 `success`；`07:21:50` HF Space（`git_sha=af2f8c4b`）重啟就緒。
+  - `07:37:36` 滿 15 分就緒後開抓（pre-skip `5+7+2=14` 筆既有 URL）→ `07:42:23` 採集 `50` 筆 → `07:43:13–07:45:21` 完成 5 批 ingest（`HTTP 200`、`received=50`、`saved=2`）→ `07:45:27` `downstream_triggered=True` → `07:46:38` liveness（`checked=28, closed=0, archived=0`）完成，`status=success`。
+  - SQLite `batches`：`ingest` ×5（`completed`, `replay_blocked=0`）、`trigger-downstream` ×1（`completed`, `replay_blocked=1`）；歷史 `2026-12-26` `isolated_pending` ×1 維持不動。
+  - Supabase `archon_logs`（`58` 筆、`ERROR/ALERT/CRITICAL=0`）：`job_board_service_triage` `48` 筆；`clockwork-scheduler` 確認 **Alice** `processed 2 leads`（`07:47:10`）、**Bob** `Task 147f4530-bb5b-43f8-a36c-4dbcc0f5affb created`（`07:45:38`）；`agent_action` `6` 筆。
+- **已執行放量（`50` → 動態上限 `384`，未手跑採集）**：
+  - 備份 Mac mini `/Users/vin/archon-harvester/.env` 至 `/Users/vin/archon-harvester/backups/env-before-384-20270101`（`0600`、`450B`）。
+  - 移除 `HARVESTER_MAX_TOTAL_JOBS=50`（保留 `0600`、`422B`；`CRAWLER_104_AREA_CODES` 與 `HARVESTER_AUTO_REPLAY=true` 不變）。
+  - 實機載入器驗證（`trial-c100b8bf`，未觸發採集）：`keywords_count=4 limit=32 max_pages=3 max_total=384`。
+- **下一步自然觀察（未驗邊界）**：
+  1. **`2027-01-02 07:21`**：首次以 `384` 上限自然觸發，重點核對 `launchd.err` 實際完工時間、是否觸發 `403 / 429`、ingest/downstream 與 Supabase `archon_logs`。
+  2. **`2027-01-03 09:00`（週日）**：`local.archon.weekly-audit-dispatch` 首次自然觸發。
+
 ## 104 交接與回切
 
 以下是初次交接及回切程序。現有 mini 已接手，日常觀察不重做切換。
