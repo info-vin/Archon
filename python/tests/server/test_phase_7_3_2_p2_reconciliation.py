@@ -49,8 +49,24 @@ async def test_9_plus_1_plus_20_failure_closure_and_cross_day_resume(
     async def _fake_generate_llm(self: Any, prompt_name: str, **_kwargs: Any) -> str:
         prompts.append(prompt_name)
         if prompt_name == "ALICE_HYDE_BASELINE":
+            await TokenUsageService.log_usage(
+                request_id=f"req-hyde-{len(prompts)}",
+                model=get_model_path("DEFAULT_TEXT"),
+                provider="gemini",
+                input_tokens=80,
+                output_tokens=20,
+                context_type=f"lead_evaluator_{prompt_name}",
+            )
             return "HyDE baseline"
         if prompt_name == "ALICE_INFER_NEED":
+            await TokenUsageService.log_usage(
+                request_id=f"req-need-{len(prompts)}",
+                model=get_model_path("DEFAULT_TEXT"),
+                provider="gemini",
+                input_tokens=50,
+                output_tokens=10,
+                context_type=f"lead_evaluator_{prompt_name}",
+            )
             return "Automate manual workflow"
         title = _kwargs["format_kwargs"]["title"]
         url_key = title.split("::")[-1] if "::" in title else title
@@ -110,7 +126,16 @@ async def test_9_plus_1_plus_20_failure_closure_and_cross_day_resume(
         patch("src.server.services.scheduler_service.scheduler_service", mock_scheduler),
         patch("src.server.services.stats.StatsService.add_agent_action_log", AsyncMock()),
     ):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        asgi = httpx.ASGITransport(app=app)
+        block_audit_once = {"flag": True}
+
+        async def _day1_audit_503_handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/internal/leads/run-audit/") and block_audit_once["flag"]:
+                block_audit_once["flag"] = False
+                return httpx.Response(503, json={"detail": "transient audit unavailable"})
+            return await asgi.handle_async_request(request)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_day1_audit_503_handler), base_url="http://testserver") as client:
             journal = HarvestJournal(journal_path)
             with pytest.raises(httpx.HTTPStatusError) as exc_info:
                 await run_harvester(cfg, crawler=crawler, http_client=client, journal=journal)
@@ -179,10 +204,30 @@ async def test_partial_persist_saves_qualified_and_triggers_downstream_once(
     db = InMemorySupabase()
     jobs = [make_job(i, title=f"AI Engineer::j{i}") for i in range(10)]
 
+    hyde_seq = {"n": 0}
+
     async def _fake_generate_llm(self: Any, prompt_name: str, **_kwargs: Any) -> str:
         if prompt_name == "ALICE_HYDE_BASELINE":
+            hyde_seq["n"] += 1
+            await TokenUsageService.log_usage(
+                request_id=f"req-partial-hyde-{hyde_seq['n']}",
+                model=get_model_path("DEFAULT_TEXT"),
+                provider="gemini",
+                input_tokens=80,
+                output_tokens=20,
+                context_type=f"lead_evaluator_{prompt_name}",
+            )
             return "HyDE"
         if prompt_name == "ALICE_INFER_NEED":
+            hyde_seq["n"] += 1
+            await TokenUsageService.log_usage(
+                request_id=f"req-partial-need-{hyde_seq['n']}",
+                model=get_model_path("DEFAULT_TEXT"),
+                provider="gemini",
+                input_tokens=50,
+                output_tokens=10,
+                context_type=f"lead_evaluator_{prompt_name}",
+            )
             return "Need AI"
         title = _kwargs["format_kwargs"]["title"]
         url_key = title.split("::")[-1]
@@ -240,23 +285,26 @@ async def test_partial_persist_saves_qualified_and_triggers_downstream_once(
     ):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
             journal = HarvestJournal(journal_path)
-            with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                await run_harvester(cfg, crawler=crawler, http_client=client, journal=journal)
-            assert exc_info.value.response.status_code == 503
+            res = await run_harvester(cfg, crawler=crawler, http_client=client, journal=journal)
             journal.db.close()
 
             assert len(db.leads) == 2
             assert sum(1 for r in db.receipt_items.values() if r["item_status"] == "saved") == 2
             assert sum(1 for r in db.receipt_items.values() if r["item_status"] == "rejected") == 7
             assert sum(1 for r in db.receipt_items.values() if r["item_status"] == "failed") == 1
-
-            journal2 = HarvestJournal(journal_path)
-            res = await run_harvester(cfg, crawler=crawler, http_client=client, journal=journal2)
-            journal2.db.close()
             assert res["status"] == "completed_with_failures"
             assert res["saved"] == 2
             assert res["failed"] == 1
             assert res["downstream_triggered"] is True
+            assert mock_scheduler.trigger_lead_downstream_events.call_count == 1
+
+            journal2 = HarvestJournal(journal_path)
+            res2 = await run_harvester(cfg, crawler=crawler, http_client=client, journal=journal2)
+            journal2.db.close()
+            assert res2["status"] == "completed_with_failures"
+            assert res2["saved"] == 2
+            assert res2["failed"] == 1
+            assert res2["downstream_triggered"] is True
             assert len(db.leads) == 2
             assert mock_scheduler.trigger_lead_downstream_events.call_count == 1
 

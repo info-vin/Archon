@@ -8,9 +8,11 @@ import httpx
 
 from scripts.harvester_config import DEFAULT_INGEST_TIMEOUT_SECS
 from scripts.harvester_receipts import (
+    fetch_run_audit,
     validate_live_post_success,
     validate_receipt_items_list,
     validate_receipt_response,
+    validate_run_audit_batch_parity,
 )
 from src.server.auth.internal_auth import DOWNSTREAM_BATCH_ID, INTERNAL_HEADER, RECEIPT_PROTOCOL_VERSION
 
@@ -70,14 +72,18 @@ def _reconcile_completed_batch(
     journal.received(batch["id"], validated)
 
 
-def _reconcile_failed_batch(
+async def _reconcile_failed_batch(
     journal: HarvestJournal,
     batch: dict[str, Any],
     body: dict[str, Any],
     expected_jobs: list[dict[str, Any]] | None,
     *,
     allow_failed_closure: bool,
-) -> None:
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    timeout_secs: float,
+) -> dict[str, Any]:
     action = batch["action"]
     if not allow_failed_closure:
         journal.mark_replay_blocked(batch["id"])
@@ -86,8 +92,10 @@ def _reconcile_failed_batch(
         journal.mark_replay_blocked(batch["id"])
         raise RuntimeError(f"Action {action} failed; manual reconciliation required")
     assert expected_jobs is not None
-    checked_items = []
     items_raw = body.get("items")
+    if items_raw is None:
+        journal.mark_replay_blocked(batch["id"])
+        raise RuntimeError("Batch failed without complete per-item audit; manual reconciliation required")
     try:
         validated = validate_receipt_response(
             action,
@@ -96,23 +104,13 @@ def _reconcile_failed_batch(
             expected_status="failed",
             expected_jobs=expected_jobs,
         )
-        if items_raw is not None:
-            checked_items = validate_receipt_items_list(
-                items_raw, expected_jobs, expected_response=validated
-            )
+        checked_items = validate_receipt_items_list(
+            items_raw, expected_jobs, expected_response=validated
+        )
     except ValueError as exc:
         journal.mark_replay_blocked(batch["id"])
         raise RuntimeError(f"Batch failed receipt validation error: {exc}") from exc
     model_usage = validated.get("model_usage")
-    is_manual_approved = (
-        validated.get("reconciled_manually") is True
-        and isinstance(model_usage, dict)
-        and model_usage.get("manual_audit") is True
-        and model_usage.get("usage_confirmed") is True
-    )
-    if items_raw is None and not is_manual_approved:
-        journal.mark_replay_blocked(batch["id"])
-        raise RuntimeError("Batch failed without per-item audit or manual approval; manual reconciliation required")
     if (
         validated.get("has_unknown_side_effect") is not False
         or not isinstance(model_usage, dict)
@@ -121,7 +119,81 @@ def _reconcile_failed_batch(
     ):
         journal.mark_replay_blocked(batch["id"])
         raise RuntimeError("Batch failed with unknown side effects or charges; manual reconciliation required")
+    try:
+        audit_body = await fetch_run_audit(
+            client,
+            base_url=base_url,
+            headers=headers,
+            run_id=batch["run_id"],
+            timeout_secs=timeout_secs,
+        )
+        validate_run_audit_batch_parity(
+            audit_body,
+            run_id=batch["run_id"],
+            batch_id=batch["batch_id"],
+            terminal_status="failed",
+            expected_inner="failed",
+            jobs=expected_jobs,
+            validated_resp=validated,
+            checked_items=checked_items,
+        )
+    except Exception:
+        journal.mark_replay_blocked(batch["id"])
+        raise
     journal.received_failed(batch["id"], validated)
+    return validated
+
+
+async def try_close_verified_failed_batch_on_503(
+    journal: HarvestJournal,
+    client: httpx.AsyncClient,
+    *,
+    api_url: str,
+    internal_token: str,
+    batch_pk: int,
+    run_id: str,
+    batch_id: str,
+    expected_jobs: list[dict[str, Any]],
+    timeout_secs: float = DEFAULT_INGEST_TIMEOUT_SECS,
+) -> dict[str, Any] | None:
+    """On live ingest HTTP 503, read-only verify receipt-status + run-audit; close locally only if provably terminal failed with zero unknown side effects."""
+    base_url = api_url.rstrip("/")
+    headers = {INTERNAL_HEADER: internal_token}
+    try:
+        resp = await client.post(
+            f"{base_url}/internal/leads/receipt-status",
+            json={"action": "ingest", "run_id": run_id, "batch_id": batch_id, "jobs": expected_jobs},
+            headers=headers,
+            timeout=timeout_secs,
+        )
+        if resp.status_code != 200:
+            journal.mark_replay_blocked(batch_pk)
+            return None
+        body = resp.json()
+        if (
+            not isinstance(body, dict)
+            or body.get("protocol_version") != RECEIPT_PROTOCOL_VERSION
+            or body.get("action") != "ingest"
+            or body.get("run_id") != run_id
+            or body.get("batch_id") != batch_id
+            or body.get("status") != "failed"
+        ):
+            journal.mark_replay_blocked(batch_pk)
+            return None
+        return await _reconcile_failed_batch(
+            journal,
+            {"id": batch_pk, "action": "ingest", "run_id": run_id, "batch_id": batch_id},
+            body,
+            expected_jobs,
+            allow_failed_closure=True,
+            client=client,
+            base_url=base_url,
+            headers=headers,
+            timeout_secs=timeout_secs,
+        )
+    except Exception:
+        journal.mark_replay_blocked(batch_pk)
+        return None
 
 
 async def reconcile_unresolved_posts(
@@ -179,8 +251,16 @@ async def reconcile_unresolved_posts(
             if status == "completed":
                 _reconcile_completed_batch(journal, batch, body, expected_jobs)
             elif status == "failed":
-                _reconcile_failed_batch(
-                    journal, batch, body, expected_jobs, allow_failed_closure=allow_failed_closure
+                await _reconcile_failed_batch(
+                    journal,
+                    batch,
+                    body,
+                    expected_jobs,
+                    allow_failed_closure=allow_failed_closure,
+                    client=client,
+                    base_url=base_url,
+                    headers=headers,
+                    timeout_secs=timeout_secs,
                 )
             elif status == "pending":
                 journal.mark_replay_blocked(batch["id"])

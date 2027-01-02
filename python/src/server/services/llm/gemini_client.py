@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from google import genai
@@ -10,6 +11,8 @@ from ...config.logfire_config import get_logger
 from ...utils.retry_utils import retry_with_backoff
 
 logger = get_logger(__name__)
+
+DEFAULT_GEMINI_CALL_TIMEOUT_SECS = 120.0
 
 
 async def get_gemini_api_keys() -> list[str]:
@@ -31,11 +34,14 @@ async def generate_content_with_fallback(
     initial_delay: float = 1.0,
     client_cls: Any = genai.Client,
     context_label: str = "GeminiClient",
+    timeout_secs: float | None = DEFAULT_GEMINI_CALL_TIMEOUT_SECS,
 ) -> Any:
-    """Generate content trying each Gemini key in order and surfacing errors cleanly."""
+    """Generate content trying each Gemini key in order with per-attempt timeout."""
     keys = candidate_keys if candidate_keys is not None else await get_gemini_api_keys()
     if not keys:
         raise ValueError("GEMINI_API_KEY and GOOGLE_API_KEY missing.")
+    if timeout_secs is not None and timeout_secs <= 0:
+        raise ValueError(f"timeout_secs must be positive, got {timeout_secs!r}")
 
     last_error: Exception | None = None
     for idx, api_key in enumerate(keys):
@@ -46,10 +52,16 @@ async def generate_content_with_fallback(
             kwargs: dict[str, Any] = {"model": model, "contents": contents}
             if config is not None:
                 kwargs["config"] = config
-            return await active_client.aio.models.generate_content(**kwargs)
+            coro = active_client.aio.models.generate_content(**kwargs)
+            if timeout_secs is not None:
+                return await asyncio.wait_for(coro, timeout=timeout_secs)
+            return await coro
 
         try:
             return await _call_gemini()
+        except TimeoutError:
+            logger.error(f"{context_label}: Key #{idx + 1} timed out; aborting without retry or key fallback (unknown billing).")
+            raise
         except Exception as err:
             last_error = err
             if idx < len(keys) - 1:

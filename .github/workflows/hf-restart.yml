@@ -4,7 +4,7 @@ run-name: "HF Restart (${{ inputs.trigger_id || github.event_name }})"
 
 on:
   schedule:
-    # 每天台灣時間 07:21 啟動 (UTC 23:21)
+    # 每天台灣時間 07:21 啟動 (UTC 23:21)；若 mini dispatch 已成功則由 guard 略過重複重啟，僅保留故障備援
     - cron: '21 23 * * *'
   workflow_dispatch:
     inputs:
@@ -14,17 +14,40 @@ on:
         type: string
         default: ''
 
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: hf-restart-space
+  cancel-in-progress: false
+
 jobs:
   manage-space:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Prior Successful Restart Today
+        id: restart-guard
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          HF_SPACE_URL: https://chiawei6-myrmidon.hf.space
+        run: python3 scripts/hf_restart_guard.py
+
       - name: Perform Action
+        if: steps.restart-guard.outputs.should_restart == 'true'
         run: |
           USERNAME="chiawei6"
           SPACE_NAME="myrmidon"
           ACTION="restart"
 
-          echo "Attempting to $ACTION the space $USERNAME/$SPACE_NAME..."
+          echo "Attempting to $ACTION the space $USERNAME/$SPACE_NAME (reason=${{ steps.restart-guard.outputs.reason }})..."
 
           RESPONSE=$(curl -s -o response.txt -w "%{http_code}" -X POST \
             "https://huggingface.co/api/spaces/$USERNAME/$SPACE_NAME/$ACTION" \
@@ -32,7 +55,7 @@ jobs:
 
           cat response.txt
           echo ""
-          
+
           if [ "$RESPONSE" == "200" ] || [ "$RESPONSE" == "201" ] || [ "$RESPONSE" == "202" ]; then
             echo "Successfully executed $ACTION."
           else
@@ -41,6 +64,7 @@ jobs:
           fi
 
       - name: Catch Up Missed Telegram Updates After Wakeup
+        if: steps.restart-guard.outputs.should_restart == 'true'
         continue-on-error: true
         env:
           TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}

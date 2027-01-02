@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
@@ -275,6 +276,42 @@ def has_grounded_evidence_pack(
     return False
 
 
+def _build_evidence_context(
+    task_desc: str,
+    verified_sources: list[dict[str, Any]],
+    rag_sources: list[dict[str, Any]],
+    website_summary: dict[str, str] | None,
+    style_constraints: str,
+    target_company_name: str | None,
+) -> tuple[str, list[str], bool]:
+    from ..report_facts import _alias_matches_text, extract_company_aliases, extract_short_company_names
+
+    blocks: list[str] = [task_desc]
+    blocks.extend(f"\n[RAG ({src['source_id']})]: {src['summary']}\n" for src in verified_sources)
+    blocks.extend(f"\n[RAG ({hit['source_id']})]: {hit['content']}\n" for hit in rag_sources)
+    if website_summary:
+        blocks.append(f"\n[官網實證摘要 ({website_summary['url']})]: {website_summary['snippet']}")
+    generic_titles = {"daily market intelligence", "目標企業", "leads", "untitled"}
+    clean_target = str(target_company_name or "").strip()
+    target_aliases: list[str] = (
+        extract_company_aliases(clean_target)
+        if clean_target and clean_target.lower() not in generic_titles and not clean_target.lower().startswith("daily market intelligence")
+        else []
+    )
+    for alias in extract_short_company_names(task_desc):
+        if alias.lower() not in {a.lower() for a in target_aliases}:
+            target_aliases.append(alias)
+    evidence_text = "\n".join([str(s.get("summary") or "") for s in verified_sources] + [str(h.get("content") or "") for h in rag_sources])
+    has_target = _is_valid_website_summary(website_summary) or (
+        bool(target_aliases) and bool(evidence_text.strip()) and any(_alias_matches_text(a, evidence_text, group_aliases=target_aliases) for a in target_aliases)
+    )
+    if (verified_sources or rag_sources) and not has_target:
+        blocks.append("\n[證據邊界註記]: 上述 RAG 片段屬於參考工程案例，並非目標企業自身揭露數據；撰寫時須明標為參考案例，禁止冒充為目標企業既定事實。\n")
+    if style_constraints:
+        blocks.append(f"\n[BRAND VOICE CONSTRAINTS]:\n{style_constraints}\n")
+    return "".join(blocks).strip(), target_aliases, has_target
+
+
 async def collect_grounded_research_evidence(
     task_desc: str,
     *,
@@ -296,7 +333,9 @@ async def collect_grounded_research_evidence(
     rag_sources: list[dict[str, Any]] = []
     if rag_query:
         try:
-            success, rag_res = await RAGService(supabase_client).perform_rag_query(query=rag_query, match_count=5, min_score=0.15)
+            success, rag_res = await asyncio.wait_for(
+                RAGService(supabase_client).perform_rag_query(query=rag_query, match_count=5, min_score=0.15), timeout=30.0
+            )
             if success:
                 rag_sources = extract_verified_rag_sources(rag_res)
         except Exception as rag_err:
@@ -304,69 +343,31 @@ async def collect_grounded_research_evidence(
 
     style_constraints = ""
     try:
-        style_constraints = await LibrarianService(supabase_client).get_style_constraints(category="marketing")
+        style_constraints = await asyncio.wait_for(LibrarianService(supabase_client).get_style_constraints(category="marketing"), timeout=20.0)
     except Exception as style_err:
         logger.warning("BlogEvidence: Failed to retrieve style constraints: %s", style_err)
 
     checked_source_ids = extract_candidate_source_ids(task_data)
     verified_sources = verify_source_ids_in_db(supabase_client, checked_source_ids)
-
     website_summary: dict[str, str] | None = None
     if website_url and is_official_company_website(website_url):
         snippet = (await _fetch_company_website_snippet(website_url) or "").strip()
         if snippet:
             website_summary = {"url": website_url, "snippet": snippet}
 
-    blocks: list[str] = [task_desc]
-    for src in verified_sources:
-        blocks.append(f"\n[RAG ({src['source_id']})]: {src['summary']}\n")
-    for hit in rag_sources:
-        blocks.append(f"\n[RAG ({hit['source_id']})]: {hit['content']}\n")
-    if website_summary:
-        blocks.append(f"\n[官網實證摘要 ({website_summary['url']})]: {website_summary['snippet']}")
-    from ..report_facts import _alias_matches_text, extract_company_aliases, extract_short_company_names
-
-    generic_titles = {"daily market intelligence", "目標企業", "leads", "untitled"}
-    clean_target = str(target_company_name or "").strip()
-    target_aliases: list[str] = []
-    if clean_target and clean_target.lower() not in generic_titles and not clean_target.lower().startswith("daily market intelligence"):
-        target_aliases.extend(extract_company_aliases(clean_target))
-    for alias in extract_short_company_names(task_desc):
-        if alias.lower() not in {a.lower() for a in target_aliases}:
-            target_aliases.append(alias)
-
-    evidence_text = "\n".join(
-        [str(s.get("summary") or "") for s in verified_sources] + [str(h.get("content") or "") for h in rag_sources]
+    full_context, target_aliases, has_target_company_evidence = _build_evidence_context(
+        task_desc, verified_sources, rag_sources, website_summary, style_constraints, target_company_name
     )
-    has_target_company_evidence = _is_valid_website_summary(website_summary) or (
-        bool(target_aliases)
-        and bool(evidence_text.strip())
-        and any(_alias_matches_text(alias, evidence_text, group_aliases=target_aliases) for alias in target_aliases)
-    )
-    if (verified_sources or rag_sources) and not has_target_company_evidence:
-        blocks.append(
-            "\n[證據邊界註記]: 上述 RAG 片段屬於參考工程案例，並非目標企業自身揭露數據；"
-            "撰寫時須明標為參考案例，禁止冒充為目標企業既定事實。\n"
-        )
-    if style_constraints:
-        blocks.append(f"\n[BRAND VOICE CONSTRAINTS]:\n{style_constraints}\n")
-
     bundle: dict[str, Any] = {
-        "rag_sources": rag_sources,
-        "verified_sources": verified_sources,
-        "checked_source_ids": checked_source_ids,
-        "website_summary": website_summary,
-        "style_constraints": style_constraints,
+        "rag_sources": rag_sources, "verified_sources": verified_sources, "checked_source_ids": checked_source_ids,
+        "website_summary": website_summary, "style_constraints": style_constraints,
         "data_shape": _resolve_evidence_data_shape(task_data, verified_sources, rag_sources),
-        "target_company_aliases": target_aliases,
-        "has_target_company_evidence": has_target_company_evidence,
-        "full_context": "".join(blocks).strip(),
+        "target_company_aliases": target_aliases, "has_target_company_evidence": has_target_company_evidence,
+        "full_context": full_context,
     }
-    grounded = has_grounded_evidence_pack(task_data or {}, bundle["full_context"], evidence_bundle=bundle)
+    grounded = has_grounded_evidence_pack(task_data or {}, full_context, evidence_bundle=bundle)
     bundle["is_grounded"] = grounded
     bundle["skip_reason"] = (
-        None
-        if grounded
-        else ("unverified_or_missing_source_id_and_no_rag_or_website_evidence" if checked_source_ids else "no_verified_rag_source_or_official_website_summary")
+        None if grounded else ("unverified_or_missing_source_id_and_no_rag_or_website_evidence" if checked_source_ids else "no_verified_rag_source_or_official_website_summary")
     )
     return bundle

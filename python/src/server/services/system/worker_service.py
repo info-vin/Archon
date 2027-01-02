@@ -26,6 +26,8 @@ class WorkerService:
         self.poll_interval = float(settings.get_setting("WORKER_POLL_INTERVAL") or 5.0)
         self._running = False
         self._task: asyncio.Task[Any] | None = None
+        self._active_tasks: set[asyncio.Task[Any]] = set()
+        self._active_task_ids: set[str] = set()
         # Phase 5.1.1 Milestone 3.2: Semaphore concurrency protection
         self._semaphore = asyncio.Semaphore(max_concurrent_tasks)
 
@@ -45,7 +47,7 @@ class WorkerService:
         )
 
     async def stop(self) -> None:
-        """Stop the background worker loop"""
+        """Stop the background worker loop and gracefully cancel/drain in-flight tasks."""
         self._running = False
         if self._task:
             self._task.cancel()
@@ -53,6 +55,14 @@ class WorkerService:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        pending = [t for t in list(self._active_tasks) if not t.done()]
+        if pending:
+            for t in pending:
+                t.cancel()
+            try:
+                await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout=10.0)
+            except TimeoutError:
+                logger.warning("Worker Service stop timed out waiting for %d active task(s) to cancel", len(pending))
         logger.info("🛑 Worker Service stopped")
 
     async def _run_loop(self) -> None:
@@ -136,14 +146,22 @@ class WorkerService:
                     logger.info(f"⚙️ Worker executing task {task_id} for agent {agent_id}")
                     # We call run_agent_task with immediate=True to bypass enqueuing
                     await agent_service.run_agent_task(task_id=task_id, agent_id=agent_id, immediate=True)
+                except asyncio.CancelledError:
+                    logger.warning("Worker task %s cancelled during shutdown", task_id)
+                    raise
                 except Exception as e:
-                    logger.error(f"Worker failed to execute task {task_id}: {e}")
+                    logger.error(f"Worker failed to execute task {task_id}: {e}", exc_info=True)
                     await task_service.update_task(task_id, {"status": "failed"})
+                finally:
+                    self._active_task_ids.discard(task_id)
 
         from src.server.services.scheduler.utils import normalize_agent_identity
 
         for task in tasks:
             task_id = task["id"]
+            if task_id in self._active_task_ids:
+                logger.info("Worker skipping task %s already active in this worker instance", task_id)
+                continue
             raw_agent = task.get("assignee_id") or task.get("assignee")
 
             if not raw_agent:
@@ -155,8 +173,11 @@ class WorkerService:
             # 2. Mark as processing synchronously to prevent other workers from picking it up
             await task_service.update_task(task_id, {"status": TaskStatusEnum.PROCESSING})
 
-            # Fire and forget concurrent execution bounded by the Semaphore
-            asyncio.create_task(_execute_with_semaphore(task_id, agent_id))
+            # Track concurrent execution bounded by the Semaphore so stop() can drain cleanly
+            self._active_task_ids.add(task_id)
+            bg_task = asyncio.create_task(_execute_with_semaphore(task_id, agent_id))
+            self._active_tasks.add(bg_task)
+            bg_task.add_done_callback(self._active_tasks.discard)
 
 
 worker_service = WorkerService()

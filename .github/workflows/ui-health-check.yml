@@ -4,13 +4,19 @@ on:
   push:
     branches: [ feat/twins ]
   schedule:
-    # 每小時第 17 分執行一次 (UTC 與台灣時間皆為 xx:17，避開整點負載)
+    # 每小時第 17 分執行一次 (UTC 與台灣時間皆為 xx:17，避開整點負載)。
+    # 注意：GitHub Actions schedule 屬 best-effort，外部排程延遲或漏觸發無法單靠 workflow 消除。
     - cron: '17 * * * *'
   workflow_dispatch: # 允許手動觸發
+
+concurrency:
+  group: ui-health-check
+  cancel-in-progress: false
 
 jobs:
   health-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     env:
       TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
       TELEGRAM_TO: ${{ secrets.TELEGRAM_TO }}
@@ -18,23 +24,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          version: "latest"
-
-      - name: Set up Python
-        working-directory: ./python
-        run: uv python install 3.12
-
-      - name: Install dependencies
-        working-directory: ./python
-        run: uv sync --group all
-
       - name: Run Web Health Check
-        working-directory: ./python
-        run: |
-          PYTHONPATH=$PYTHONPATH:$(pwd)/src uv run python ../scripts/web_health_check.py
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: python3 scripts/web_health_check.py
 
       - name: Send Telegram Notification on Failure
         if: failure() && env.TELEGRAM_TOKEN != '' && env.TELEGRAM_TO != ''
@@ -48,5 +42,5 @@ jobs:
             - Repository: ${{ github.repository }}
             - Action Run URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
             - Event: ${{ github.event_name }}
-            
+
             Please check Vercel deployments and backend status immediately.

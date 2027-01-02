@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException
@@ -20,7 +21,8 @@ from .lead_receipt_validation import (
     is_manual_reconciled_receipt,
     is_non_bool_int,
     is_non_empty_str,
-    is_valid_nonneg_cost,
+    parse_nonneg_cost_decimal,
+    quantize_cost_usd,
     validate_failed_items_contract,
     validate_model_usage_summary,
 )
@@ -171,11 +173,12 @@ def _audit_token_usage_rows(
         else:
             req_counts[req_id] = req_counts.get(req_id, 0) + 1
             req_batches.setdefault(req_id, set()).add(bid_key)
-        st = batch_stats.setdefault(bid_key, {"calls": 0, "cost": 0.0, "in_tok": 0, "out_tok": 0}) if bid_key is not None else None
-        if not is_valid_nonneg_cost(u.get("cost_usd")):
+        st = batch_stats.setdefault(bid_key, {"calls": 0, "cost": Decimal("0"), "in_tok": 0, "out_tok": 0}) if bid_key is not None else None
+        row_cost = parse_nonneg_cost_decimal(u.get("cost_usd"))
+        if row_cost is None:
             _add_reason("null_or_invalid_token_cost", u_bid)
         elif st is not None:
-            st["cost"] += float(u["cost_usd"])
+            st["cost"] += row_cost
         in_tok, out_tok, tot_tok = u.get("input_tokens"), u.get("output_tokens"), u.get("total_tokens")
         if not is_non_bool_int(in_tok) or in_tok < 0 or not is_non_bool_int(out_tok) or out_tok < 0 or (
             tot_tok is not None and (not is_non_bool_int(tot_tok) or tot_tok != in_tok + out_tok)
@@ -242,16 +245,10 @@ def _validate_batch_audit_integrity(
     if r_status == "failed" and resp.get("has_unknown_side_effect") is not False:
         reasons.append(f"unknown_side_effect:{bid}")
     if r_status == "failed" or "model_usage" in resp:
-        reasons.extend(
-            validate_model_usage_summary(
-                bid,
-                mu,
-                batch_stats,
-                require_complete=(r_status == "failed"),
-                is_manual=is_manual,
-                declared_manual_flag=declared_manual,
-            )
-        )
+        reasons.extend(validate_model_usage_summary(
+            bid, mu, batch_stats, require_complete=(r_status == "failed"),
+            is_manual=is_manual, declared_manual_flag=declared_manual,
+        ))
     if len(batch_items) != received:
         return [*reasons, f"missing_or_incomplete_items:{bid}"]
     seen_indices: set[int] = set()
@@ -354,7 +351,7 @@ async def build_run_reconciliation_report(
     unconfirmed_reasons.extend(usage_reasons)
 
     audited_receipts: list[dict[str, Any]] = []
-    empty_stats = {"calls": 0, "cost": 0.0, "in_tok": 0, "out_tok": 0}
+    empty_stats: dict[str, Any] = {"calls": 0, "cost": Decimal("0"), "in_tok": 0, "out_tok": 0}
     for rec in ingest_receipts:
         bid = str(rec.get("batch_id") or "")
         b_stats = batch_stats_map.get(bid, empty_stats)
@@ -366,15 +363,15 @@ async def build_run_reconciliation_report(
         b_confirmed = not b_reasons
         audited_receipts.append({
             **rec, "usage_confirmed": b_confirmed, "unconfirmed_reasons": b_reasons,
-            "cost_usd": round(b_stats["cost"], 6) if b_confirmed else None,
+            "cost_usd": quantize_cost_usd(b_stats["cost"]) if b_confirmed else None,
         })
 
     if not ingest_receipts and (items or usage_rows):
         unconfirmed_reasons.append("missing_ingest_receipts")
 
     usage_confirmed = not unconfirmed_reasons
-    raw_cost = sum(float(u["cost_usd"]) for u in usage_rows if is_valid_nonneg_cost(u.get("cost_usd")))
-    token_cost_usd: float | None = round(raw_cost, 6) if usage_confirmed else None
+    raw_cost = sum((c for u in usage_rows if (c := parse_nonneg_cost_decimal(u.get("cost_usd"))) is not None), Decimal("0"))
+    token_cost_usd: float | None = quantize_cost_usd(raw_cost) if usage_confirmed else None
     total_input_tokens = sum(u["input_tokens"] for u in usage_rows if is_non_bool_int(u.get("input_tokens")) and u["input_tokens"] >= 0)
     total_output_tokens = sum(u["output_tokens"] for u in usage_rows if is_non_bool_int(u.get("output_tokens")) and u["output_tokens"] >= 0)
 

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import math
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, TypeGuard
 
 # Matches public.token_usage.cost_usd numeric(10,6) in migration/0.2.3/02_schema_features.sql.
 COST_DECIMAL_PLACES = 6
-COST_TOLERANCE_USD = 10.0 ** (-COST_DECIMAL_PLACES)
+COST_QUANTUM_USD = Decimal(10) ** (-COST_DECIMAL_PLACES)
+COST_TOLERANCE_USD = COST_QUANTUM_USD
 
 REQUIRED_MODEL_USAGE_KEYS = (
     "total_calls",
@@ -41,13 +42,41 @@ def is_non_bool_int(val: Any) -> TypeGuard[int]:
     return isinstance(val, int) and not isinstance(val, bool)
 
 
+def parse_nonneg_cost_decimal(val: Any) -> Decimal | None:
+    """Parse a finite non-negative numeric cost into exact Decimal (no binary float drift)."""
+    if isinstance(val, bool) or not isinstance(val, (int, float, Decimal)):
+        return None
+    if isinstance(val, Decimal):
+        if not val.is_finite() or val < 0:
+            return None
+        return val + Decimal("0")
+    if isinstance(val, int):
+        return Decimal(val) if val >= 0 else None
+    if not math.isfinite(val) or val < 0.0:
+        return None
+    try:
+        parsed = Decimal(str(val))
+    except InvalidOperation:
+        return None
+    return (parsed + Decimal("0")) if parsed.is_finite() and parsed >= 0 else None
+
+
 def is_valid_nonneg_cost(val: Any) -> bool:
-    return (
-        not isinstance(val, bool)
-        and isinstance(val, (int, float, Decimal))
-        and math.isfinite(float(val))
-        and float(val) >= 0.0
-    )
+    return parse_nonneg_cost_decimal(val) is not None
+
+
+def quantize_cost_usd(val: Decimal) -> float:
+    """Quantize an exact Decimal USD total to DB numeric(10,6) precision (half away from zero)."""
+    return float(val.quantize(COST_QUANTUM_USD, rounding=ROUND_HALF_UP))
+
+
+def costs_within_tolerance(expected: Any, actual: Any) -> bool:
+    """Compare two non-negative USD costs with exact Decimal absolute tolerance (<= 1 microdollar, no rel_tol)."""
+    d_expected = parse_nonneg_cost_decimal(expected)
+    d_actual = parse_nonneg_cost_decimal(actual)
+    if d_expected is None or d_actual is None:
+        return False
+    return abs(d_expected - d_actual) <= COST_TOLERANCE_USD
 
 
 def is_manual_reconciled_receipt(resp: dict[str, Any]) -> bool:
@@ -81,9 +110,13 @@ def validate_model_usage_summary(
             if req_key not in mu:
                 out.append(f"missing_batch_usage_{req_key}:{bid}")
 
-    if "usage_confirmed" in mu:
-        if not isinstance(mu["usage_confirmed"], bool) or mu["usage_confirmed"] is not True:
-            out.append(f"unconfirmed_batch_usage:{bid}")
+    unconfirmed_flag = (
+        ("usage_confirmed" in mu and (not isinstance(mu["usage_confirmed"], bool) or mu["usage_confirmed"] is not True))
+        or ("unconfirmed_reasons" in mu and (not isinstance(mu["unconfirmed_reasons"], list) or len(mu["unconfirmed_reasons"]) > 0))
+        or ("cost_status" in mu and mu["cost_status"] != "confirmed")
+    )
+    if unconfirmed_flag:
+        out.append(f"unconfirmed_batch_usage:{bid}")
 
     for key, expected, inv_code, mis_code in (
         ("total_calls", stats["calls"], "invalid_batch_usage_calls", "batch_usage_calls_mismatch"),
@@ -98,9 +131,10 @@ def validate_model_usage_summary(
                 out.append(f"{mis_code}:{bid}")
 
     if "cost_usd" in mu:
-        if not is_valid_nonneg_cost(mu["cost_usd"]):
+        mu_cost = parse_nonneg_cost_decimal(mu["cost_usd"])
+        if mu_cost is None:
             out.append(f"invalid_batch_usage_cost:{bid}")
-        elif not math.isclose(float(mu["cost_usd"]), stats["cost"], abs_tol=COST_TOLERANCE_USD):
+        elif not costs_within_tolerance(mu_cost, stats.get("cost")):
             out.append(f"batch_usage_cost_mismatch:{bid}")
 
     return out

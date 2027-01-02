@@ -69,6 +69,8 @@ def retry_with_backoff(
 
     # Create a custom retry condition combining type and content checks
     def custom_retry_condition(e: BaseException) -> bool:
+        if isinstance(e, TimeoutError):
+            return False
         if isinstance(e, retryable_exceptions) and isinstance(e, Exception):
             return _is_rate_limit_or_overloaded(e)
         return False

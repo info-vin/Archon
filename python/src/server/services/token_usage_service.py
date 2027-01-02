@@ -3,13 +3,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import NotRequired, TypedDict, cast
 
 from ..config.config import get_config
 from ..config.logfire_config import get_logger
 from .client_manager import get_supabase_client
-from .lead_receipt_validation import COST_DECIMAL_PLACES
+from .lead_receipt_validation import COST_QUANTUM_USD, parse_nonneg_cost_decimal, quantize_cost_usd
 
 logger = get_logger(__name__)
 
@@ -49,22 +49,27 @@ class ReceiptUsageTracker:
             self.unconfirmed_items[item_index] = f"{existing},{reason}"
 
     def has_unconfirmed_usage(self, item_index: int | None = None) -> bool:
-        if None in self.unconfirmed_items:
+        bad_cost = any(
+            parse_nonneg_cost_decimal(r.cost_usd) is None and (item_index is None or r.item_index in (None, item_index))
+            for r in self.records
+        )
+        if bad_cost or None in self.unconfirmed_items:
             return True
         return bool(self.unconfirmed_items) if item_index is None else (item_index in self.unconfirmed_items)
 
     def summary(self) -> dict[str, object]:
-        confirmed = not bool(self.unconfirmed_items)
-        reasons = sorted({p for v in self.unconfirmed_items.values() for p in v.split(",") if p})
+        reasons = {p for v in self.unconfirmed_items.values() for p in v.split(",") if p}
+        parsed = [parse_nonneg_cost_decimal(r.cost_usd) for r in self.records]
+        invalid_cost = any(c is None for c in parsed)
+        if invalid_cost:
+            reasons.add("invalid_record_cost")
+        confirmed = not bool(self.unconfirmed_items) and not invalid_cost
+        cost_usd = quantize_cost_usd(sum((c for c in parsed if c is not None), Decimal("0"))) if confirmed else None
         return {
-            "total_calls": len(self.records),
-            "input_tokens": sum(r.input_tokens for r in self.records),
-            "output_tokens": sum(r.output_tokens for r in self.records),
-            "total_tokens": sum(r.input_tokens + r.output_tokens for r in self.records),
-            "cost_usd": round(sum(r.cost_usd for r in self.records), COST_DECIMAL_PLACES) if confirmed else None,
-            "cost_status": "confirmed" if confirmed else "unknown",
-            "usage_confirmed": confirmed,
-            "unconfirmed_reasons": reasons,
+            "total_calls": len(self.records), "input_tokens": sum(r.input_tokens for r in self.records),
+            "output_tokens": sum(r.output_tokens for r in self.records), "total_tokens": sum(r.input_tokens + r.output_tokens for r in self.records),
+            "cost_usd": cost_usd, "cost_status": "confirmed" if confirmed else "unknown",
+            "usage_confirmed": confirmed, "unconfirmed_reasons": sorted(reasons),
         }
 
 
@@ -213,10 +218,10 @@ class TokenUsageService:
 
             cost = Decimal(0)
             if rates:
-                # (tokens / 1,000,000) * rate
+                # (tokens / 1,000,000) * rate, quantized to DB numeric(10,6)
                 input_cost = (Decimal(input_tokens) / Decimal(1_000_000)) * Decimal(rates["input"])
                 output_cost = (Decimal(output_tokens) / Decimal(1_000_000)) * Decimal(rates["output"])
-                cost = input_cost + output_cost
+                cost = (input_cost + output_cost).quantize(COST_QUANTUM_USD, rounding=ROUND_HALF_UP)
 
             supabase = get_supabase_client()
 
@@ -255,20 +260,11 @@ class TokenUsageService:
                 if db_ok:
                     scope.tracker.seen_request_ids.add(request_id)
                 if db_ok and rates_known:
-                    scope.tracker.records.append(
-                        ReceiptUsageRecord(
-                            request_id=request_id,
-                            model=model,
-                            provider=provider,
-                            input_tokens=input_tokens,
-                            output_tokens=output_tokens,
-                            cost_usd=float(cost),
-                            context_type=context_type,
-                            run_id=eff_run_id,
-                            batch_id=eff_batch_id,
-                            item_index=eff_item_index,
-                        )
-                    )
+                    scope.tracker.records.append(ReceiptUsageRecord(
+                        request_id=request_id, model=model, provider=provider,
+                        input_tokens=input_tokens, output_tokens=output_tokens, cost_usd=float(cost),
+                        context_type=context_type, run_id=eff_run_id, batch_id=eff_batch_id, item_index=eff_item_index,
+                    ))
                 elif not db_ok:
                     scope.tracker.mark_unconfirmed(eff_item_index, "token_usage_persist_failed")
 

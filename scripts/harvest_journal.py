@@ -225,6 +225,16 @@ class HarvestJournal(HarvestJournalIsolationMixin, HarvestJournalClosureMixin):
                 "UPDATE batches SET response=?, terminal_status='failed', replay_blocked=1 WHERE id=?",
                 (json.dumps(body), batch),
             )
+            day_row = self.db.execute("SELECT day FROM batches WHERE id=?", (batch,)).fetchone()
+            if day_row and day_row[0]:
+                target_day = day_row[0]
+                failed_rows = self.db.execute(
+                    "SELECT response FROM batches "
+                    "WHERE day=? AND action='ingest' AND response IS NOT NULL AND terminal_status='failed'",
+                    (target_day,),
+                ).fetchall()
+                failed_total = sum(int(json.loads(r[0]).get("failed", 0)) for r in failed_rows)
+                self.db.execute("UPDATE runs SET failed_count=? WHERE day=?", (failed_total, target_day))
 
     def record_downstream_receipt(self, payload: dict[str, Any], body: dict[str, Any]) -> None:
         """Record a server-verified completed trigger-downstream receipt locally without issuing a duplicate POST."""

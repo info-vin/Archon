@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -15,9 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from scripts.harvest_journal import HarvestJournal  # noqa: E402
 from scripts.harvester_receipts import validate_receipt_response  # noqa: E402
 from scripts.harvester_reconcile import reconcile_unresolved_posts  # noqa: E402
-from scripts.reconcile_lead_run import generate_reconciliation_sql  # noqa: E402
 
-from src.server.services.lead_receipts import compute_payload_hash  # noqa: E402
 from tests.server.p2_reconciliation_helpers import make_harvester_config, make_job  # noqa: E402
 
 
@@ -281,24 +278,20 @@ async def test_outer_items_validation_and_manual_audit_without_items(
         assert j.db.execute("SELECT replay_blocked, response IS NULL FROM batches").fetchone() == (1, 1)
         j.db.close()
 
-    sql = generate_reconciliation_sql(
-        run_id="run-1226-manual",
-        batch_id="batch-3",
-        payload_hash=compute_payload_hash(jobs),
-        urls=urls,
-        day="2026-12-26",
-        saved=0,
-        rejected=9,
-        skipped_existing=0,
-        failed=1,
-        failed_urls=[urls[9]],
-        failed_stage="verified_stage",
-        failed_error_code="verified_code",
-        manual_audit_confirmed=True,
-        usage_confirmed=True,
-    )
-    manual_json = json.loads(sql.split("response = '", 1)[1].split("'::jsonb", 1)[0])
-    jm = HarvestJournal(tmp_path / "manual_approved.sqlite3")
+    # Manual flag without items (0/10) must NEVER bypass per-item audit!
+    manual_bypass_json = {
+        "status": "failed",
+        "received": 10,
+        "saved": 0,
+        "rejected": 9,
+        "skipped_existing": 0,
+        "failed": 1,
+        "has_unknown_side_effect": False,
+        "failed_items": [{"item_index": 9, "url": urls[9], "has_unknown_side_effect": False}],
+        "model_usage": {"usage_confirmed": True, "manual_audit": True},
+        "reconciled_manually": True,
+    }
+    jm = HarvestJournal(tmp_path / "manual_bypass_blocked.sqlite3")
     jm.begin(cfg)
     jm.page("AI", 1)
     for i in range(10):
@@ -314,14 +307,14 @@ async def test_outer_items_validation_and_manual_audit_without_items(
                     "action": "ingest",
                     "run_id": "run-1226-manual",
                     "batch_id": "batch-3",
-                    "response": manual_json,
+                    "response": manual_bypass_json,
                     "items": None,
                 },
             )
         ),
         base_url="http://testserver",
     ) as client:
-        await reconcile_unresolved_posts(jm, "http://testserver", "test-only", http_client=client)
-    assert jm.failure_summary()["failed"] == 1
-    assert jm.totals() == {"received": 10, "saved": 0}
+        with pytest.raises(RuntimeError, match="without complete per-item audit"):
+            await reconcile_unresolved_posts(jm, "http://testserver", "test-only", http_client=client)
+    assert jm.db.execute("SELECT replay_blocked, response IS NULL FROM batches").fetchone() == (1, 1)
     jm.db.close()

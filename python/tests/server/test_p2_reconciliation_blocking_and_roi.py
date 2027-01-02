@@ -94,10 +94,32 @@ async def test_unknown_states_and_old_pending_remain_blocked(
                 failed_error_code="verified_error_code",
                 manual_audit_confirmed=True,
                 usage_confirmed=True,
+                item_audits=[
+                    {
+                        "item_index": 0,
+                        "source_job_url": unresolved[0]["urls"][0],
+                        "payload_hash": compute_payload_hash(canonical_jobs[0]),
+                        "item_status": "failed",
+                        "decision": "technical_failure",
+                        "stage": "verified_stage",
+                        "error_code": "verified_error_code",
+                        "has_unknown_side_effect": False,
+                        "model_calls": 1,
+                    }
+                ],
+                model_usage={
+                    "total_calls": 1,
+                    "input_tokens": 100,
+                    "output_tokens": 20,
+                    "total_tokens": 120,
+                    "cost_usd": 0.0001,
+                    "usage_confirmed": True,
+                },
             )
             assert "UPDATE public.lead_receipts" in sql_text
             assert f"AND payload_hash = '{unresolved[0]['payload_hash']}'" in sql_text
-            assert "AND status = 'pending'" in sql_text
+            assert "AND status = 'pending' AND response IS NULL" in sql_text
+            assert "INSERT INTO public.lead_receipt_items" in sql_text
 
     db.fail_lead_insert = True
     j2 = HarvestJournal(tmp_path / "unknown_se.sqlite3")
@@ -244,6 +266,28 @@ def test_cli_exit_code_for_completed_with_failures_and_reconcile_sql_contract(
         failed_error_code="verified_code",
         manual_audit_confirmed=True,
         usage_confirmed=True,
+        item_audits=[
+            {
+                "item_index": i,
+                "source_job_url": urls[i],
+                "payload_hash": compute_payload_hash(jobs[i]),
+                "item_status": "failed" if i == 9 else "rejected",
+                "decision": "technical_failure" if i == 9 else "rejected",
+                "stage": "verified_stage",
+                "error_code": "verified_code" if i == 9 else None,
+                "has_unknown_side_effect": False,
+                "model_calls": 1,
+            }
+            for i in range(10)
+        ],
+        model_usage={
+            "total_calls": 10,
+            "input_tokens": 1000,
+            "output_tokens": 200,
+            "total_tokens": 1200,
+            "cost_usd": 0.001,
+            "usage_confirmed": True,
+        },
     )
     assert "LIMIT 100" not in sql
     assert f"AND payload_hash = '{p_hash}'" in sql
@@ -273,4 +317,5 @@ def test_cli_exit_code_for_completed_with_failures_and_reconcile_sql_contract(
             failed_stage="verified_stage",
             failed_error_code="verified_code",
             manual_audit_confirmed=True,
+            usage_confirmed=True,
         )

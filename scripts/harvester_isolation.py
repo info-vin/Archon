@@ -225,7 +225,9 @@ async def resume_unsent_for_run(
     journal.attach_run(run_id)
 
     iso_batches = journal.verify_isolated_batches(run_id=run_id, day=journal.day)
-    if not iso_batches:
+    unresolved = journal.unresolved_batches()
+    has_closed_failed = journal.failure_summary()["failed_batches"] > 0
+    if not iso_batches and not unresolved and not has_closed_failed:
         raise RuntimeError(f"Run {run_id!r} has no explicitly isolated pending batch; refusing resume-unsent")
 
     should_wait = (http_client is None) if wait_for_ready is None else wait_for_ready
@@ -236,17 +238,24 @@ async def resume_unsent_for_run(
             http_client=http_client,
         )
 
-    if journal.unresolved_batches():
-        await reconcile_unresolved_posts(
-            journal,
-            api_url,
-            internal_token,
-            expected_run_id=run_id,
-            timeout_secs=ingest_timeout_secs,
-            http_client=http_client,
-            allow_not_found_replay=False,
-            allow_failed_closure=False,
-        )
+    if unresolved:
+        try:
+            await reconcile_unresolved_posts(
+                journal,
+                api_url,
+                internal_token,
+                expected_run_id=run_id,
+                timeout_secs=ingest_timeout_secs,
+                http_client=http_client,
+                allow_not_found_replay=False,
+                allow_failed_closure=not iso_batches,
+            )
+        except RuntimeError as exc:
+            if not iso_batches and "pending on server" in str(exc):
+                raise RuntimeError(
+                    f"Run {run_id!r} has no explicitly isolated pending batch ({exc}); refusing resume-unsent"
+                ) from exc
+            raise
     else:
         await verify_receipt_protocol(api_url, internal_token, http_client=http_client)
 

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
+import httpx
+
 from src.server.auth.internal_auth import TERMINAL_RECEIPT_ITEM_STATUSES
+from src.server.services.lead_receipt_validation import costs_within_tolerance, is_valid_nonneg_cost
 
 _TERMINAL_RECEIPT_ITEM_STATUSES = frozenset(TERMINAL_RECEIPT_ITEM_STATUSES)
 
@@ -15,9 +17,7 @@ def is_non_bool_int(val: Any) -> bool:
 
 
 def is_valid_nonneg_usd(val: Any) -> bool:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        return False
-    return math.isfinite(float(val)) and float(val) >= 0.0
+    return is_valid_nonneg_cost(val)
 
 
 def validate_receipt_items_list(
@@ -157,6 +157,13 @@ def _validate_ingest_failed(
             raise ValueError("Invalid model_usage.cost_usd on failed ingest receipt")
     if model_usage.get("usage_confirmed") is not True and not unknown_se:
         raise ValueError("Unconfirmed model usage cannot have has_unknown_side_effect=False")
+    if model_usage.get("usage_confirmed") is True:
+        if "unconfirmed_reasons" in model_usage and (
+            not isinstance(model_usage["unconfirmed_reasons"], list) or len(model_usage["unconfirmed_reasons"]) > 0
+        ):
+            raise ValueError("Confirmed model_usage cannot carry unconfirmed_reasons")
+        if "cost_status" in model_usage and model_usage["cost_status"] != "confirmed":
+            raise ValueError("Confirmed model_usage must have cost_status='confirmed'")
     if expected_jobs is not None and len(expected_jobs) != received:
         raise ValueError("Original payload jobs count mismatch")
     seen_indices: set[int] = set()
@@ -242,3 +249,116 @@ def validate_live_post_success(
         expected_status=expected_status,
         expected_jobs=expected_jobs,
     )
+
+
+def _item_sig(item: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        item.get("item_index"),
+        item.get("source_job_url"),
+        item.get("item_status"),
+        item.get("stage"),
+        item.get("decision"),
+        item.get("has_unknown_side_effect"),
+        item.get("model_calls"),
+        item.get("error_code"),
+        item.get("lead_id"),
+    )
+
+
+async def fetch_run_audit(
+    client: httpx.AsyncClient,
+    *,
+    base_url: str,
+    headers: dict[str, str],
+    run_id: str,
+    timeout_secs: float,
+) -> Any:
+    """Fetch read-only GET /internal/leads/run-audit/{run_id} evidence for batch closure verification."""
+    audit_resp = await client.get(
+        f"{base_url}/internal/leads/run-audit/{run_id}",
+        headers=headers,
+        timeout=timeout_secs,
+    )
+    if audit_resp.status_code != 200:
+        raise RuntimeError(f"Failed to verify run-audit for {run_id} (HTTP {audit_resp.status_code})")
+    return audit_resp.json()
+
+
+def validate_run_audit_batch_parity(
+    audit_body: Any,
+    *,
+    run_id: str,
+    batch_id: str,
+    terminal_status: str,
+    expected_inner: str,
+    jobs: list[dict[str, Any]],
+    validated_resp: dict[str, Any],
+    checked_items: list[dict[str, Any]],
+) -> None:
+    """Verify run-audit per-batch receipt, usage_confirmed=True, cost_usd, and items[] match receipt-status."""
+    if not isinstance(audit_body, dict) or audit_body.get("run_id") != run_id:
+        raise RuntimeError("Invalid run-audit response payload")
+    if not isinstance(audit_body.get("token_usage"), dict):
+        raise RuntimeError("Invalid run-audit payload: missing token_usage summary")
+    audit_receipts = audit_body.get("receipts")
+    if not isinstance(audit_receipts, list):
+        raise RuntimeError("Invalid run-audit payload: receipts list is required")
+    matched = [
+        r for r in audit_receipts
+        if isinstance(r, dict)
+        and r.get("run_id") == run_id
+        and r.get("batch_id") == batch_id
+        and r.get("action") == "ingest"
+    ]
+    if len(matched) != 1:
+        raise RuntimeError(f"Run-audit missing unique ingest receipt for {run_id}/{batch_id}")
+    audit_rec = matched[0]
+    if audit_rec.get("status") != terminal_status:
+        raise RuntimeError(
+            f"Run-audit receipt status {audit_rec.get('status')!r} mismatches receipt-status {terminal_status!r}"
+        )
+    audit_rec_resp = validate_receipt_response(
+        "ingest",
+        audit_rec.get("response"),
+        expected_received=len(jobs),
+        expected_status=expected_inner,
+        expected_jobs=jobs,
+    )
+    if audit_rec_resp != validated_resp:
+        raise RuntimeError("Run-audit receipt response contradicts receipt-status response")
+    if (
+        audit_rec.get("usage_confirmed") is not True
+        or not isinstance(audit_rec.get("unconfirmed_reasons"), list)
+        or len(audit_rec["unconfirmed_reasons"]) > 0
+        or not is_valid_nonneg_usd(audit_rec.get("cost_usd"))
+    ):
+        raise RuntimeError(
+            f"Run-audit per-batch usage not confirmed for {run_id}/{batch_id}: "
+            f"reasons={audit_rec.get('unconfirmed_reasons')!r}"
+        )
+    resp_mu = validated_resp.get("model_usage")
+    if (
+        isinstance(resp_mu, dict)
+        and "cost_usd" in resp_mu
+        and not costs_within_tolerance(resp_mu["cost_usd"], audit_rec.get("cost_usd"))
+    ):
+        raise RuntimeError(
+            f"Run-audit batch cost_usd {audit_rec.get('cost_usd')!r} contradicts receipt model_usage.cost_usd {resp_mu['cost_usd']!r}"
+        )
+    audit_items = audit_body.get("items")
+    if not isinstance(audit_items, list):
+        raise RuntimeError("Invalid run-audit payload: items list is required")
+    batch_audit_items = [
+        it for it in audit_items
+        if isinstance(it, dict)
+        and it.get("batch_id") == batch_id
+        and it.get("run_id", run_id) == run_id
+        and it.get("action", "ingest") == "ingest"
+    ]
+    checked_audit_items = validate_receipt_items_list(
+        batch_audit_items, jobs, expected_response=validated_resp
+    )
+    if any(it.get("has_unknown_side_effect") is not False for it in checked_audit_items):
+        raise RuntimeError("Run-audit items report unknown side effects; keeping isolated")
+    if sorted(_item_sig(it) for it in checked_items) != sorted(_item_sig(it) for it in checked_audit_items):
+        raise RuntimeError("Run-audit items contradict receipt-status items; keeping isolated")

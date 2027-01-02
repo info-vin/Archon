@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -126,7 +125,7 @@ async def test_round4_persist_items_failure_blocks_fake_completion_and_reconcile
         generate_reconciliation_sql(
             run_id="r1", batch_id="b1", payload_hash=p_hash, urls=urls,
             saved=0, rejected=0, failed=1, failed_urls=urls,
-            manual_audit_confirmed=True,
+            manual_audit_confirmed=True, usage_confirmed=True,
         )
     with pytest.raises(ValueError, match="Multiple unresolved ingest batches"):
         select_target_ingest_batch(
@@ -136,15 +135,20 @@ async def test_round4_persist_items_failure_blocks_fake_completion_and_reconcile
             ]
         )
 
-    unconfirmed_sql = generate_reconciliation_sql(
-        run_id="r1", batch_id="b1", payload_hash=p_hash, urls=urls,
-        saved=0, rejected=0, failed=1, failed_urls=urls,
-        failed_stage="custom_stage", failed_error_code="custom_code",
-        manual_audit_confirmed=True, usage_confirmed=False,
-    )
-    unconf_json = json.loads(unconfirmed_sql.split("response = '", 1)[1].split("'::jsonb", 1)[0])
-    assert unconf_json["model_usage"]["usage_confirmed"] is False
-    assert unconf_json["has_unknown_side_effect"] is True
+    with pytest.raises(ValueError, match="confirm-usage"):
+        generate_reconciliation_sql(
+            run_id="r1", batch_id="b1", payload_hash=p_hash, urls=urls,
+            saved=0, rejected=0, failed=1, failed_urls=urls,
+            failed_stage="custom_stage", failed_error_code="custom_code",
+            manual_audit_confirmed=True, usage_confirmed=False,
+        )
+    with pytest.raises(ValueError, match="item_audits"):
+        generate_reconciliation_sql(
+            run_id="r1", batch_id="b1", payload_hash=p_hash, urls=urls,
+            saved=0, rejected=0, failed=1, failed_urls=urls,
+            failed_stage="custom_stage", failed_error_code="custom_code",
+            manual_audit_confirmed=True, usage_confirmed=True,
+        )
 
 
 @pytest.mark.asyncio

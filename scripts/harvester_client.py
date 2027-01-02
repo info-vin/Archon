@@ -20,6 +20,7 @@ from scripts.harvester_config import (
     TRANSIENT_HTTP_STATUSES,
 )
 from scripts.harvester_receipts import validate_live_post_success
+from scripts.harvester_reconcile import try_close_verified_failed_batch_on_503
 from src.server.auth.internal_auth import DOWNSTREAM_BATCH_ID, INTERNAL_HEADER, RECEIPT_PROTOCOL_VERSION
 
 if TYPE_CHECKING:
@@ -149,17 +150,34 @@ async def push_leads_to_archon(
                     and auto_replay
                     and batch_id is not None
                     and isinstance(exc, httpx.HTTPStatusError)
-                    and (exc.response.status_code == 409 or 500 <= exc.response.status_code < 600)
                 ):
-                    journal.mark_replay_blocked(batch_id)
-                logger.error(
-                    "Ingest batch %d/%d failed (%d jobs, timeout=%.1fs): %s",
-                    batch_num,
-                    total_batches,
-                    len(batch),
-                    timeout_secs,
-                    exc,
-                )
+                    if exc.response.status_code == 503 and payload.get("run_id") and payload.get("batch_id"):
+                        verified_failed = await try_close_verified_failed_batch_on_503(
+                            journal,
+                            client,
+                            api_url=api_url,
+                            internal_token=internal_token,
+                            batch_pk=batch_id,
+                            run_id=str(payload["run_id"]),
+                            batch_id=str(payload["batch_id"]),
+                            expected_jobs=payload["jobs"],
+                            timeout_secs=timeout_secs,
+                        )
+                        if verified_failed is not None:
+                            received = int(verified_failed.get("received", len(batch)))
+                            saved = int(verified_failed.get("saved", 0))
+                            total_received += received
+                            total_saved += saved
+                            if progress is not None:
+                                progress["received"], progress["saved"] = total_received, total_saved
+                            logger.warning(
+                                "Ingest batch %d/%d verified terminal failed (%s, saved=%d, failed=%d); continuing remaining batches.",
+                                batch_num, total_batches, verified_failed.get("error_code"), saved, int(verified_failed.get("failed", 0)),
+                            )
+                            continue
+                    if exc.response.status_code == 409 or 500 <= exc.response.status_code < 600:
+                        journal.mark_replay_blocked(batch_id)
+                logger.error("Ingest batch %d/%d failed (%d jobs, timeout=%.1fs): %s", batch_num, total_batches, len(batch), timeout_secs, exc)
                 raise
             body = response.json()
             if journal:

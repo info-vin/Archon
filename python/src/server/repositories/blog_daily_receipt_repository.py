@@ -32,16 +32,12 @@ _VALID_NOTIFICATION_STATUSES: frozenset[str] = frozenset(item.value for item in 
 _RECEIPT_SELECT_COLS = (
     "task_id,candidate_key,candidate_index,lead_id,company_name,status,"
     "blog_post_id,ai_score,reasons,skip_reason,has_unknown_side_effect,"
-    "notification_status,notification_error,usage_summary"
+    "notification_status,notification_error,usage_summary,created_at,updated_at"
 )
-_SAVED_POST_STATUSES: frozenset[str] = frozenset(
-    {
-        BlogStatusEnum.REVIEW.value,
-        BlogStatusEnum.PUBLISHED.value,
-        BlogStatusEnum.DRAFT.value,
-        BlogStatusEnum.CHANGES_REQUESTED.value,
-    }
-)
+_SAVED_POST_STATUSES: frozenset[str] = frozenset({
+    BlogStatusEnum.REVIEW.value, BlogStatusEnum.PUBLISHED.value,
+    BlogStatusEnum.DRAFT.value, BlogStatusEnum.CHANGES_REQUESTED.value,
+})
 
 
 class DailyCandidateReceiptUnavailableError(RuntimeError):
@@ -183,14 +179,21 @@ def close_daily_candidate_receipt(
             .execute()
         )
     except Exception as exc:
-        raise DailyCandidateReceiptUnavailableError(
-            f"Failed to update daily candidate receipt ({type(exc).__name__}): {exc}"
-        ) from exc
-
+        raise DailyCandidateReceiptUnavailableError(f"Failed to update daily candidate receipt ({type(exc).__name__}): {exc}") from exc
     rows = _extract_rows(res, context="close_daily_candidate_receipt")
     if len(rows) != 1:
         raise DailyCandidateReceiptUnavailableError("close_daily_candidate_receipt: expected 1 updated row")
     return dict(rows[0])
+
+
+def update_pending_candidate_diagnostic(
+    supabase: Any, *, task_id: str, candidate_key: str, reasons: list[str], usage_summary: dict[str, Any] | None = None
+) -> None:
+    """Record best-effort stage checkpoint diagnostics on a pending receipt without changing status or unknown flag."""
+    payload: dict[str, Any] = {"reasons": [str(r) for r in reasons], "updated_at": datetime.now(UTC).isoformat()}
+    if usage_summary is not None:
+        payload["usage_summary"] = usage_summary
+    supabase.table(DAILY_CANDIDATE_RECEIPTS_TABLE).update(payload).eq("task_id", task_id).eq("candidate_key", candidate_key).eq("status", DailyReceiptStatusEnum.PENDING.value).execute()
 
 
 def list_task_candidate_receipts(supabase: Any, task_id: str) -> list[dict[str, Any]]:
