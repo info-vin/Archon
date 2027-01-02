@@ -179,38 +179,35 @@ async def run_market_report() -> bool:
 
         from src.server.services.shared_constants import TaskFeatureEnum
 
+        candidates = [
+            {
+                "lead_id": str(lead.get("id") or "") or None,
+                "company_name": str(lead.get("company_name") or "目標企業"),
+                "description": prompt_tpl.format(lead_count=1, lead_summary=format_lead_summary([lead])),
+            }
+            for lead in leads[:candidate_limit]
+        ]
+
         success, tr = await task_service.create_task(
             project_id=project_id,
             title=task_title,
             description=task_desc,
             assignee_id=AgentUUIDs.MARKET_BOT,
             feature=TaskFeatureEnum.CONTENT_MARKETING.value,
+            metadata={"candidate_leads": candidates},
         )
         if success:
             task_id = tr["task"]["id"]
-            if len(leads) > 1 and candidate_limit > 1:
-                try:
-                    from src.server.repositories.base_repository import BaseRepository
-
-                    candidates = [
-                        {
-                            "lead_id": str(lead.get("id") or "") or None,
-                            "company_name": str(lead.get("company_name") or "目標企業"),
-                            "description": prompt_tpl.format(lead_count=1, lead_summary=format_lead_summary([lead])),
-                        }
-                        for lead in leads[:candidate_limit]
-                    ]
-                    BaseRepository(supabase).execute_query(
-                        supabase.table("archon_tasks").update({"metadata": {"candidate_leads": candidates}}).eq("id", task_id),
-                        "Attach candidate_leads metadata to market report task",
-                    )
-                except Exception as meta_err:
-                    logger.debug(f"Clockwork: Could not attach candidate_leads metadata: {meta_err}")
             log_patrol_event(
                 "bob_market_report",
                 "completed",
                 f"Bob market report completed. Task {task_id} created.",
-                details={"leads_count": len(focused_leads), "task_created": True, "task_id": task_id},
+                details={
+                    "leads_count": len(focused_leads),
+                    "candidate_leads_count": len(candidates),
+                    "task_created": True,
+                    "task_id": task_id,
+                },
             )
             logger.info(f"✍️ Clockwork: Created Market Report task {task_id} (auto-enqueued).")
             return True

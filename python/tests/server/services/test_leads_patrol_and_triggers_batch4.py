@@ -150,8 +150,14 @@ class TestLeadsPatrol:
             ok = await leads_patrol.run_market_report()
         assert ok is True
         assert events[-1][0][:2] == ("bob_market_report", "completed")
-        assert events[-1][1]["details"] == {"leads_count": 1, "task_created": True, "task_id": "t-1"}
+        assert events[-1][1]["details"] == {
+            "leads_count": 1,
+            "candidate_leads_count": 1,
+            "task_created": True,
+            "task_id": "t-1",
+        }
         assert task_svc_mock.create_task.await_count == 1
+        assert task_svc_mock.create_task.await_args.kwargs["metadata"]["candidate_leads"][0]["lead_id"] == "lead-1"
         agent_svc_mock.run_agent_task.assert_not_awaited()
 
         from src.server.services.scheduler.jobs import sales_radar_patrol

@@ -140,13 +140,16 @@ async def create_task_logic(
     is_recurring: bool = False,
     crawler_target_id: str | None = None,
     schedule_config: dict[str, Any] | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> tuple[bool, dict[str, Any]]:
-    """Create a new task under a project with automatic reordering."""
+    """Create a new task under a project with automatic reordering and optional atomic metadata."""
     try:
         if not title or not isinstance(title, str) or len(title.strip()) == 0:
             return False, {"error": "Task title is required and must be a non-empty string"}
         if not project_id or not isinstance(project_id, str):
             return False, {"error": "Project ID is required and must be a string"}
+        if metadata is not None and not isinstance(metadata, dict):
+            return False, {"error": "Metadata must be a dictionary"}
 
         assignee = _resolve_assignee_name(task_service_instance, assignee, assignee_id)
         is_valid, error_msg = task_service_instance.validate_assignee(assignee)
@@ -182,6 +185,8 @@ async def create_task_logic(
             task_data["feature"] = feature
         if due_date:
             task_data["due_date"] = due_date.isoformat()
+        if metadata is not None:
+            task_data["metadata"] = dict(metadata)
 
         create_query = task_service_instance.supabase_client.table("archon_tasks").insert(task_data)
         success_create, create_result = task_service_instance.execute_query(
@@ -214,6 +219,7 @@ async def create_task_logic(
                 "is_recurring": task.get("is_recurring"),
                 "crawler_target_id": task.get("crawler_target_id"),
                 "schedule_config": task.get("schedule_config"),
+                "metadata": task.get("metadata") if isinstance(task.get("metadata"), dict) else (dict(metadata) if metadata is not None else {}),
             }
         }
     except Exception as e:

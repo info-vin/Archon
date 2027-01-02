@@ -7,19 +7,31 @@ from typing import Any
 
 from google.genai import types
 
-from ...config.logfire_config import get_logger
+from ...config.logfire_config import SafeDiagnosticError, build_safe_exc_info, get_logger
+from ...repositories.blog_daily_checkpoint_repository import (
+    CheckpointConflictError,
+    reconcile_legacy_posts,
+    save_audit_checkpoint,
+    save_draft_checkpoint,
+    transition_candidate_stage_cas,
+)
 from ...repositories.blog_daily_receipt_repository import (
     DailyCandidateReceiptUnavailableError,
     DailyNotificationStatusEnum,
+    DailyReceiptStatusEnum,
     build_candidate_key,
     claim_daily_candidate,
     close_daily_candidate_receipt,
     list_task_candidate_receipts,
     make_candidate_report,
-    reconcile_legacy_posts,
 )
-from .blog_daily_finalize import finalize_daily_run, finalize_review_candidate
+from .blog_daily_finalize import (  # noqa: F401
+    draft_grounded_lead_posts,
+    finalize_daily_run,
+    finalize_review_candidate,
+)
 from .blog_daily_outcomes import build_daily_run_result
+from .blog_daily_recovery import build_audit_checkpoint, build_draft_checkpoint
 from .blog_daily_state import DailyRunState
 from .blog_evidence import (
     BlogUsageTracker,
@@ -179,6 +191,30 @@ async def run_daily_market_report(
                             unknown=False, reasons=["AI 回傳空白內容"],
                         ))
                         continue
+                    draft_cp = build_draft_checkpoint(
+                        task_id=clean_task_id, candidate_key=cand_key, candidate_index=idx,
+                        lead_id=cand_lead_id, company_name=company_label, attempt_id=state.attempt_id,
+                        raw_text=raw_text, result=result, full_context=full_context, evidence=evidence,
+                    )
+                    draft_usage_meta = usage_tracker.to_metadata()
+                    save_draft_checkpoint(
+                        sb, task_id=clean_task_id, candidate_key=cand_key,
+                        checkpoint=draft_cp, usage_summary=draft_usage_meta,
+                        checkpoint_stage="draft_persisted",
+                        reasons=["stage:draft_persisted", f"attempt:{state.attempt_id}"],
+                    )
+                    cas_audit = transition_candidate_stage_cas(
+                        sb,
+                        task_id=clean_task_id,
+                        candidate_key=cand_key,
+                        expected_statuses=(DailyReceiptStatusEnum.PENDING.value,),
+                        expected_stages=("draft_persisted",),
+                        next_stage="quality_audit_and_rewrite",
+                        expected_lock_owner=None,
+                        extra_fields={"reasons": ["stage:quality_audit_and_rewrite", f"attempt:{state.attempt_id}"]},
+                    )
+                    if cas_audit is None:
+                        raise CheckpointConflictError(f"CAS conflict entering audit for {clean_task_id}/{cand_key}")
                     stage = "quality_audit_and_rewrite"
                     audit_payload: dict[str, Any] = {}
                     result, final_title, final_content, final_score, final_reasons = await score_and_rewrite_draft(
@@ -187,9 +223,28 @@ async def run_daily_market_report(
                         audit_out=audit_payload, data_shape=cand_data_shape,
                         target_company_aliases=target_aliases, has_target_company_evidence=has_target_ev,
                     )
+                    audit_cp = build_audit_checkpoint(
+                        draft_cp, result=result, final_title=final_title, final_content=final_content,
+                        final_score=final_score, final_reasons=final_reasons, audit_payload=audit_payload,
+                    )
+                    save_audit_checkpoint(
+                        sb, task_id=clean_task_id, candidate_key=cand_key,
+                        checkpoint=audit_cp, usage_summary=usage_tracker.to_metadata(),
+                        reasons=["stage:audit_completed", f"attempt:{state.attempt_id}"],
+                    )
 
                 stage = "cover_resolution"
                 cover_url = await generator._resolve_cover_url(final_title, str(result.get("excerpt", "")))
+            except CheckpointConflictError:
+                # Winner owns the receipt; MUST NOT proceed to next side effect or overwrite winner's receipt!
+                state.has_unknown_side_effect = True
+                state.this_round_unknown = True
+                logger.warning("BlogGenerator: CAS conflict on %s/%s at stage=%s; aborting without overwriting winner.", clean_task_id, cand_key, stage)
+                state.candidate_reports.append(make_candidate_report(
+                    cand_key, cand_lead_id, company_label, status="blocked_unknown_side_effect", reused=False,
+                    unknown=True, reason=f"cas_conflict:{stage}",
+                ))
+                continue
             except asyncio.CancelledError as cancel_err:
                 state.record_interrupted_candidate(
                     sb, cand_key=cand_key, cand_lead_id=cand_lead_id, company_label=company_label,
@@ -207,7 +262,27 @@ async def run_daily_market_report(
 
             usage_meta = usage_tracker.to_metadata()
             state.usage_summaries.append(usage_meta)
-            passes_gate = bool(audit_payload.get("passed", final_score >= blog_config.blog_min_send_score))
+            passes_gate = audit_payload.get("passed") is True
+            cas_ins = transition_candidate_stage_cas(
+                sb,
+                task_id=clean_task_id,
+                candidate_key=cand_key,
+                expected_statuses=(DailyReceiptStatusEnum.PENDING.value,),
+                expected_stages=("audit_completed",),
+                next_stage="db_insert_post",
+                expected_lock_owner=None,
+                extra_fields={"reasons": ["stage:db_insert_post", f"attempt:{state.attempt_id}"]},
+            )
+            if cas_ins is None:
+                state.has_unknown_side_effect = True
+                state.this_round_unknown = True
+                logger.warning("BlogGenerator: CAS conflict before blog_posts insert on %s/%s; aborting without insert.", clean_task_id, cand_key)
+                state.candidate_reports.append(make_candidate_report(
+                    cand_key, cand_lead_id, company_label, status="blocked_unknown_side_effect", reused=False,
+                    unknown=True, reason="cas_conflict:db_insert_post",
+                ))
+                continue
+
             new_post = {
                 "title": final_title, "content": final_content, "excerpt": str(result.get("excerpt", "")),
                 "status": "review" if passes_gate else "draft", "ai_score": final_score, "image_url": cover_url,
@@ -219,41 +294,47 @@ async def run_daily_market_report(
                 ),
             }
             ok, insert_res = generator.execute_query(sb.table("blog_posts").insert(new_post), "Insert daily market report")  # 合法
-            if not ok:
+            inserted_rows = insert_res.get("data", []) if ok and isinstance(insert_res, dict) else []
+            post_id = (
+                str(inserted_rows[0].get("id") or "").strip()
+                if isinstance(inserted_rows, list) and inserted_rows and isinstance(inserted_rows[0], dict)
+                else ""
+            )
+            if not ok or not post_id:
+                fail_code = "blog_post_insert_failed" if not ok else "missing_inserted_post_id"
                 state.has_unknown_side_effect = True
                 state.this_round_unknown = True
-                logger.error("BlogGenerator: Failed to insert daily market report: %s", insert_res)
+                logger.error("BlogGenerator: Insert daily market report failed (%s) task=%s key=%s", fail_code, clean_task_id, cand_key)
                 state.try_close_receipt(
                     sb, task_id=clean_task_id, candidate_key=cand_key, status="failed",
-                    has_unknown_side_effect=True, reasons=["stage:db_insert_post", "blog_post_insert_failed"],
-                    usage_summary=usage_meta,
+                    has_unknown_side_effect=True, reasons=["stage:db_insert_post", fail_code],
+                    usage_summary=usage_meta, checkpoint_stage="db_insert_post",
+                    expected_lock_owner=None, enforce_lock_owner=True,
                 )
                 state.candidate_reports.append(make_candidate_report(
                     cand_key, cand_lead_id, company_label, status="failed", reused=False,
-                    unknown=True, reasons=["blog_post_insert_failed"],
+                    unknown=True, reasons=[fail_code],
                 ))
                 generator.last_skip_reasons = state.skipped_evidence
                 generator.last_run_result = build_daily_run_result(
                     outcome="failed", task_id=clean_task_id, candidate_reports=state.candidate_reports,
                     usage_summaries=state.usage_summaries, has_unknown_side_effect=True, this_round_unknown=True,
                     cross_round=state.try_cross_round_stats(sb, unknown_override=True),
-                    reason="blog_post_insert_failed",
+                    reason=fail_code,
                 )
                 return "Failed to insert Daily Market Intelligence blog post."
-
-            inserted_rows = insert_res.get("data", []) if isinstance(insert_res, dict) else []
-            post_id = str(inserted_rows[0].get("id") or "") if isinstance(inserted_rows, list) and inserted_rows else ""
 
             if not passes_gate:
                 close_daily_candidate_receipt(
                     sb, task_id=clean_task_id, candidate_key=cand_key, status="draft",
-                    has_unknown_side_effect=False, blog_post_id=post_id or None, ai_score=final_score,
+                    has_unknown_side_effect=False, blog_post_id=post_id, ai_score=final_score,
                     reasons=final_reasons, usage_summary=usage_meta,
                     notification_status=DailyNotificationStatusEnum.NOT_NEEDED.value,
+                    checkpoint_stage="draft", expected_lock_owner=None, enforce_lock_owner=True,
                 )
                 state.candidate_reports.append(make_candidate_report(
                     cand_key, cand_lead_id, company_label, status="draft", reused=False, unknown=False,
-                    blog_post_id=post_id or None, ai_score=final_score, reasons=final_reasons,
+                    blog_post_id=post_id, ai_score=final_score, reasons=final_reasons,
                     notification_status=DailyNotificationStatusEnum.NOT_NEEDED.value,
                 ))
                 state.newly_held.append((company_label, final_score, final_reasons))
@@ -267,6 +348,7 @@ async def run_daily_market_report(
                 skipped_evidence=state.skipped_evidence, candidate_reports=state.candidate_reports,
                 usage_summaries=state.usage_summaries, has_unknown_side_effect=state.has_unknown_side_effect,
                 this_round_unknown=state.this_round_unknown, legacy_posts_cache=state.legacy_posts_cache,
+                expected_lock_owner=None, enforce_lock_owner=True,
             )
 
         return await finalize_daily_run(
@@ -278,71 +360,16 @@ async def run_daily_market_report(
             reused_review_action=state.reused_review_action, legacy_posts_cache=state.legacy_posts_cache,
         )
     except DailyCandidateReceiptUnavailableError as receipt_err:
-        logger.error("BlogGenerator: Daily candidate receipt store unavailable (fail closed): %s", receipt_err, exc_info=True)
-        return state.fail_run(generator, sb, reason="daily_candidate_receipt_store_unavailable", unknown=bool(state.has_unknown_side_effect or state.usage_summaries), msg=f"Failed to draft daily market report: receipt store unavailable ({receipt_err}).")
+        logger.error(
+            "BlogGenerator: Daily candidate receipt store unavailable (fail closed): %s",
+            type(receipt_err).__name__,
+            exc_info=build_safe_exc_info(receipt_err, summary=f"receipt_store:{type(receipt_err).__name__}", exc_cls=SafeDiagnosticError),
+        )
+        return state.fail_run(generator, sb, reason="daily_candidate_receipt_store_unavailable", unknown=bool(state.has_unknown_side_effect or state.usage_summaries), msg=f"Failed to draft daily market report: receipt store unavailable ({type(receipt_err).__name__}).")
     except Exception as e:
-        logger.error("Error drafting daily market report physical: %s", e, exc_info=True)
-        return state.fail_run(generator, sb, reason=f"exception:{type(e).__name__}", unknown=True, msg=f"Failed to draft daily market report: {e}")
-
-
-async def draft_grounded_lead_posts(
-    generator: Any,
-    task_id: str,
-    leads: list[dict[str, Any]],
-    *,
-    sys_prompt: str,
-    candidate_keys: list[str],
-    blog_cfg: Any,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Draft blog posts only for leads with verified grounded evidence, collecting traceable skip reasons."""
-    from ..guardrail_service import GuardrailService
-    from ..report_guardrail import build_quality_audit_payload
-
-    new_posts: list[dict[str, Any]] = []
-    skipped_evidence: list[dict[str, Any]] = []
-    for lead in leads:
-        company = str(lead.get("company_name") or "目標企業")
-        lead_id = str(lead.get("id") or "") or None
-        lead_desc = f"Target Company: {company}. Identified Need: {lead.get('identified_need')}. Job Title: {lead.get('job_title')}"
-        evidence = await collect_grounded_research_evidence(
-            lead_desc,
-            supabase_client=generator.supabase_client,
-            rag_query_override=f"{company} {lead.get('identified_need') or ''}".strip(),
-            website_url_override=str(lead.get("company_website") or "").strip() or None,
-            target_company_name=company,
+        logger.error(
+            "Error drafting daily market report physical: %s",
+            type(e).__name__,
+            exc_info=build_safe_exc_info(e, summary=f"daily_runner:{type(e).__name__}", exc_cls=SafeDiagnosticError),
         )
-        full_context = str(evidence["full_context"])
-        if not has_grounded_evidence_pack({}, full_context, evidence_bundle=evidence, supabase_client=generator.supabase_client):
-            skipped_evidence.append(make_evidence_skip_entry(company, lead_id, evidence))
-            continue
-        usage_tracker = BlogUsageTracker(correlation_id=f"blog:{task_id}:{lead_id or company}")
-        with blog_usage_scope(usage_tracker):
-            raw_text, result = await generator._generate_json_with_prompt(
-                f"Generate a blog post.\n\n{full_context}\n\n{_RUNTIME_GROUNDING_REMINDER}",
-                sys_prompt, "BlogGenerator.draft_from_leads", candidate_keys,
-            )
-        if not raw_text:
-            continue
-        title_str = str(result.get("title", f"Draft for {company}"))
-        content_str, excerpt_str = str(result.get("content", "")), str(result.get("excerpt", ""))
-        lead_shape = evidence.get("data_shape")
-        score, reasons = GuardrailService.score_b2b_article(
-            title_str, content_str, context_text=full_context, config=blog_cfg, data_shape=lead_shape,
-            target_company_aliases=evidence.get("target_company_aliases"),
-            has_target_company_evidence=evidence.get("has_target_company_evidence"),
-        )
-        audit_payload = build_quality_audit_payload(
-            initial_score=score, final_score=score, min_score=blog_cfg.blog_min_send_score,
-            passed=False, rewritten=False, kept_rewrite=False, layer2_used=False, reasons=reasons,
-        )
-        audit_payload["unscored"] = True
-        new_posts.append({
-            "title": title_str, "content": content_str, "excerpt": excerpt_str, "status": "draft",
-            "ai_score": score, "lead_id": lead_id, "image_url": await generator._resolve_cover_url(title_str, excerpt_str),
-            "generation_metadata": build_blog_generation_metadata(
-                entry_point="draft_from_leads", task_id=task_id, lead_id=lead_id, company_name=company,
-                evidence_bundle=evidence, quality_audit=audit_payload, usage_tracker=usage_tracker,
-                data_shape=lead_shape,
-            ),
-        })
-    return new_posts, skipped_evidence
+        return state.fail_run(generator, sb, reason=f"exception:{type(e).__name__}", unknown=True, msg=f"Failed to draft daily market report ({type(e).__name__}).")

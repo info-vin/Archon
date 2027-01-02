@@ -21,12 +21,32 @@ class _ReceiptTableQuery:
         self._op = op
         self._payload = payload or {}
         self._filters: dict[str, Any] = {}
+        self._is_filters: dict[str, str] = {}
+        self._in_filters: dict[str, list[Any]] = {}
         self._limit: int | None = None
         self._order_by: str | None = None
 
     def eq(self, col: str, val: Any) -> _ReceiptTableQuery:
         self._filters[col] = val
         return self
+
+    def is_(self, col: str, val: str) -> _ReceiptTableQuery:
+        self._is_filters[col] = str(val).lower()
+        return self
+
+    def in_(self, col: str, vals: list[Any]) -> _ReceiptTableQuery:
+        self._in_filters[col] = list(vals)
+        return self
+
+    def _matches(self, row: dict[str, Any]) -> bool:
+        if not all(row.get(k) == v for k, v in self._filters.items()):
+            return False
+        for k, v in self._is_filters.items():
+            if v == "null" and row.get(k) is not None:
+                return False
+            if v == "not.null" and row.get(k) is None:
+                return False
+        return all(row.get(k) in vals for k, vals in self._in_filters.items())
 
     def limit(self, n: int) -> _ReceiptTableQuery:
         self._limit = n
@@ -49,6 +69,10 @@ class _ReceiptTableQuery:
                 "reasons": [],
                 "skip_reason": None,
                 "usage_summary": None,
+                "draft_checkpoint": None,
+                "checkpoint_stage": None,
+                "recovery_lock_owner": None,
+                "recovery_claimed_at": None,
                 **self._payload,
             }
             self._store.receipts[key] = row
@@ -59,18 +83,14 @@ class _ReceiptTableQuery:
                 raise self._store.fail_on_update
             updated: list[dict[str, Any]] = []
             for row in self._store.receipts.values():
-                if all(row.get(k) == v for k, v in self._filters.items()):
+                if self._matches(row):
                     row.update(self._payload)
                     updated.append(dict(row))
             return SimpleNamespace(data=updated)
 
         if self._store.fail_on_read is not None:
             raise self._store.fail_on_read
-        matched = [
-            dict(row)
-            for row in self._store.receipts.values()
-            if all(row.get(k) == v for k, v in self._filters.items())
-        ]
+        matched = [dict(row) for row in self._store.receipts.values() if self._matches(row)]
         if self._order_by:
             matched.sort(key=lambda r: r.get(self._order_by) if r.get(self._order_by) is not None else 0)
         if self._limit is not None:
@@ -143,19 +163,53 @@ class _LegacyBlogSelectQuery:
         return SimpleNamespace(data=rows)
 
 
+class _TokenUsageSelectQuery:
+    def __init__(self, store: InMemoryDailyReceiptStore) -> None:
+        self._store = store
+        self._filters: dict[str, Any] = {}
+
+    def eq(self, col: str, val: Any) -> _TokenUsageSelectQuery:
+        self._filters[col] = val
+        return self
+
+    def order(self, _col: str, desc: bool = False) -> _TokenUsageSelectQuery:
+        return self
+
+    def execute(self) -> SimpleNamespace:
+        rows = [dict(r) for r in self._store.token_usage if all(r.get(k) == v for k, v in self._filters.items())]
+        return SimpleNamespace(data=rows)
+
+
+class _TokenUsageTableProxy:
+    def __init__(self, store: InMemoryDailyReceiptStore) -> None:
+        self._store = store
+
+    def select(self, *_args: Any, **_kwargs: Any) -> _TokenUsageSelectQuery:
+        return _TokenUsageSelectQuery(self._store)
+
+    def insert(self, payload: dict[str, Any]) -> MagicMock:
+        row = dict(payload)
+        self._store.token_usage.append(row)
+        q = MagicMock()
+        q.execute.return_value = SimpleNamespace(data=[row])
+        return q
+
+
 class InMemoryDailyReceiptStore:
-    """In-memory store enforcing PK (task_id, candidate_key) uniqueness and tracking blog_posts."""
+    """In-memory store enforcing PK (task_id, candidate_key) uniqueness and tracking blog_posts & token_usage."""
 
     def __init__(
         self,
         *,
         legacy_posts: list[dict[str, Any]] | None = None,
+        token_usage: list[dict[str, Any]] | None = None,
         fail_on_claim: Exception | None = None,
         fail_on_update: Exception | None = None,
         fail_on_read: Exception | None = None,
     ) -> None:
         self.receipts: dict[tuple[str, str], dict[str, Any]] = {}
         self.blog_posts: list[dict[str, Any]] = [dict(p) for p in (legacy_posts or [])]
+        self.token_usage: list[dict[str, Any]] = [dict(u) for u in (token_usage or [])]
         self.fail_on_claim = fail_on_claim
         self.fail_on_update = fail_on_update
         self.fail_on_read = fail_on_read
@@ -201,6 +255,8 @@ def make_daily_blog_supabase(
             return _ReceiptTableProxy(st)
         if name == "blog_posts":
             return blog_table
+        if name == "token_usage":
+            return _TokenUsageTableProxy(st)
         if name == "archon_settings":
             return settings_table
         return fallback_table

@@ -7,16 +7,18 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from ...config.logfire_config import get_logger
+from ...config.logfire_config import SafeDiagnosticError, build_safe_exc_info, get_logger
+from ...repositories.blog_daily_checkpoint_repository import update_pending_candidate_diagnostic
 from ...repositories.blog_daily_receipt_repository import (
     close_daily_candidate_receipt,
     find_legacy_task_blog_posts,
     make_candidate_report,
     match_legacy_posts_for_candidate,
     reconcile_existing_receipt,
-    update_pending_candidate_diagnostic,
 )
+from ..lead_receipt_validation import parse_nonneg_cost_decimal
 from .blog_daily_outcomes import build_daily_run_result, compute_cross_round_stats
+from .blog_daily_reconcile import reconcile_pending_candidate_readonly
 
 logger = get_logger(__name__)
 
@@ -35,14 +37,26 @@ def _extract_last_stage(reasons: Any, usage_summary: Any) -> str | None:
 
 
 def extract_receipt_diagnostics(receipt_row: dict[str, Any], *, recovery_action: str) -> dict[str, Any]:
-    """Build a traceable forensic snapshot from an existing candidate receipt row."""
+    """Build a traceable redacted forensic snapshot from an existing candidate receipt row (never leaks draft text)."""
     raw_reasons = receipt_row.get("reasons")
     reasons: list[Any] = raw_reasons if isinstance(raw_reasons, list) else []
     usage = receipt_row.get("usage_summary") if isinstance(receipt_row.get("usage_summary"), dict) else None
+    cp = receipt_row.get("draft_checkpoint") if isinstance(receipt_row.get("draft_checkpoint"), dict) else None
+    raw_cp_stage = str(receipt_row.get("checkpoint_stage") or "").strip()
+    inferred_stage = _extract_last_stage(reasons, usage)
+    last_stage = (
+        raw_cp_stage
+        if raw_cp_stage and (raw_cp_stage != "claimed" or not inferred_stage)
+        else (inferred_stage or raw_cp_stage or None)
+    )
     return {
         "receipt_status": str(receipt_row.get("status") or "pending"),
         "has_unknown_side_effect": bool(receipt_row.get("has_unknown_side_effect", False)),
-        "last_stage": _extract_last_stage(reasons, usage),
+        "checkpoint_stage": receipt_row.get("checkpoint_stage"),
+        "has_draft_checkpoint": cp is not None,
+        "draft_content_sha256": cp.get("content_sha256") if cp else None,
+        "recovery_lock_owner": receipt_row.get("recovery_lock_owner"),
+        "last_stage": last_stage,
         "prior_reasons": [str(r) for r in reasons],
         "receipt_created_at": receipt_row.get("created_at"),
         "receipt_updated_at": receipt_row.get("updated_at"),
@@ -111,16 +125,13 @@ class DailyRunState:
             self.legacy_posts_cache = find_legacy_task_blog_posts(sb, self.task_id)
         return self.legacy_posts_cache
 
-    def checkpoint_stage(self, sb: Any, *, candidate_key: str, stage: str) -> None:
+    def checkpoint_stage(self, sb: Any, *, candidate_key: str, stage: str, preserve_usage: bool = False) -> None:
         """Best-effort checkpoint stage on pending receipt so even SIGKILL/OOM leaves a forensic trail."""
         try:
             now_iso = datetime.now(UTC).isoformat()
-            update_pending_candidate_diagnostic(
-                sb,
-                task_id=self.task_id,
-                candidate_key=candidate_key,
-                reasons=[f"stage:{stage}", f"attempt:{self.attempt_id}"],
-                usage_summary={
+            usage_payload: dict[str, Any] | None = None
+            if not preserve_usage:
+                usage_payload = {
                     "usage_confirmed": False,
                     "total_calls": 0,
                     "known_input_tokens": 0,
@@ -133,7 +144,14 @@ class DailyRunState:
                         "attempt_id": self.attempt_id,
                         "updated_at": now_iso,
                     },
-                },
+                }
+            update_pending_candidate_diagnostic(
+                sb,
+                task_id=self.task_id,
+                candidate_key=candidate_key,
+                reasons=[f"stage:{stage}", f"attempt:{self.attempt_id}"],
+                usage_summary=usage_payload,
+                checkpoint_stage=stage,
             )
         except Exception as cp_err:
             logger.debug("BlogGenerator: Stage checkpoint (%s) skipped: %s", stage, cp_err)
@@ -160,14 +178,35 @@ class DailyRunState:
         reason_code = f"interrupted:{err_type}" if isinstance(exc, BaseException) and not isinstance(exc, Exception) else f"{stage}_error:{err_type}"
         self.has_unknown_side_effect = True
         self.this_round_unknown = True
-        usage_meta = build_interrupted_usage_summary(
-            usage_tracker, stage=stage, attempt_id=self.attempt_id, error_type=err_type, reason_code=reason_code
+        raw_usage = usage_tracker.to_metadata() if usage_tracker is not None and hasattr(usage_tracker, "to_metadata") else None
+        raw_confirmed = (
+            isinstance(raw_usage, dict)
+            and raw_usage.get("usage_confirmed") is True
+            and parse_nonneg_cost_decimal(raw_usage.get("known_cost_usd")) is not None
         )
+        preserve_recoverable_stage = stage in ("draft_persisted", "cover_resolution") and raw_confirmed
+        if preserve_recoverable_stage and isinstance(raw_usage, dict):
+            usage_meta = {
+                **raw_usage,
+                "diagnostics": {
+                    "last_stage": stage,
+                    "attempt_id": self.attempt_id,
+                    "error_type": err_type,
+                    "interrupted_at": datetime.now(UTC).isoformat(),
+                },
+            }
+            persisted_stage = "draft_persisted" if stage == "draft_persisted" else "audit_completed"
+        else:
+            usage_meta = build_interrupted_usage_summary(
+                usage_tracker, stage=stage, attempt_id=self.attempt_id, error_type=err_type, reason_code=reason_code
+            )
+            persisted_stage = stage
         self.usage_summaries.append(usage_meta)
         reasons = [f"stage:{stage}", reason_code, f"attempt:{self.attempt_id}"]
         logger.error(
             "BlogGenerator: Candidate interrupted task_id=%s candidate=%s stage=%s error_type=%s attempt=%s",
-            self.task_id, cand_key, stage, err_type, self.attempt_id, exc_info=True,
+            self.task_id, cand_key, stage, err_type, self.attempt_id,
+            exc_info=build_safe_exc_info(exc, summary=f"stage={stage} error_type={err_type}", exc_cls=SafeDiagnosticError),
         )
         self.try_close_receipt(
             sb,
@@ -177,6 +216,9 @@ class DailyRunState:
             has_unknown_side_effect=True,
             reasons=reasons,
             usage_summary=usage_meta,
+            checkpoint_stage=persisted_stage,
+            expected_lock_owner=None,
+            enforce_lock_owner=True,
         )
         self.candidate_reports.append(
             make_candidate_report(
@@ -220,12 +262,27 @@ class DailyRunState:
             else ("reused_landed_post_with_unknown_side_effect" if rec["unknown"] else action)
         )
         report = dict(rec["report"])
-        report["diagnostics"] = extract_receipt_diagnostics(receipt_row, recovery_action=recovery_action)
+        diag = extract_receipt_diagnostics(receipt_row, recovery_action=recovery_action)
+        if action == "blocked_unknown" and not diag.get("has_draft_checkpoint"):
+            try:
+                diag["reconciliation"] = reconcile_pending_candidate_readonly(
+                    sb,
+                    task_id=self.task_id,
+                    candidate_key=cand_key,
+                    candidate_index=cand_index,
+                    lead_id=cand_lead_id,
+                    company_name=company_label,
+                    receipt_row=receipt_row,
+                    legacy_posts=self.get_legacy_posts(sb),
+                )
+            except Exception as rec_err:
+                logger.debug("BlogGenerator: Read-only pending reconciliation skipped: %s", rec_err)
+        report["diagnostics"] = diag
 
         # Carry forward any landed post token_usage when receipt had no usage_summary
         if rec["unknown"] and action in ("reused_draft", "reused_review"):
             landed = match_legacy_posts_for_candidate(
-                self.get_legacy_posts(sb), lead_id=cand_lead_id, company_name=company_label, candidate_index=cand_index
+                self.get_legacy_posts(sb), lead_id=cand_lead_id, company_name=company_label, candidate_index=cand_index, candidate_key=cand_key
             )
             for post in landed:
                 raw_meta = post.get("generation_metadata")

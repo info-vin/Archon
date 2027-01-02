@@ -76,6 +76,7 @@ class TaskService(BaseRepository):
         is_recurring: bool = False,
         crawler_target_id: str | None = None,
         schedule_config: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> tuple[bool, dict[str, Any]]:
         from .tasks.create_logic import create_task_logic
 
@@ -97,6 +98,7 @@ class TaskService(BaseRepository):
             is_recurring,
             crawler_target_id,
             schedule_config,
+            metadata,
         )
 
     async def list_tasks(

@@ -36,6 +36,8 @@ async def finalize_review_candidate(
     has_unknown_side_effect: bool,
     this_round_unknown: bool,
     legacy_posts_cache: list[dict[str, Any]] | None,
+    expected_lock_owner: str | None = None,
+    enforce_lock_owner: bool = False,
 ) -> str:
     """Persist pending notification receipt, send approval card, record delivery truth, and return honest outcome."""
     close_daily_candidate_receipt(
@@ -43,6 +45,8 @@ async def finalize_review_candidate(
         has_unknown_side_effect=bool(post_id), blog_post_id=post_id or None, ai_score=final_score,
         reasons=final_reasons, usage_summary=usage_meta,
         notification_status=DailyNotificationStatusEnum.PENDING.value if post_id else DailyNotificationStatusEnum.NOT_NEEDED.value,
+        checkpoint_stage="review_notify",
+        expected_lock_owner=expected_lock_owner, enforce_lock_owner=enforce_lock_owner,
     )
     notif_status, notif_err = (
         await generator._notify_approval_card(post_id, new_post, result)
@@ -57,6 +61,8 @@ async def finalize_review_candidate(
         has_unknown_side_effect=notif_unknown, blog_post_id=post_id or None, ai_score=final_score,
         reasons=final_reasons, usage_summary=usage_meta,
         notification_status=notif_status, notification_error=notif_err,
+        checkpoint_stage="review",
+        expected_lock_owner=expected_lock_owner, enforce_lock_owner=enforce_lock_owner,
     )
     candidate_reports.append(make_candidate_report(
         cand_key, cand_lead_id, company_label, status="review", reused=False, unknown=notif_unknown,
@@ -188,3 +194,83 @@ async def finalize_daily_run(
         this_round_unknown=False, cross_round=cross_round,
     )
     return "Failed to generate market report."
+
+
+_LEAD_DRAFT_GROUNDING_REMINDER = (
+    "[Ground-Truth Alignment Rules]\n"
+    "1. Explicitly cite the target company name from the context above.\n"
+    "2. Never fabricate percentages or ROI ranges (e.g., unverified maintenance %); cite only verified figures.\n"
+    "3. Keep general reference case studies clearly labeled as reference examples; never attribute them as the target company's own metrics.\n"
+    "4. Provide substantive conditions for when NOT to adopt / when to defer adoption and concrete maintenance trade-offs (never heading-only labels)."
+)
+
+
+async def draft_grounded_lead_posts(
+    generator: Any,
+    task_id: str,
+    leads: list[dict[str, Any]],
+    *,
+    sys_prompt: str,
+    candidate_keys: list[str],
+    blog_cfg: Any,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Draft blog posts only for leads with verified grounded evidence, collecting traceable skip reasons."""
+    from ..guardrail_service import GuardrailService
+    from ..report_guardrail import build_quality_audit_payload
+    from .blog_evidence import (
+        BlogUsageTracker,
+        blog_usage_scope,
+        build_blog_generation_metadata,
+        collect_grounded_research_evidence,
+        has_grounded_evidence_pack,
+        make_evidence_skip_entry,
+    )
+
+    new_posts: list[dict[str, Any]] = []
+    skipped_evidence: list[dict[str, Any]] = []
+    for lead in leads:
+        company = str(lead.get("company_name") or "目標企業")
+        lead_id = str(lead.get("id") or "") or None
+        lead_desc = f"Target Company: {company}. Identified Need: {lead.get('identified_need')}. Job Title: {lead.get('job_title')}"
+        evidence = await collect_grounded_research_evidence(
+            lead_desc,
+            supabase_client=generator.supabase_client,
+            rag_query_override=f"{company} {lead.get('identified_need') or ''}".strip(),
+            website_url_override=str(lead.get("company_website") or "").strip() or None,
+            target_company_name=company,
+        )
+        full_context = str(evidence["full_context"])
+        if not has_grounded_evidence_pack({}, full_context, evidence_bundle=evidence, supabase_client=generator.supabase_client):
+            skipped_evidence.append(make_evidence_skip_entry(company, lead_id, evidence))
+            continue
+        usage_tracker = BlogUsageTracker(correlation_id=f"blog:{task_id}:{lead_id or company}")
+        with blog_usage_scope(usage_tracker):
+            raw_text, result = await generator._generate_json_with_prompt(
+                f"Generate a blog post.\n\n{full_context}\n\n{_LEAD_DRAFT_GROUNDING_REMINDER}",
+                sys_prompt, "BlogGenerator.draft_from_leads", candidate_keys,
+            )
+        if not raw_text:
+            continue
+        title_str = str(result.get("title", f"Draft for {company}"))
+        content_str, excerpt_str = str(result.get("content", "")), str(result.get("excerpt", ""))
+        lead_shape = evidence.get("data_shape")
+        score, reasons = GuardrailService.score_b2b_article(
+            title_str, content_str, context_text=full_context, config=blog_cfg, data_shape=lead_shape,
+            target_company_aliases=evidence.get("target_company_aliases"),
+            has_target_company_evidence=evidence.get("has_target_company_evidence"),
+        )
+        audit_payload = build_quality_audit_payload(
+            initial_score=score, final_score=score, min_score=blog_cfg.blog_min_send_score,
+            passed=False, rewritten=False, kept_rewrite=False, layer2_used=False, reasons=reasons,
+        )
+        audit_payload["unscored"] = True
+        new_posts.append({
+            "title": title_str, "content": content_str, "excerpt": excerpt_str, "status": "draft",
+            "ai_score": score, "lead_id": lead_id, "image_url": await generator._resolve_cover_url(title_str, excerpt_str),
+            "generation_metadata": build_blog_generation_metadata(
+                entry_point="draft_from_leads", task_id=task_id, lead_id=lead_id, company_name=company,
+                evidence_bundle=evidence, quality_audit=audit_payload, usage_tracker=usage_tracker,
+                data_shape=lead_shape,
+            ),
+        })
+    return new_posts, skipped_evidence

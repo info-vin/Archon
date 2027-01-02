@@ -131,7 +131,7 @@ async def triage_single_job(
                 decision="technical_failure",
                 stage="layer2_llm_judge",
                 error_code=judge_result.error_code or "judge_technical_failure",
-                error_detail="LLM judge technical failure",
+                error_detail=judge_result.error_detail or "LLM judge technical failure",
                 has_unknown_side_effect=judge_result.has_unknown_side_effect,
             )
             raise triage_error_cls(f"LLM judge technical failure for {job.company}")

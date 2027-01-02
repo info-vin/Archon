@@ -7,9 +7,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 from ...config.logfire_config import get_logger
+from ..lead_receipt_validation import parse_nonneg_cost_decimal, quantize_cost_usd
 from ..token_usage_service import ReceiptUsageTracker, TokenUsageService, receipt_usage_scope
 
 logger = get_logger(__name__)
@@ -244,10 +246,13 @@ class BlogUsageTracker:
         )
         in_sum = sum(int(s["input_tokens"]) for s in all_stages if isinstance(s.get("input_tokens"), int))
         out_sum = sum(int(s["output_tokens"]) for s in all_stages if isinstance(s.get("output_tokens"), int))
-        costs = [s.get("cost_usd") for s in all_stages]
+        parsed_costs = [parse_nonneg_cost_decimal(s.get("cost_usd")) for s in all_stages]
+        all_costs_valid = bool(parsed_costs) and all(c is not None for c in parsed_costs)
+        if not all_costs_valid and all_stages:
+            confirmed = False
         known_cost = (
-            round(sum(float(c) for c in costs if isinstance(c, (int, float))), 6)
-            if confirmed and all(isinstance(c, (int, float)) for c in costs) and costs
+            quantize_cost_usd(sum((c for c in parsed_costs if c is not None), Decimal("0")))
+            if confirmed and all_costs_valid
             else None
         )
         return {

@@ -1,17 +1,23 @@
-import json
 import math
 import os
-import re
 from contextvars import ContextVar
-from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
-
-from pydantic import BaseModel, Field
+from typing import Any
 
 from ...config.logfire_config import get_logger
 from ...config.model_ssot import SYSTEM_MODELS
 from .clients.job104_client import JobData
+from .helpers.lead_judge_parser import (  # noqa: F401
+    LeadJudgeOutputSchema,
+    LeadJudgeResult,
+    LeadRoleLevel,
+    LeadTechDepth,
+    _tech_fail_result,
+    build_alice_lead_judge_config,
+    extract_response_diagnostics,
+    format_safe_error_detail,
+    parse_judge_response,
+)
 from .helpers.lead_triage import (  # noqa: F401
     check_pre_llm_hard_filters,
     classify_dual_track,
@@ -20,119 +26,7 @@ from .helpers.lead_triage import (  # noqa: F401
 
 logger = get_logger(__name__)
 _llm_failure_var: ContextVar[tuple[str | None, bool]] = ContextVar("lead_judge_llm_failure", default=(None, False))
-
-
-class LeadRoleLevel(StrEnum):
-    ARCHITECT_LEAD = "architect_lead"
-    IC_EXECUTOR = "ic_executor"
-    UNKNOWN = "unknown"
-
-
-class LeadTechDepth(StrEnum):
-    SYSTEM_ARCHITECTURE = "system_architecture"
-    SHALLOW_GLUE = "shallow_glue"
-    UNKNOWN = "unknown"
-
-
-class LeadJudgeResult(BaseModel):
-    """Structured Layer-2 LLM classification result with non-compensatory rubric dimensions."""
-
-    category: Literal["A", "B", "C", "X"] = "X"  # 合法
-    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
-    reason: str = ""
-    role_level: LeadRoleLevel = LeadRoleLevel.UNKNOWN
-    tech_depth: LeadTechDepth = LeadTechDepth.UNKNOWN
-    veto_reason: str | None = None
-    is_technical_failure: bool = False
-    error_code: str | None = None
-    has_unknown_side_effect: bool = False
-
-    @property
-    def effective_veto_reason(self) -> str | None:
-        if self.veto_reason:
-            return self.veto_reason
-        if self.role_level == LeadRoleLevel.IC_EXECUTOR:
-            return f"role_level:{LeadRoleLevel.IC_EXECUTOR.value}"
-        if self.tech_depth == LeadTechDepth.SHALLOW_GLUE:
-            return f"tech_depth:{LeadTechDepth.SHALLOW_GLUE.value}"
-        return None
-
-    @property
-    def is_qualified(self) -> bool:
-        return self.category in ("A", "B") and self.effective_veto_reason is None
-
-
-def _tech_fail_result(reason: str, error_code: str) -> LeadJudgeResult:
-    return LeadJudgeResult(
-        category="X",
-        confidence=0.0,
-        reason=reason,
-        is_technical_failure=True,
-        error_code=error_code,
-    )
-
-
-def parse_judge_response(raw: str | None) -> LeadJudgeResult:
-    """Parse structured JSON output from ALICE_LEAD_JUDGE. Fail-safe to category='X' on invalid output."""
-    if not raw or not raw.strip():
-        return _tech_fail_result("Empty judge response", "judge_empty_response")
-
-    text = raw.strip()
-    fence_match = re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
-    candidate = fence_match.group(1) if fence_match else text
-    if not candidate.startswith("{"):
-        return _tech_fail_result(f"Unparseable judge output: {text[:120]}", "judge_non_object_json")
-
-    try:
-        data = json.loads(candidate)
-    except Exception:
-        return _tech_fail_result(f"Unparseable judge output: {text[:120]}", "judge_invalid_json")
-
-    if not isinstance(data, dict):
-        return _tech_fail_result(f"Non-object JSON: {text[:120]}", "judge_non_object_json")
-    raw_cat = data.get("category")
-    cat = str(raw_cat).strip().upper() if raw_cat is not None else ""
-    if not cat:
-        return _tech_fail_result("Missing judge category", "judge_missing_category")
-    if cat not in ("A", "B", "C", "X"):
-        return _tech_fail_result(f"Unknown judge category: {cat[:32]}", "judge_unknown_category")
-
-    role_raw = str(data.get("role_level", LeadRoleLevel.UNKNOWN.value)).strip().lower()
-    try:
-        role_level = LeadRoleLevel(role_raw)
-    except ValueError:
-        role_level = LeadRoleLevel.UNKNOWN
-    depth_raw = str(data.get("tech_depth", LeadTechDepth.UNKNOWN.value)).strip().lower()
-    try:
-        tech_depth = LeadTechDepth(depth_raw)
-    except ValueError:
-        tech_depth = LeadTechDepth.UNKNOWN
-
-    raw_conf_val = data.get("confidence", 0.0)
-    if isinstance(raw_conf_val, bool):
-        return _tech_fail_result(f"Invalid bool confidence: {text[:120]}", "judge_invalid_confidence")
-    try:
-        raw_conf = float(raw_conf_val)
-    except (TypeError, ValueError):
-        return _tech_fail_result("Non-numeric confidence", "judge_invalid_confidence")
-    if not math.isfinite(raw_conf) or not (0.0 <= raw_conf <= 1.0):
-        return _tech_fail_result(f"Out-of-range or non-finite confidence: {text[:120]}", "judge_invalid_confidence")
-
-    reason = str(data.get("reason") or "").strip() or "No reason provided"
-    veto_reason: str | None = None
-    if role_level == LeadRoleLevel.IC_EXECUTOR:
-        veto_reason = f"role_level:{LeadRoleLevel.IC_EXECUTOR.value}"
-    elif tech_depth == LeadTechDepth.SHALLOW_GLUE:
-        veto_reason = f"tech_depth:{LeadTechDepth.SHALLOW_GLUE.value}"
-    return LeadJudgeResult(
-        category=cat,  # type: ignore[arg-type]
-        confidence=raw_conf,
-        reason=reason,
-        role_level=role_level,
-        tech_depth=tech_depth,
-        veto_reason=veto_reason,
-        is_technical_failure=False,
-    )
+_llm_response_diag_var: ContextVar[dict[str, Any] | None] = ContextVar("lead_judge_response_diag", default=None)
 
 
 
@@ -206,6 +100,7 @@ class LeadEvaluator:
             from ...services.token_usage_service import TokenUsageService, mark_active_usage_unconfirmed
 
             _llm_failure_var.set((None, False))
+            _llm_response_diag_var.set(None)
             candidate_keys = await get_gemini_api_keys()
             if not candidate_keys:
                 logger.error("GEMINI_API_KEY and GOOGLE_API_KEY missing.")
@@ -214,12 +109,14 @@ class LeadEvaluator:
 
             prompt_template = prompt_service.get_prompt(prompt_name)
             prompt = prompt_template.format(**format_kwargs)
+            judge_cfg = build_alice_lead_judge_config() if prompt_name == "ALICE_LEAD_JUDGE" else None
 
             async with self.rate_limiter.semaphore:
                 await self.rate_limiter.acquire(estimated_tokens=estimated_tokens)
                 response = await generate_content_with_fallback(
                     model=SYSTEM_MODELS["DEFAULT_TEXT"],
                     contents=prompt,
+                    config=judge_cfg,
                     candidate_keys=candidate_keys,
                     max_retries=max_retries,
                     initial_delay=initial_delay,
@@ -252,9 +149,10 @@ class LeadEvaluator:
                 mark_active_usage_unconfirmed(f"missing_usage_metadata:{prompt_name}")
 
             content = response.text if response else None
+            _llm_response_diag_var.set(extract_response_diagnostics(response, content if isinstance(content, str) else None))
             return str(content).strip() if content else None
         except Exception as e:
-            logger.error(f"LLM generation failed for {prompt_name}: {e}")
+            logger.error(f"LLM generation failed for {prompt_name}: {type(e).__name__}")
             _llm_failure_var.set((f"llm_transport_{type(e).__name__}", True))
             return None
 
@@ -338,6 +236,7 @@ class LeadEvaluator:
             else 0
         )
         token = _llm_failure_var.set((None, False))
+        diag_token = _llm_response_diag_var.set(None)
         try:
             content = await self.generate_llm_response(
                 prompt_name="ALICE_LEAD_JUDGE",
@@ -347,19 +246,24 @@ class LeadEvaluator:
                 max_retries=3,
             )
             err_code, unknown_se = _llm_failure_var.get()
+            resp_diag = _llm_response_diag_var.get()
         finally:
             _llm_failure_var.reset(token)
+            _llm_response_diag_var.reset(diag_token)
 
         if err_code != "judge_missing_api_key" and scope and scope.tracker and scope.item_index is not None:
             if scope.tracker.count_for_item(scope.item_index) == before_confirmed:
                 mark_active_usage_unconfirmed("judge_usage_unconfirmed")
 
-        result = parse_judge_response(content)
+        result = parse_judge_response(content, response_diagnostics=resp_diag)
         usage_unconfirmed = bool(scope and scope.tracker and scope.tracker.has_unconfirmed_usage(scope.item_index))
         if result.is_technical_failure and (err_code is not None or usage_unconfirmed):
+            eff_code = err_code or result.error_code or "judge_technical_failure"
+            eff_detail = format_safe_error_detail(eff_code, result.diagnostics or resp_diag) if err_code else result.error_detail
             return result.model_copy(
                 update={
-                    "error_code": err_code or result.error_code,
+                    "error_code": eff_code,
+                    "error_detail": eff_detail,
                     "has_unknown_side_effect": unknown_se or usage_unconfirmed,
                 }
             )

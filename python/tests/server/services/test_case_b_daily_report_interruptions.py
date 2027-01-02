@@ -6,6 +6,7 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -298,12 +299,25 @@ async def test_case_b_worker_service_stop_cancels_and_drains_active_tasks() -> N
             cancelled.set()
             raise
 
+    stored_meta: dict[str, Any] = {"candidate_leads": [{"lead_id": "lead-w1", "company_name": "晨間科技"}]}
+    update_calls: list[dict[str, Any]] = []
+
+    async def _fake_get_task(task_id: str) -> tuple[bool, dict[str, Any]]:
+        return True, {"task": {"id": task_id, "assignee_id": "market-bot", "metadata": dict(stored_meta)}}
+
+    async def _fake_update_task(task_id: str, payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+        if isinstance(payload.get("metadata"), dict):
+            stored_meta.update(payload["metadata"])
+        update_calls.append(dict(payload))
+        return True, {"task": {"id": task_id, "status": payload.get("status"), "metadata": dict(stored_meta)}}
+
     with patch("src.server.services.settings_service.SettingsService.get_setting", return_value="5"):
         ws = WorkerService(max_concurrent_tasks=2)
 
     with (
         patch("src.server.services.system.worker_service.task_service.list_tasks", AsyncMock(return_value=(True, {"tasks": [{"id": "t-w1", "assignee_id": "market-bot"}]}))),
-        patch("src.server.services.system.worker_service.task_service.update_task", AsyncMock(return_value=(True, {}))),
+        patch("src.server.services.system.worker_service.task_service.get_task", AsyncMock(side_effect=_fake_get_task)),
+        patch("src.server.services.system.worker_service.task_service.update_task", AsyncMock(side_effect=_fake_update_task)),
         patch("src.server.services.system.worker_service.global_throttler.wait_for_capacity", AsyncMock()),
         patch("src.server.services.system.worker_service.agent_service.run_agent_task", side_effect=_slow_agent_task),
         patch("src.server.services.settings_service.SettingsService.get_setting", return_value="lite"),
@@ -313,6 +327,12 @@ async def test_case_b_worker_service_stop_cancels_and_drains_active_tasks() -> N
         await ws.stop()
 
     assert cancelled.is_set(), "WorkerService.stop() must cancel and drain in-flight tasks"
+    assert ws._active_task_ids == set()
+    assert ws._active_tasks == set()
+    assert len(update_calls) == 2
+    assert update_calls[0]["metadata"]["worker_execution"]["last_stage"] == "claimed_processing"
+    assert update_calls[1]["metadata"]["worker_execution"]["last_status"] == "cancelled"
+    assert update_calls[0]["metadata"]["worker_execution"]["last_attempt_id"] == update_calls[1]["metadata"]["worker_execution"]["last_attempt_id"]
 
 
 @pytest.mark.asyncio

@@ -32,7 +32,8 @@ _VALID_NOTIFICATION_STATUSES: frozenset[str] = frozenset(item.value for item in 
 _RECEIPT_SELECT_COLS = (
     "task_id,candidate_key,candidate_index,lead_id,company_name,status,"
     "blog_post_id,ai_score,reasons,skip_reason,has_unknown_side_effect,"
-    "notification_status,notification_error,usage_summary,created_at,updated_at"
+    "notification_status,notification_error,usage_summary,draft_checkpoint,"
+    "checkpoint_stage,recovery_lock_owner,recovery_claimed_at,created_at,updated_at"
 )
 _SAVED_POST_STATUSES: frozenset[str] = frozenset({
     BlogStatusEnum.REVIEW.value, BlogStatusEnum.PUBLISHED.value,
@@ -91,6 +92,7 @@ def claim_daily_candidate(
         "lead_id": str(lead_id).strip() if lead_id else None,
         "company_name": str(company_name or "目標企業"),
         "status": "pending",
+        "checkpoint_stage": "claimed",
         "has_unknown_side_effect": True,
         "notification_status": DailyNotificationStatusEnum.NOT_NEEDED.value,
         "notification_error": None,
@@ -145,8 +147,11 @@ def close_daily_candidate_receipt(
     usage_summary: dict[str, Any] | None = None,
     notification_status: str | None = None,
     notification_error: str | None = None,
+    checkpoint_stage: str | None = None,
+    expected_lock_owner: str | None = None,
+    enforce_lock_owner: bool = False,
 ) -> dict[str, Any]:
-    """Persist terminal/closed state for a claimed daily candidate receipt; fail closed on write error."""
+    """Persist terminal/closed state for a claimed daily candidate receipt; preserves draft_checkpoint."""
     if status not in _VALID_RECEIPT_STATUSES:
         raise ValueError(f"Invalid daily candidate receipt status: {status!r}")
     if notification_status is not None and notification_status not in _VALID_NOTIFICATION_STATUSES:
@@ -169,31 +174,28 @@ def close_daily_candidate_receipt(
     if notification_status is not None:
         payload["notification_status"] = notification_status
         payload["notification_error"] = notification_error
+    if checkpoint_stage is not None:
+        payload["checkpoint_stage"] = checkpoint_stage
 
     try:
-        res = (
+        query = (
             supabase.table(DAILY_CANDIDATE_RECEIPTS_TABLE)
             .update(payload)
             .eq("task_id", task_id)
             .eq("candidate_key", candidate_key)
-            .execute()
         )
+        if enforce_lock_owner:
+            if expected_lock_owner is None:
+                query = query.is_("recovery_lock_owner", "null")
+            else:
+                query = query.eq("recovery_lock_owner", expected_lock_owner)
+        res = query.execute()
     except Exception as exc:
         raise DailyCandidateReceiptUnavailableError(f"Failed to update daily candidate receipt ({type(exc).__name__}): {exc}") from exc
     rows = _extract_rows(res, context="close_daily_candidate_receipt")
     if len(rows) != 1:
         raise DailyCandidateReceiptUnavailableError("close_daily_candidate_receipt: expected 1 updated row")
     return dict(rows[0])
-
-
-def update_pending_candidate_diagnostic(
-    supabase: Any, *, task_id: str, candidate_key: str, reasons: list[str], usage_summary: dict[str, Any] | None = None
-) -> None:
-    """Record best-effort stage checkpoint diagnostics on a pending receipt without changing status or unknown flag."""
-    payload: dict[str, Any] = {"reasons": [str(r) for r in reasons], "updated_at": datetime.now(UTC).isoformat()}
-    if usage_summary is not None:
-        payload["usage_summary"] = usage_summary
-    supabase.table(DAILY_CANDIDATE_RECEIPTS_TABLE).update(payload).eq("task_id", task_id).eq("candidate_key", candidate_key).eq("status", DailyReceiptStatusEnum.PENDING.value).execute()
 
 
 def list_task_candidate_receipts(supabase: Any, task_id: str) -> list[dict[str, Any]]:
@@ -243,27 +245,40 @@ def match_legacy_posts_for_candidate(
     lead_id: str | None,
     company_name: str,
     candidate_index: int,
+    candidate_key: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Match pre-existing blog_posts belonging to the same task candidate (by lead_id or fallback identity)."""
+    """Match pre-existing blog_posts belonging to the same task candidate; strictly exclude conflicting candidate_key/index."""
     clean_lead = str(lead_id or "").strip()
     clean_company = str(company_name or "").strip().lower()
+    clean_key = str(candidate_key or "").strip()
     matched: list[dict[str, Any]] = []
     for row in legacy_posts:
         raw_meta = row.get("generation_metadata")
         meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        meta_key = str(meta.get("candidate_key") or "").strip()
+        if clean_key and meta_key and meta_key != clean_key:
+            continue
+        meta_idx = meta.get("candidate_index")
+        if isinstance(meta_idx, int) and not isinstance(meta_idx, bool) and meta_idx != candidate_index:
+            continue
         row_leads = {
             str(v).strip()
             for v in (row.get("lead_id"), row.get("source_lead_id"), meta.get("lead_id"))
             if isinstance(v, str) and v.strip()
         }
-        if clean_lead:
+        if clean_lead and row_leads and clean_lead not in row_leads:
+            continue
+        meta_company = str(meta.get("company_name") or "").strip().lower()
+        if clean_key and meta_key == clean_key:
+            matched.append(row)
+        elif clean_lead:
             if clean_lead in row_leads:
                 matched.append(row)
         else:
-            meta_company = str(meta.get("company_name") or "").strip().lower()
-            meta_idx = meta.get("candidate_index")
+            if clean_company and meta_company and meta_company != clean_company:
+                continue
             if (clean_company and meta_company == clean_company) or (
-                isinstance(meta_idx, int) and meta_idx == candidate_index
+                isinstance(meta_idx, int) and not isinstance(meta_idx, bool) and meta_idx == candidate_index
             ):
                 matched.append(row)
     return matched
@@ -338,7 +353,7 @@ def reconcile_existing_receipt(
         }
 
     landed = match_legacy_posts_for_candidate(
-        get_legacy_posts(), lead_id=cand_lead_id, company_name=company_label, candidate_index=cand_index
+        get_legacy_posts(), lead_id=cand_lead_id, company_name=company_label, candidate_index=cand_index, candidate_key=cand_key
     )
     if landed:
         primary, primary_id, is_rev = _pick_primary_post(landed)
@@ -355,32 +370,5 @@ def reconcile_existing_receipt(
         "report": make_candidate_report(
             cand_key, cand_lead_id, company_label, status="blocked_unknown_side_effect", reused=True,
             unknown=True, reason="pending_or_unknown_side_effect_blocked",
-        ),
-    }
-
-
-def reconcile_legacy_posts(
-    supabase: Any,
-    *,
-    task_id: str, cand_key: str, cand_lead_id: str | None, company_label: str, cand_index: int, legacy_posts: list[dict[str, Any]],
-) -> dict[str, Any] | None:
-    """If pre-migration blog_posts already exist for this task+candidate, close receipt and skip LLM."""
-    matched = match_legacy_posts_for_candidate(
-        legacy_posts, lead_id=cand_lead_id, company_name=company_label, candidate_index=cand_index
-    )
-    if not matched:
-        return None
-    primary, primary_id, is_rev = _pick_primary_post(matched)
-    primary_score = primary.get("ai_score")
-    close_daily_candidate_receipt(
-        supabase, task_id=task_id, candidate_key=cand_key, status="review" if is_rev else "draft",
-        has_unknown_side_effect=False, blog_post_id=primary_id, ai_score=primary_score if isinstance(primary_score, int) else None,
-    )
-    return {
-        "action": "reused_review" if is_rev else "reused_draft", "post_id": primary_id or "existing",
-        "report": make_candidate_report(
-            cand_key, cand_lead_id, company_label, status="review" if is_rev else "draft", reused=True, unknown=False,
-            legacy_reconciled=True, blog_post_id=primary_id,
-            matched_post_ids=[str(p.get("id")) for p in matched if p.get("id")], ai_score=primary_score,
         ),
     }

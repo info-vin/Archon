@@ -104,20 +104,16 @@ class BlogGenerator(BaseRepository):
             if len(lead_names) > 2:
                 title += f" (+{len(lead_names) - 2})"
 
-            # 2. Create Task assigned to MarketBot
+            # 2. Create Task assigned to MarketBot with atomic lead_ids metadata (no post-create race)
             success, res = await task_service.create_task(
                 project_id="marketing_ops", title=title, description=f"AI is drafting blog posts for {len(lead_ids)} leads.",
                 assignee=AgentNames.MARKET_BOT, assignee_id=AgentUUIDs.MARKET_BOT, priority="high", feature="blog_drafting",
+                metadata={"lead_ids": list(lead_ids)},
             )
             if not success:
                 return False, res
 
             task_id = res["task"]["id"]
-            # 3. Store lead_ids in metadata (or fallback to description if column missing)
-            try:
-                self.execute_query(self.supabase_client.table("archon_tasks").update({"metadata": {"lead_ids": lead_ids}}).eq("id", task_id), "Update task metadata")  # 合法
-            except Exception:
-                self.execute_query(self.supabase_client.table("archon_tasks").update({"description": res["task"]["description"] + f"\n\n[PARAM:LEAD_IDS:{','.join(lead_ids)}]"}).eq("id", task_id), "Update task description")  # 合法
             return True, {"task_id": task_id, "status": "dispatched"}
         except Exception as e:
             logger.error(f"BlogGenerator: Async draft from leads failed: {e}")
@@ -366,6 +362,31 @@ class BlogGenerator(BaseRepository):
         import hashlib
         digest = hashlib.sha256((seed_text or "archon-market").encode("utf-8")).hexdigest()[:12]
         return f"https://picsum.photos/seed/archon-{digest}/1024/640"  # 合法
+
+    async def recover_daily_candidate_from_checkpoint(
+        self,
+        *,
+        task_id: str,
+        candidate_key: str,
+        consumer_id: str,
+        expected_lead_id: str | None = None,
+        expected_company_name: str | None = None,
+        expected_candidate_index: int | None = None,
+    ) -> dict[str, Any]:
+        """Explicit single-consumer recovery from a verified draft/audit checkpoint."""
+        from .blog_daily_recovery import recover_daily_candidate_from_checkpoint as _recover
+
+        return await _recover(
+            self,
+            task_id=task_id,
+            candidate_key=candidate_key,
+            consumer_id=consumer_id,
+            sys_prompt=prompt_service.get_prompt("BLOG_DRAFT"),
+            blog_config=load_settings_model(BlogQualityConfig, self.supabase_client),
+            expected_lead_id=expected_lead_id,
+            expected_company_name=expected_company_name,
+            expected_candidate_index=expected_candidate_index,
+        )
 
     def calculate_ai_score(
         self, content: str, *, title: str = "", context_text: str = "", data_shape: list[str] | None = None
