@@ -1,17 +1,18 @@
 # Phase 7.3　Archon 四機工作流與跨層回歸驗收 PRP
 
-**日期**　2026-12-21　**基準**　dev/twins @ 02a99fdd
+**日期**　2027-01-02（原案 2026-12-21）　**基準**　dev/twins @ 02a99fdd
+**2027-01-02 現況**　`7.3.1`（P1.1/P1.2）與 `7.3.0` 的 P0.1（免費範圍）、P0.2、P0.4 已結案，P3.1 已取消；**Phase 7.3 僅 P0.3、P2.1 未結**。50 筆三日觀察已通過；384 上限首日 273 筆於第 12 批遇 503（`judge_invalid_json`），尚餘 153 筆未分批，待部署後恢復對帳；12/26 `pending` 仍隔離、下游／用量／ROI 待驗。Codex 本機獨立回歸 `279 passed, 5 warnings`，未部署、未補送。
 **前置**　[Phase 7.2](Phase_7.2_Raspberry_Pi_104_Edge_Harvester.md) 的三日觀察仍獨立待驗。下列代碼為工作項目，並非已建立的 GitHub PR。
 
 ## 1. 工作入口
 
 各工作項的勾選、驗收證據與未驗範圍只維護在對應 PRP。沿用 P0.1 至 P3.1 編號。
 
-| 文件 | 工作範圍 | 依賴 |
+| 文件 | 工作範圍 | 狀態（2027-01-02）與依賴 |
 |---|---|---|
-| [7.3.0 · P0](Phase_7.3.0_P0_Regression_and_Harvest.md) | Scout 驗收、雙前端契約、採集保全、唯讀盤點 | Mac mini 負責採集，Pi 4 僅供人工回切 |
-| [7.3.1 · P1](Phase_7.3.1_P1_Dev_Isolation_and_Collaboration.md) | 本機開發隔離、雙 Agent 協作效率 | 可與 P0.3 的排程觀察並行 |
-| [7.3.2 · P2](Phase_7.3.2_P2_Idempotency_and_Replay.md) | 伺服器回執、防重、補送 | 先完成 P1 隔離及 P0.3 本地持久化 |
+| [7.3.0 · P0](Phase_7.3.0_P0_Regression_and_Harvest.md) | Scout 驗收、雙前端契約、採集保全、唯讀盤點 | P0.1（免費範圍）/P0.2/P0.4 已結案；**P0.3 未結**（Mac mini 採集，Pi 4 僅供人工回切） |
+| [7.3.1 · P1](Phase_7.3.1_P1_Dev_Isolation_and_Collaboration.md) | 本機開發隔離、雙 Agent 協作效率 | **已結案**（P1.1/P1.2 完成） |
+| [7.3.2 · P2](Phase_7.3.2_P2_Idempotency_and_Replay.md) | 伺服器回執、防重、補送 | **P2.1 未結**（待部署後恢復對帳、12/26 隔離與下游／用量／ROI 待驗） |
 | ~~P3.1~~ | ~~下方 iPad OCR 試行~~ | **已取消（2027-01-01 使用者決議刪除，無需開發）** |
 
 2026-12-24 交接從 P1.1 開始。M5 做開發，HF 跑正式後端，mini 執行 104 採集及存活檢查。iPad 尚未投入。

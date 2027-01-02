@@ -1,7 +1,7 @@
 # Phase 7.5: 證據驅動內容閉環（Evidence-Driven Content Loop）PRP
 
-**Status**: In Progress — 原清單 **12/13** 為既有工程與人工驗收進度。12/27 嚴格門禁版可追溯的 5 篇排程稿均未達 85，正式自動送審能力未驗收，見第 12 節。證據門禁與來源追溯已部署。12/31 至 1/1 五篇排程稿的生成費用未確認，仍待連續兩天無證據排程的驗收樣本。
-**Date**: 2027-01-01（原案 2026-12-25）
+**Status**: In Progress — **Wave 1/2 結案，Wave 3 已完成項保留，進度仍為 12/13**。硬指標「無證據連續兩天零起稿零生成 Token」未驗；01/02 Bob 任務 `f8c7b530` `failed`、回執 `pending`、重入阻擋，首次中斷原因與費用未知；正式自動送審待驗（詳見第 12 節）。Codex 本機獨立回歸 `279 passed, 5 warnings`，未部署、未補送。
+**Date**: 2027-01-02（原案 2026-12-25）
 **Related SSOT**: 延續 [Phase_7.4_Unified_Report_Quality_Gates.md](./Phase_7.4_Unified_Report_Quality_Gates.md)（不重複定義報告門禁，直接復用 `Keep-Better`、`layer2_used` 與 `quality_audit` 契約）  
 **Evidence Base**: 雲端 Supabase（`blog_posts` 最新 10 篇、`archon_sources` 10 筆、`archon_crawled_pages` 32 筆、`token_usage` 近 30 天 4,789 筆）× 本機 `git log`（153 commits → 22 個高訊號候選）× `GuardrailService` 實測
 

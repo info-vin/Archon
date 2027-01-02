@@ -1,5 +1,7 @@
 # Phase 7.3.2　P2 防重與補送
 
+**狀態（2027-01-02）**　**P2.1 未結**。50 筆三日觀察已通過；384 上限首日（01/02）273 筆於第 12 批遇 503（`judge_invalid_json`），尚餘 153 筆未分批，待部署後恢復對帳；12/26 舊 `pending` 批次仍隔離；下游、用量與 ROI 待驗。Codex 本機獨立回歸 `279 passed, 5 warnings`，未部署、未補送。
+
 [返回 Phase 7.3 索引](Phase_7.3_Four_Node_Workflow_and_Regression_Gates.md) · [P0](Phase_7.3.0_P0_Regression_and_Harvest.md) · [P1](Phase_7.3.1_P1_Dev_Isolation_and_Collaboration.md)
 
 | 待辦 | 實作位置與邊界 | A 必須達成 | B 必須保留或拒絕 |

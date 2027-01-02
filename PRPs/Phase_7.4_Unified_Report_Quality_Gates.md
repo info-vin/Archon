@@ -1,7 +1,7 @@
 # Phase 7.4: 統一報告品質門禁（Unified Two-Layer Report Quality Gates）與分數落盤 PRP
 
-**Status**: 原訂驗收項 **8/8（100%）**，另有品質與記帳缺陷待處理。[PR #701](https://github.com/info-vin/Archon/pull/701) 已合併並部署至 HF。Monthly 已落庫送審，美元誤判已在本機修補，待部署驗收。
-**Date**: 2026-12-31（原案 2026-12-22）
+**Status**: **原訂驗收項 8/8 正式結案（2027-01-02）**。[PR #701](https://github.com/info-vin/Archon/pull/701) 已合併並部署，正式 HF `576b6415` 已含月報 USD 誤判修補；修補後之自然月報驗證與重複記帳問題獨立追蹤，後續改善見 [Phase 7.6](Phase_7.6_Business_Review_and_Decision_Followup.md)。
+**Date**: 2027-01-02（原案 2026-12-22）
 **Evidence Base**: `git log`（`e552dc4f`, `e97859f9`, `62b71875`, `c68699e1`）× Cloud Supabase `archon_tasks`（`194f21ef`, `a7d65587`, `6d5968f0`）× 程式碼實體（`report_guardrail.py`, `report_service.py`, `agent_service.py`, `blog_research_audit.py`, `wbr_settings.py`）
 
 後續規劃見 [Phase 7.6 經營月報與週報改善](Phase_7.6_Business_Review_and_Decision_Followup.md)。
