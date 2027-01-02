@@ -13,6 +13,7 @@ from src.agents.workflow.engine import WorkflowEngine
 from src.agents.workflow.engine_beta_graph import BetaState, beta_graph
 from src.agents.workflow.state import SharedState
 from src.agents.workflow.utils import _accumulate_usage, _run_agent_with_retry, flush_usage_events
+from src.server.config.model_ssot import get_model_path
 from src.server.services.agent_workflow_runner import handle_workflow_success, run_workflow_engine_task
 from src.server.services.projects.task_service import TaskService
 from src.server.services.report_guardrail import evaluate_fact_consistency_judge, rewrite_summary_once
@@ -233,7 +234,7 @@ async def test_item7_multistage_retry_missing_pricing_and_no_duplicate_usage() -
 @pytest.mark.asyncio
 async def test_item7_daily_engine_does_not_double_log_decisions_and_agents_has_no_server_only_imports() -> None:
     # Decisions API already logged -> state has input_tokens=50 but 0 unreported usage_events -> engine flushes 0 calls
-    state = SharedState(input_tokens=50, output_tokens=0, model_used="gemini-decision-1", final_result="Workflow completed successfully.")
+    state = SharedState(input_tokens=50, output_tokens=0, model_used=get_model_path("DECISION_MODEL").replace("models/", ""), final_result="Workflow completed successfully.")
     with (
         patch("src.agents.workflow.engine.workflow_graph.run", AsyncMock(return_value=SimpleNamespace(state=state))),
         patch("src.agents.workflow.utils.report_agent_token_usage", new_callable=AsyncMock) as mock_report,

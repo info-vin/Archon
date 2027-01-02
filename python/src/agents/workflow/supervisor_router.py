@@ -50,7 +50,7 @@ async def route_supervisor_step(
     get_output_fn: Any = None,
     accumulate_usage_fn: Any = None,
 ) -> SupervisorDecision:
-    """Primary: Gemini Decisions API (`gemini-decision-1`); Fallback: generative Supervisor Agent."""
+    """Primary: Gemini Decisions API (`DECISION_MODEL` SSOT); Fallback: generative Supervisor Agent."""
     is_daily = (ctx_state.task_type or "").lower().replace(" ", "").replace("_", "") == "dailyexecutivesummary"
     criteria = build_supervisor_route_criteria(node_routing, is_daily=is_daily)
     decision_input = f"Task Type: {ctx_state.task_type}\n\nSupervisor Policy:\n{system_prompt[:2000]}\n\nHistory:\n{history_text}"

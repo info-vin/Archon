@@ -14,8 +14,8 @@ SYSTEM_MODELS = {
     "DEFAULT_PRO": "models/gemini-3.5-flash-lite",
     # Gemini 3.6 Flash: Executive Supervisor Decision Brain (5 RPM / 20 RPD)
     "SUPERVISOR_MODEL": "models/gemini-3.6-flash",
-    # Gemini Decision 1: Closed-set classification & routing (200 RPM / 10K RPD, 0 output tokens)
-    "DECISION_MODEL": "models/gemini-decision-1",
+    # Gemini Decision 2: Closed-set classification & routing (200 RPM / 10K RPD, 0 output tokens)
+    "DECISION_MODEL": "models/gemini-decision-2",
     # Image Models (Requires Billing for API, MarketingService uses internal fallback)
     "IMAGE_GEN": "models/gemini-3.1-flash-image-preview",
     # TTS Model (verified GA model)
@@ -40,6 +40,7 @@ DEFAULT_TOKEN_PRICING: dict[str, dict[str, float]] = {
     "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
     "gemini-3.6-flash": {"input": 0.30, "output": 2.50},
     "gemini-decision-1": {"input": 0.10, "output": 0.00},
+    "gemini-decision-2": {"input": 0.10, "output": 0.00},
     "gemini-3.8-flash-lite-tts": {"input": 0.10, "output": 0.40},
     "gemini-3.1-flash-tts-preview": {"input": 0.10, "output": 0.40},
     "text-embedding-004": {"input": 0.02, "output": 0.00},

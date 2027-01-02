@@ -7,6 +7,7 @@ import pytest
 
 from src.agents.workflow.state import SharedState, SupervisorDecision
 from src.agents.workflow.supervisor_router import route_supervisor_step
+from src.server.config.model_ssot import get_model_path
 from src.server.services.crawling.clients.job104_client import JobData
 from src.server.services.crawling.lead_evaluator import LeadEvaluator
 from src.server.services.llm.decisions_client import (
@@ -146,7 +147,7 @@ class TestDualTrackFallback:
             )
 
         assert primary_decision.next_node == "marketbot"
-        assert state.model_used == "gemini-decision-1"
+        assert state.model_used == get_model_path("DECISION_MODEL").replace("models/", "")
         assert state.input_tokens == 210
 
         fake_result = SimpleNamespace(

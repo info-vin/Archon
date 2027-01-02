@@ -28,7 +28,7 @@ class DecisionChoiceResult:
 
 
 class DecisionsClient:
-    """DRY async client for Gemini Decisions API (`gemini-decision-1`)."""
+    """DRY async client for Gemini Decisions API (`DECISION_MODEL` SSOT)."""
 
     def __init__(self, timeout_seconds: float = 10.0) -> None:
         self.timeout_seconds = timeout_seconds
